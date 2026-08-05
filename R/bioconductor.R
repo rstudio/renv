@@ -86,9 +86,20 @@ renv_description_bioconductor <- function(dcf) {
 
 }
 
+# Maps each release of Bioconductor to the version of R it is built for.
+#
+# These pairings are transcribed from 'r_ver_for_bioc_ver' in
+# https://bioconductor.org/config.yaml. That's a one-to-one mapping, so a
+# release never pairs with more than one version of R -- note that the extra
+# 'future' row reported by BiocManager::.version_map() is BiocManager
+# extrapolating from the newest release, not something Bioconductor publishes.
+#
+# Record only pairings which appear in that file. renv_bioconductor_validate()
+# says nothing about a release it doesn't recognize, and staying silent about a
+# release we haven't heard of is much cheaper than cautioning someone about a
+# mismatch we only guessed at.
 renv_bioconductor_versions <- function() {
 
-  # map versions of Bioconductor to the versions of R they can be used with
   list(
     "3.9"  = "3.6",
     "3.10" = "3.6",
@@ -102,8 +113,10 @@ renv_bioconductor_versions <- function() {
     "3.18" = "4.3",
     "3.19" = "4.4",
     "3.20" = "4.4",
-    "3.21" = "4.5",  # speculative
-    "3.22" = "4.5"   # speculative
+    "3.21" = "4.5",
+    "3.22" = "4.5",
+    "3.23" = "4.6",
+    "3.24" = "4.6"
   )
 
 }

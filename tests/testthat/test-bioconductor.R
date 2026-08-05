@@ -212,3 +212,27 @@ test_that("standard bioc remotes are standardized appropriately", {
   expect_identical(actual[names(expected)], expected)
 
 })
+
+test_that("an unrecognized Bioconductor release is validated silently", {
+
+  # renv only knows the pairings it has transcribed from Bioconductor's own
+  # config, so an unfamiliar release must not produce a caution -- renv would
+  # be guessing, and a false alarm is worse than saying nothing
+  renv_scope_options(renv.caution.verbose = TRUE)
+
+  expect_silent(renv_bioconductor_validate("99.9", prompt = FALSE))
+
+})
+
+test_that("a Bioconductor release built for another version of R is reported", {
+
+  # the test below compares against Bioconductor 3.9, which was built for R 3.6
+  skip_if(renv_version_eq(getRversion(), "3.6", n = 2L))
+  renv_scope_options(renv.caution.verbose = TRUE)
+
+  expect_output(
+    renv_bioconductor_validate("3.9", prompt = FALSE),
+    "not compatible"
+  )
+
+})

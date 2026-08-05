@@ -1,5 +1,11 @@
 # renv (development version)
 
+* renv's internal map of Bioconductor releases to their associated R versions
+  now includes Bioconductor 3.23 and 3.24. renv uses this map to warn when a
+  project pins a Bioconductor release which wasn't built for the version of R
+  in use; without these entries, no warning was issued for the two most recent
+  releases.
+
 
 # renv 1.2.4
 
