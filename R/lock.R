@@ -82,9 +82,9 @@ renv_lock_writable <- function(path) {
   # failure to create it can never be blamed on another process
   probe <- sprintf("%s.probe-%i", path, Sys.getpid())
 
-  renv_lock_unlink(probe)
+  unlink(probe, recursive = TRUE, force = TRUE)
   created <- dir.create(probe, mode = "0755", showWarnings = FALSE)
-  renv_lock_unlink(probe)
+  unlink(probe, recursive = TRUE, force = TRUE)
 
   created
 
@@ -106,11 +106,8 @@ renv_lock_acquire_abort <- function(path, reason) {
 # https://rcrowley.org/2010/01/06/things-unix-can-do-atomically.html
 renv_lock_acquire_impl <- function(path) {
 
-  # check for an orphaned lock, and remove it if we can
-  reclaim <- if (renv_lock_orphaned(path))
-    renv_lock_reclaim(path)
-  else
-    list(removed = FALSE, blocked = FALSE)
+  # check for an orphaned lock, and try to remove it
+  removed <- renv_lock_orphaned(path) && renv_lock_reclaim(path)
 
   # attempt to create the lock, retaining the warning describing why we
   # couldn't -- it's normally the only thing that explains a failure which
@@ -129,155 +126,43 @@ renv_lock_acquire_impl <- function(path) {
   if (created)
     renv_lock_owner_write(path)
 
-  # a stale lock we could not remove, a non-directory entry at the lock path,
-  # or a guard we can neither take nor remove, cannot be resolved by retrying
-  # even when the parent is writable
+  # a stale lock we could not remove, or a non-directory entry at the lock
+  # path, cannot be resolved by retrying even when the parent is writable
   info <- renv_file_info(path)
   blocked <- !created &&
     renv_file_exists(path) &&
-    (reclaim$removed || reclaim$blocked || !identical(info$isdir, TRUE))
+    (removed || !identical(info$isdir, TRUE))
 
-  reason <- if (reclaim$blocked) reclaim$reason else reason
   list(acquired = created, reason = reason, blocked = blocked)
 
 }
 
-# remove the orphaned lock at 'path'. two processes can both find a lock
-# orphaned, and if one removes it and creates its own before the other acts,
-# the other would remove that live lock (#2482). so a lock is only removed by
-# a process holding a second lock, a guard, and only if it's still orphaned
-# once the guard is held. 'removed' is FALSE when another process is
-# reclaiming the lock, or it no longer needs reclaiming
+# remove the orphaned lock at 'path', returning TRUE if we tried to. two
+# sessions can both find a lock orphaned; if one removes it and creates its
+# own before the other acts, the other would remove that live lock (#2482).
+# so a lock is only removed while holding a second lock (a guard), and only
+# if it is still orphaned then
 renv_lock_reclaim <- function(path) {
 
-  # take the guard and arrange its release with interrupts held off, so that
-  # an interrupt (say, while waiting on a busy lock) can't leave this process
-  # holding a guard it never releases
-  guard <- renv_lock_reclaim_path(path)
-  scope <- environment()
-  status <- renv_suspend_interrupts({
-    status <- renv_lock_reclaim_guard(guard)
-    if (status$held)
-      defer(renv_lock_unlink(guard), scope = scope)
-    status
-  })
-
-  if (!status$held) {
-    status$held <- NULL
-    return(c(list(removed = FALSE), status))
+  # a guard is held only for a moment, so an old one was left behind by a
+  # session that exited while holding it; remove it, so that the next
+  # attempt can take it
+  guard <- paste(path, "reclaim", sep = ".")
+  if (!dir.create(guard, mode = "0755", showWarnings = FALSE)) {
+    if (renv_lock_orphaned(guard))
+      unlink(guard, recursive = TRUE, force = TRUE)
+    return(FALSE)
   }
+
+  defer(unlink(guard, recursive = TRUE, force = TRUE))
 
   if (!renv_lock_orphaned(path))
-    return(list(removed = FALSE, blocked = FALSE))
-
-  dlog("lock", "%s: removing orphaned lock", path)
-  renv_lock_unlink(path)
-  list(removed = TRUE, blocked = FALSE)
-
-}
-
-# take the guard used by renv_lock_reclaim(). the guard is itself a lock, with
-# an owner record, so the same rules decide when one is abandoned: a guard
-# held by a process that is still running on this machine is never taken
-# over, however long that process pauses
-renv_lock_reclaim_guard <- function(guard) {
-
-  if (renv_lock_reclaim_guard_create(guard))
-    return(list(held = TRUE, blocked = FALSE))
-
-  # the guard may have been released since we tried to create it
-  if (!renv_file_exists(guard))
-    return(list(held = FALSE, blocked = FALSE))
-
-  # anything other than a directory here (including a link to nothing) isn't
-  # a guard, so leave it alone; unless it's gone since we looked
-  info <- renv_file_info(guard)
-  if (is.na(info$isdir) && !renv_file_exists(guard))
-    return(list(held = FALSE, blocked = FALSE))
-
-  if (!identical(info$isdir, TRUE)) {
-    reason <- sprintf("%s exists, but is not a directory", renv_path_pretty(guard))
-    return(list(held = FALSE, blocked = TRUE, reason = reason))
-  }
-
-  if (!renv_lock_orphaned(guard))
-    return(list(held = FALSE, blocked = FALSE))
-
-  # a guard holds its owner record, or nothing (or part of a record) if its
-  # creator exited while writing it; leave anything else alone
-  contents <- list.files(guard, all.files = TRUE, no.. = TRUE)
-  recognized <- length(contents) == 0L || (
-    identical(contents, "owner") &&
-    renv_lock_reclaim_owner_record(file.path(guard, "owner"))
-  )
-
-  if (!recognized) {
-    reason <- sprintf("%s holds files that aren't renv's", renv_path_pretty(guard))
-    return(list(held = FALSE, blocked = TRUE, reason = reason))
-  }
-
-  # a process exited while reclaiming the lock; remove what it left behind
-  dlog("lock", "%s: removing abandoned guard", guard)
-  renv_lock_unlink(guard)
-  if (renv_lock_reclaim_guard_create(guard))
-    return(list(held = TRUE, blocked = FALSE))
-
-  # another process may have taken the guard first; if it's still the same
-  # abandoned guard, though, we couldn't remove it
-  if (renv_file_exists(guard) && renv_lock_orphaned(guard)) {
-    reason <- sprintf("could not remove %s", renv_path_pretty(guard))
-    return(list(held = FALSE, blocked = TRUE, reason = reason))
-  }
-
-  list(held = FALSE, blocked = FALSE)
-
-}
-
-# whether 'path' is an owner record as renv_lock_owner_write() writes it, or
-# the start of one
-renv_lock_reclaim_owner_record <- function(path) {
-
-  if (dir.exists(path))
     return(FALSE)
 
-  lines <- tryCatch(readLines(path, warn = FALSE), error = function(e) NULL)
-  !is.null(lines) && all(grepl("^[A-Z][A-Za-z]*:", lines))
+  dlog("lock", "%s: removing orphaned lock", path)
+  unlink(path, recursive = TRUE, force = TRUE)
+  TRUE
 
-}
-
-# evaluate 'expr' with interrupts held off, where R supports that (3.5.0 and
-# later); a pending interrupt is delivered once it completes
-renv_suspend_interrupts <- function(expr) {
-  if (getRversion() < "3.5.0")
-    return(expr)
-  suspend <- get("suspendInterrupts", envir = baseenv())
-  suspend(expr)
-}
-
-# remove a lock or guard; the path is taken literally, as unlink() would
-# otherwise read characters such as '[' in it as a pattern, and could remove
-# another project's lock. unlink() can only be told so from R 4.0.0
-renv_lock_unlink <- function(path) {
-
-  args <- list(path, recursive = TRUE, force = TRUE)
-  if (getRversion() >= "4.0.0")
-    args$expand <- FALSE
-
-  do.call(unlink, args)
-
-}
-
-# the guard for reclaiming the lock at 'path'; named so that it's unlikely to
-# collide with anything else beside the lock
-renv_lock_reclaim_path <- function(path) {
-  paste(path, "renv-reclaim", sep = ".")
-}
-
-renv_lock_reclaim_guard_create <- function(guard) {
-  created <- dir.create(guard, mode = "0755", showWarnings = FALSE)
-  if (created)
-    renv_lock_owner_write(guard)
-  created
 }
 
 # record the host + process that owns a lock, so that renv_lock_orphaned()
@@ -307,7 +192,7 @@ renv_lock_owner_read <- function(path) {
 
   host <- props[["Host"]]
   pid <- suppressWarnings(as.integer(props[["Pid"]]))
-  if (is.null(host) || length(pid) != 1L || is.na(pid))
+  if (is.null(host) || is.na(pid))
     return(NULL)
 
   list(host = host, pid = pid)
@@ -331,7 +216,7 @@ renv_lock_release <- function(path) {
 }
 
 renv_lock_release_impl <- function(path) {
-  renv_lock_unlink(path)
+  unlink(path, recursive = TRUE, force = TRUE)
   remaining <- intersect(path, ls(envir = the$lock_registry, all.names = TRUE))
   rm(list = remaining, envir = the$lock_registry)
   renv_watchdog_notify("LockReleased", list(path = path))
@@ -380,7 +265,7 @@ renv_lock_refresh <- function(lock) {
 
 renv_lock_unload <- function() {
   locks <- ls(envir = the$lock_registry, all.names = TRUE)
-  renv_lock_unlink(locks)
+  unlink(locks, recursive = TRUE, force = TRUE)
 }
 
 renv_lock_path <- function(path) {

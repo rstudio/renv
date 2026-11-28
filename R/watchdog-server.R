@@ -107,7 +107,7 @@ renv_watchdog_server_exit <- function(server, client, lockenv) {
 
   # remove any existing locks
   locks <- ls(envir = lockenv, all.names = TRUE)
-  renv_lock_unlink(locks)
+  unlink(locks, recursive = TRUE, force = TRUE)
 
   # shut down the socket server
   close(server$socket)
