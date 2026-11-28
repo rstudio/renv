@@ -726,6 +726,25 @@ test_that("we parse package references from arbitrary yaml fields", {
   expect_true("rticles" %in% deps$Package)
 })
 
+test_that("empty package names in yaml fields are skipped", {
+
+  document <- heredoc('
+    ---
+    output:
+      \'""::html_document\': default
+      bookdown::html_book: default
+    other: \'""::f\'
+    ---
+  ')
+
+  rmd <- renv_scope_tempfile("renv-test-", fileext = ".Rmd")
+  writeLines(document, con = rmd)
+
+  deps <- dependencies(rmd)
+  expect_setequal(deps$Package, c("rmarkdown", "bookdown"))
+
+})
+
 test_that("we infer dependencies from plumber _server.yml engine field", {
   deps <- dependencies("resources/_server.yml")
   expect_true("plumber2" %in% deps$Package)

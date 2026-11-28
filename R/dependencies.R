@@ -884,7 +884,9 @@ renv_dependencies_discover_rmd_yaml_header <- function(path, mode) {
     for (value in values) {
       call <- tryCatch(parse(text = value)[[1]], error = function(err) NULL)
       if (renv_call_matches(call, names = c("::", ":::"), nargs = 2L)) {
-        deps$push(as.character(call[[2L]]))
+        package <- as.character(call[[2L]])
+        if (!is.na(package) && nzchar(package))
+          deps$push(package)
       }
     }
 
