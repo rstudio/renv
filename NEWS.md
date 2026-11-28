@@ -1,5 +1,11 @@
 # renv (development version)
 
+* renv no longer waits forever for a lock left behind by an R session that
+  exited without releasing it, once another process has been given that
+  session's process id. Since renv 1.2.4, a lock held by a running process on
+  the same machine is never treated as abandoned; renv now also checks that
+  the running process started before the lock was created. (#2479)
+
 * `renv::sysreqs()` now reports its pre-install commands and its package
   install command consistently. Previously, only the install command was
   prefixed with `sudo`. Both are now prefixed with `sudo` (with shell snippets

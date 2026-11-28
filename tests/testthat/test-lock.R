@@ -330,6 +330,61 @@ test_that("a lock held by a live process is not orphaned, even if stale", {
 
 })
 
+test_that("a stale lock whose owner's process id was reused is orphaned", {
+
+  skip_on_cran()
+
+  renv_scope_options(renv.lock.timeout = 60L)
+
+  path <- renv_lock_path(renv_scope_tempfile())
+  dir.create(path)
+
+  # record this (live) process as the owner, but date the owner record from
+  # before this process started, as if another process had written it and
+  # its id had since been reused by this one
+  owner <- file.path(path, "owner")
+  contents <- c(
+    sprintf("Host: %s", renv_platform_nodename()),
+    sprintf("Pid: %i", Sys.getpid())
+  )
+  writeLines(contents, con = owner)
+
+  started <- Sys.time() - proc.time()[["elapsed"]]
+  Sys.setFileTime(owner, started - 3600)
+
+  # a fresh lock is still in use ...
+  expect_false(renv_lock_orphaned(path))
+
+  # ... but a stale one is orphaned, as its owner is gone
+  Sys.setFileTime(path, Sys.time() - 3600)
+  expect_true(renv_lock_orphaned(path))
+
+})
+
+test_that("renv_process_started() reports when a process started", {
+
+  skip_on_cran()
+
+  started <- renv_process_started(Sys.getpid())
+  expected <- as.numeric(Sys.time()) - proc.time()[["elapsed"]]
+  expect_lt(abs(started - expected), 5)
+
+  # find a pid that isn't currently in use
+  deadpid <- 2147483646L
+  while (renv_process_exists(deadpid))
+    deadpid <- deadpid - 1L
+
+  expect_true(is.na(renv_process_started(deadpid)))
+
+})
+
+test_that("elapsed times reported by ps are parsed", {
+  expect_equal(renv_process_etime_seconds("   05:06"), 306)
+  expect_equal(renv_process_etime_seconds("01:02:03"), 3723)
+  expect_equal(renv_process_etime_seconds("2-03:04:05"), 2 * 86400 + 11045)
+  expect_error(renv_process_etime_seconds(character()))
+})
+
 test_that("a lock owned by a dead process falls back to the timeout", {
 
   skip_on_cran()
