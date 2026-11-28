@@ -106,12 +106,8 @@ renv_lock_acquire_abort <- function(path, reason) {
 # https://rcrowley.org/2010/01/06/things-unix-can-do-atomically.html
 renv_lock_acquire_impl <- function(path) {
 
-  # check for orphaned locks
-  orphaned <- renv_lock_orphaned(path)
-  if (orphaned) {
-    dlog("lock", "%s: removing orphaned lock", path)
-    unlink(path, recursive = TRUE, force = TRUE)
-  }
+  # check for an orphaned lock, and remove it if we can
+  orphaned <- renv_lock_orphaned(path) && renv_lock_reclaim(path)
 
   # attempt to create the lock, retaining the warning describing why we
   # couldn't -- it's normally the only thing that explains a failure which
@@ -138,6 +134,47 @@ renv_lock_acquire_impl <- function(path) {
     (orphaned || !identical(info$isdir, TRUE))
 
   list(acquired = created, reason = reason, blocked = blocked)
+
+}
+
+# remove the orphaned lock at 'path'. two processes can both find a lock
+# orphaned, and if one removes it and creates its own before the other acts,
+# the other would remove that live lock (#2482). so a lock is only removed by
+# a process holding a second lock, a guard, and only if it's still orphaned
+# once the guard is held. returns FALSE if another process is reclaiming the
+# lock, or it no longer needs reclaiming
+renv_lock_reclaim <- function(path) {
+
+  guard <- paste(path, "reclaim", sep = ".")
+  if (!renv_lock_reclaim_guard(guard))
+    return(FALSE)
+
+  defer(unlink(guard, recursive = TRUE, force = TRUE))
+
+  if (!renv_lock_orphaned(path))
+    return(FALSE)
+
+  dlog("lock", "%s: removing orphaned lock", path)
+  unlink(path, recursive = TRUE, force = TRUE)
+  TRUE
+
+}
+
+# take the guard used by renv_lock_reclaim(). it's held only while a lock is
+# checked and removed, so one more than a few seconds old was left by a
+# process that exited while reclaiming a lock, and is removed
+renv_lock_reclaim_guard <- function(guard) {
+
+  if (dir.create(guard, mode = "0755", showWarnings = FALSE))
+    return(TRUE)
+
+  info <- renv_file_info(guard)
+  age <- difftime(Sys.time(), info$mtime, units = "secs")
+  if (is.na(age) || age < 10)
+    return(FALSE)
+
+  unlink(guard, recursive = TRUE, force = TRUE)
+  dir.create(guard, mode = "0755", showWarnings = FALSE)
 
 }
 

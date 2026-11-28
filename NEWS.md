@@ -1,5 +1,11 @@
 # renv (development version)
 
+* Fixed an issue where two R sessions waiting on the same abandoned lock could
+  both take it over. One could remove the lock the other had just created, so
+  both went on as though they held it, and could write to the package cache at
+  the same time. Removing an abandoned lock is now coordinated between
+  sessions. (#2482)
+
 * `renv::sysreqs()` now reports its pre-install commands and its package
   install command consistently. Previously, only the install command was
   prefixed with `sudo`. Both are now prefixed with `sudo` (with shell snippets

@@ -309,6 +309,66 @@ test_that("old locks are considered 'orphaned'", {
 
 })
 
+# https://github.com/rstudio/renv/issues/2482
+test_that("a lock found orphaned is only removed if it still is", {
+
+  skip_on_cran()
+
+  path <- renv_lock_path(renv_scope_tempfile("renv-lock-"))
+
+  # another process holds a fresh lock here; it replaced the orphaned lock
+  # we saw, after we saw it
+  dir.create(path)
+  defer(unlink(path, recursive = TRUE))
+
+  checks <- 0L
+  orphaned <- get("renv_lock_orphaned", envir = asNamespace("renv"))
+  renv_scope_binding(
+    envir       = asNamespace("renv"),
+    symbol      = "renv_lock_orphaned",
+    replacement = function(path) {
+      checks <<- checks + 1L
+      checks == 1L || orphaned(path)
+    }
+  )
+
+  status <- renv_lock_acquire_impl(path)
+  expect_false(status$acquired)
+  expect_false(status$blocked)
+  expect_true(dir.exists(path))
+
+})
+
+test_that("an orphaned lock is left alone while another process reclaims it", {
+
+  skip_on_cran()
+
+  renv_scope_options(renv.lock.timeout = 60L)
+
+  path <- renv_lock_path(renv_scope_tempfile("renv-lock-"))
+  dir.create(path)
+  Sys.setFileTime(path, Sys.time() - 3600)
+  expect_true(renv_lock_orphaned(path))
+
+  # another process is reclaiming the lock
+  guard <- paste(path, "reclaim", sep = ".")
+  dir.create(guard)
+  defer(unlink(guard, recursive = TRUE))
+
+  status <- renv_lock_acquire_impl(path)
+  expect_false(status$acquired)
+  expect_false(status$blocked)
+  expect_true(dir.exists(path))
+
+  # a process that died while reclaiming the lock left the guard behind
+  Sys.setFileTime(guard, Sys.time() - 3600)
+
+  status <- renv_lock_acquire_impl(path)
+  expect_true(status$acquired)
+  expect_false(dir.exists(guard))
+
+})
+
 test_that("a lock held by a live process is not orphaned, even if stale", {
 
   skip_on_cran()
