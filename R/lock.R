@@ -64,8 +64,9 @@ renv_lock_acquire <- function(path, watchdog = TRUE) {
   # mark this path as locked by us
   the$lock_registry[[path]] <- 1L
 
-  # notify the watchdog
-  if (watchdog)
+  # notify the watchdog; 'watchdog = FALSE' only declines to start one, so
+  # a watchdog that's already running still learns of this lock
+  if (watchdog || renv_watchdog_running())
     renv_watchdog_notify("LockAcquired", list(path = path))
 
   # TRUE to mark successful lock
