@@ -309,33 +309,49 @@ test_that("old locks are considered 'orphaned'", {
 
 })
 
+# create a stale lock at a new path, with no owner record
+renv_test_orphaned_lock <- function(scope = parent.frame()) {
+  path <- renv_lock_path(renv_scope_tempfile("renv-lock-", scope = scope))
+  dir.create(path)
+  Sys.setFileTime(path, Sys.time() - 3600)
+  path
+}
+
+# write an owner record for a process on this host
+renv_test_lock_owner <- function(path, pid) {
+  contents <- c(
+    sprintf("Host: %s", renv_platform_nodename()),
+    sprintf("Pid: %i", pid)
+  )
+  writeLines(contents, con = file.path(path, "owner"))
+}
+
 # https://github.com/rstudio/renv/issues/2482
-test_that("a lock found orphaned is only removed if it still is", {
+test_that("an orphaned lock is checked again once its reclaim guard is held", {
 
   skip_on_cran()
 
-  path <- renv_lock_path(renv_scope_tempfile("renv-lock-"))
+  renv_scope_options(renv.lock.timeout = 60L)
+  path <- renv_test_orphaned_lock()
 
-  # another process holds a fresh lock here; it replaced the orphaned lock
-  # we saw, after we saw it
-  dir.create(path)
-  defer(unlink(path, recursive = TRUE))
-
-  checks <- 0L
-  orphaned <- get("renv_lock_orphaned", envir = asNamespace("renv"))
+  # just before we take the guard, another process reclaims the lock and
+  # takes it
+  take <- get("renv_lock_reclaim_guard", envir = asNamespace("renv"))
   renv_scope_binding(
     envir       = asNamespace("renv"),
-    symbol      = "renv_lock_orphaned",
-    replacement = function(path) {
-      checks <<- checks + 1L
-      checks == 1L || orphaned(path)
+    symbol      = "renv_lock_reclaim_guard",
+    replacement = function(guard) {
+      unlink(path, recursive = TRUE)
+      dir.create(path)
+      file.create(file.path(path, "marker"))
+      take(guard)
     }
   )
 
   status <- renv_lock_acquire_impl(path)
   expect_false(status$acquired)
   expect_false(status$blocked)
-  expect_true(dir.exists(path))
+  expect_true(file.exists(file.path(path, "marker")))
 
 })
 
@@ -344,28 +360,85 @@ test_that("an orphaned lock is left alone while another process reclaims it", {
   skip_on_cran()
 
   renv_scope_options(renv.lock.timeout = 60L)
+  path <- renv_test_orphaned_lock()
 
-  path <- renv_lock_path(renv_scope_tempfile("renv-lock-"))
-  dir.create(path)
-  Sys.setFileTime(path, Sys.time() - 3600)
-  expect_true(renv_lock_orphaned(path))
-
-  # another process is reclaiming the lock
+  # a process on this host that is still running holds the guard, even one
+  # that has held it for a long time
   guard <- paste(path, "reclaim", sep = ".")
   dir.create(guard)
-  defer(unlink(guard, recursive = TRUE))
+  renv_test_lock_owner(guard, Sys.getpid())
+
+  status <- renv_lock_acquire_impl(path)
+  expect_false(status$acquired)
+  expect_false(status$blocked)
+
+  Sys.setFileTime(guard, Sys.time() - 3600)
 
   status <- renv_lock_acquire_impl(path)
   expect_false(status$acquired)
   expect_false(status$blocked)
   expect_true(dir.exists(path))
 
-  # a process that died while reclaiming the lock left the guard behind
+  # the process holding the guard exited while reclaiming the lock
+  deadpid <- 2147483646L
+  while (renv_process_exists(deadpid))
+    deadpid <- deadpid - 1L
+
+  renv_test_lock_owner(guard, deadpid)
   Sys.setFileTime(guard, Sys.time() - 3600)
 
   status <- renv_lock_acquire_impl(path)
   expect_true(status$acquired)
   expect_false(dir.exists(guard))
+
+})
+
+test_that("an entry at the reclaim guard's path that isn't a guard is kept", {
+
+  skip_on_cran()
+
+  renv_scope_options(renv.lock.timeout = 60L)
+  path <- renv_test_orphaned_lock()
+
+  guard <- paste(path, "reclaim", sep = ".")
+  writeLines("not a guard", con = guard)
+
+  status <- renv_lock_acquire_impl(path)
+  expect_false(status$acquired)
+  expect_true(status$blocked)
+  expect_match(status$reason, "not a directory", fixed = TRUE)
+  expect_equal(readLines(guard), "not a guard")
+
+})
+
+test_that("an abandoned reclaim guard that can't be removed blocks the lock", {
+
+  skip_on_cran()
+  skip_on_os("windows")
+
+  # root ignores the directory permissions we rely on here
+  skip_if(identical(unname(Sys.info()[["effective_user"]]), "root"))
+
+  renv_scope_options(renv.lock.timeout = 60L)
+
+  parent <- renv_scope_tempfile("renv-locks-")
+  dir.create(parent)
+  path <- renv_lock_path(file.path(parent, "test.lock"))
+  dir.create(path)
+  Sys.setFileTime(path, Sys.time() - 3600)
+
+  # an abandoned guard we can't remove, as with another user's guard in a
+  # directory with the sticky bit set
+  guard <- paste(path, "reclaim", sep = ".")
+  dir.create(guard)
+  Sys.setFileTime(guard, Sys.time() - 3600)
+  Sys.chmod(parent, "0555")
+  defer(Sys.chmod(parent, "0755"))
+
+  status <- renv_lock_acquire_impl(path)
+  expect_false(status$acquired)
+  expect_true(status$blocked)
+  expect_match(status$reason, "could not remove", fixed = TRUE)
 
 })
 
