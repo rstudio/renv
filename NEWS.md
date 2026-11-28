@@ -1,5 +1,12 @@
 # renv (development version)
 
+* Loading a project no longer starts renv's watchdog process. The watchdog
+  cleans up the locks of an R session that exits unexpectedly. It was started
+  by the lock renv takes while activating the sandbox, so a separate R process
+  ran beside every R session using renv, even sessions that never install a
+  package. renv now starts the watchdog only for operations that write to
+  shared state, such as the package cache. (#2139)
+
 * `renv::sysreqs()` now reports its pre-install commands and its package
   install command consistently. Previously, only the install command was
   prefixed with `sudo`. Both are now prefixed with `sudo` (with shell snippets
