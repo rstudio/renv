@@ -492,6 +492,39 @@ test_that("glue::glue() calls with unknown delimiters are skipped", {
 
 })
 
+# https://github.com/rstudio/renv/issues/2478
+test_that("empty package names don't hide a file's other dependencies", {
+
+  code <- heredoc('
+    library(A)
+    library("")
+    require("")
+    requireNamespace("")
+    loadNamespace("")
+    xfun::pkg_attach("")
+    ""::f()
+    citation("")
+    system.file(package = "")
+    data(x, package = "")
+    pacman::p_load("")
+    pacman::p_load(char = "")
+    modules::import("")
+    modules::import(paste0("B"))
+    import::from("", f)
+    use("")
+    glue::glue("{library(\'\')}")
+    library(NA_character_)
+  ')
+
+  script <- renv_scope_tempfile("renv-test-", fileext = ".R")
+  writeLines(code, con = script)
+
+  deps <- dependencies(script, errors = "fatal")
+  expected <- c("A", "glue", "import", "modules", "pacman", "xfun")
+  expect_setequal(deps$Package, expected)
+
+})
+
 test_that("set_engine() package usages are found", {
   deps <- dependencies("resources/parsnip.R")
   expect_setequal(deps$Package, c("glmnet"))
