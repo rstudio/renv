@@ -889,12 +889,12 @@ test_that("namespace-qualified calls resolve only to permitted base functions", 
   expect_true("A" %in% deps$Package)
   expect_false("B" %in% deps$Package)
 
-  code <- c(
-    'targets::tar_option_set(packages = base:::Sys.setenv(RENV_TESTS_VALUE = "targets"))',
-    'targets::tar_option_set(packages = base::c("C", "D"))',
-    'targets::tar_option_set(packages = "base"::c("E"))',
-    'targets::tar_option_set(packages = base::"c"("F"))'
-  )
+  code <- heredoc('
+    targets::tar_option_set(packages = base:::Sys.setenv(RENV_TESTS_VALUE = "targets"))
+    targets::tar_option_set(packages = base::c("C", "D"))
+    targets::tar_option_set(packages = "base"::c("E"))
+    targets::tar_option_set(packages = base::"c"("F"))
+  ')
 
   script <- renv_scope_tempfile("renv-test-", fileext = ".R")
   writeLines(code, con = script)
