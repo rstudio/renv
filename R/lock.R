@@ -190,8 +190,11 @@ renv_lock_reclaim_guard <- function(guard) {
     return(list(held = FALSE, blocked = FALSE))
 
   # anything other than a directory here (including a link to nothing) isn't
-  # a guard, so leave it alone
+  # a guard, so leave it alone; unless it's gone since we looked
   info <- renv_file_info(guard)
+  if (is.na(info$isdir) && !renv_file_exists(guard))
+    return(list(held = FALSE, blocked = FALSE))
+
   if (!identical(info$isdir, TRUE)) {
     reason <- sprintf("%s exists, but is not a directory", renv_path_pretty(guard))
     return(list(held = FALSE, blocked = TRUE, reason = reason))
@@ -200,13 +203,12 @@ renv_lock_reclaim_guard <- function(guard) {
   if (!renv_lock_orphaned(guard))
     return(list(held = FALSE, blocked = FALSE))
 
-  # a guard holds its owner record, or nothing if its creator exited before
-  # writing one; leave anything else alone
+  # a guard holds its owner record, or nothing (or part of a record) if its
+  # creator exited while writing it; leave anything else alone
   contents <- list.files(guard, all.files = TRUE, no.. = TRUE)
   recognized <- length(contents) == 0L || (
     identical(contents, "owner") &&
-    !dir.exists(file.path(guard, "owner")) &&
-    !is.null(renv_lock_owner_read(guard))
+    renv_lock_reclaim_owner_record(file.path(guard, "owner"))
   )
 
   if (!recognized) {
@@ -228,6 +230,18 @@ renv_lock_reclaim_guard <- function(guard) {
   }
 
   list(held = FALSE, blocked = FALSE)
+
+}
+
+# whether 'path' is an owner record as renv_lock_owner_write() writes it, or
+# the start of one
+renv_lock_reclaim_owner_record <- function(path) {
+
+  if (dir.exists(path))
+    return(FALSE)
+
+  lines <- tryCatch(readLines(path, warn = FALSE), error = function(e) NULL)
+  !is.null(lines) && all(grepl("^[A-Z][A-Za-z]*:", lines))
 
 }
 
