@@ -82,9 +82,9 @@ renv_lock_writable <- function(path) {
   # failure to create it can never be blamed on another process
   probe <- sprintf("%s.probe-%i", path, Sys.getpid())
 
-  unlink(probe, recursive = TRUE, force = TRUE)
+  renv_lock_unlink(probe)
   created <- dir.create(probe, mode = "0755", showWarnings = FALSE)
-  unlink(probe, recursive = TRUE, force = TRUE)
+  renv_lock_unlink(probe)
 
   created
 
@@ -158,7 +158,7 @@ renv_lock_reclaim <- function(path) {
   status <- renv_suspend_interrupts({
     status <- renv_lock_reclaim_guard(guard)
     if (status$held)
-      defer(unlink(guard, recursive = TRUE, force = TRUE), scope = scope)
+      defer(renv_lock_unlink(guard), scope = scope)
     status
   })
 
@@ -171,7 +171,7 @@ renv_lock_reclaim <- function(path) {
     return(list(removed = FALSE, blocked = FALSE))
 
   dlog("lock", "%s: removing orphaned lock", path)
-  unlink(path, recursive = TRUE, force = TRUE)
+  renv_lock_unlink(path)
   list(removed = TRUE, blocked = FALSE)
 
 }
@@ -200,9 +200,16 @@ renv_lock_reclaim_guard <- function(guard) {
   if (!renv_lock_orphaned(guard))
     return(list(held = FALSE, blocked = FALSE))
 
+  # a guard holds nothing but its owner record; leave anything else alone
+  contents <- list.files(guard, all.files = TRUE, no.. = TRUE)
+  if (!all(contents %in% "owner")) {
+    reason <- sprintf("%s holds files that aren't renv's", renv_path_pretty(guard))
+    return(list(held = FALSE, blocked = TRUE, reason = reason))
+  }
+
   # a process exited while reclaiming the lock; remove what it left behind
   dlog("lock", "%s: removing abandoned guard", guard)
-  unlink(guard, recursive = TRUE, force = TRUE)
+  renv_lock_unlink(guard)
   if (renv_lock_reclaim_guard_create(guard))
     return(list(held = TRUE, blocked = FALSE))
 
@@ -224,6 +231,13 @@ renv_suspend_interrupts <- function(expr) {
     return(expr)
   suspend <- get("suspendInterrupts", envir = baseenv())
   suspend(expr)
+}
+
+# remove a lock or guard; the path is taken literally, as unlink() would
+# otherwise read characters such as '[' in it as a pattern, and could remove
+# another project's lock
+renv_lock_unlink <- function(path) {
+  unlink(path, recursive = TRUE, force = TRUE, expand = FALSE)
 }
 
 # the guard for reclaiming the lock at 'path'; named so that it's unlikely to
@@ -290,7 +304,7 @@ renv_lock_release <- function(path) {
 }
 
 renv_lock_release_impl <- function(path) {
-  unlink(path, recursive = TRUE, force = TRUE)
+  renv_lock_unlink(path)
   remaining <- intersect(path, ls(envir = the$lock_registry, all.names = TRUE))
   rm(list = remaining, envir = the$lock_registry)
   renv_watchdog_notify("LockReleased", list(path = path))
@@ -339,7 +353,7 @@ renv_lock_refresh <- function(lock) {
 
 renv_lock_unload <- function() {
   locks <- ls(envir = the$lock_registry, all.names = TRUE)
-  unlink(locks, recursive = TRUE, force = TRUE)
+  renv_lock_unlink(locks)
 }
 
 renv_lock_path <- function(path) {

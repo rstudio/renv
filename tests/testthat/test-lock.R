@@ -409,15 +409,51 @@ test_that("an entry at the reclaim guard's path that isn't a guard is kept", {
   expect_match(status$reason, "not a directory", fixed = TRUE)
   expect_equal(readLines(guard), "not a guard")
 
-  # nor is a link to nothing
-  skip_on_os("windows")
+  # nor is an abandoned directory holding anything but an owner record
   unlink(guard)
-  file.symlink(file.path(dirname(path), "missing"), guard)
+  dir.create(guard)
+  writeLines("data", con = file.path(guard, "renv.lock"))
+  Sys.setFileTime(guard, Sys.time() - 3600)
 
   status <- renv_lock_acquire_impl(path)
   expect_false(status$acquired)
   expect_true(status$blocked)
-  expect_true(nzchar(Sys.readlink(guard)))
+  expect_equal(readLines(file.path(guard, "renv.lock")), "data")
+
+  # nor is a link to nothing
+  skip_on_os("windows")
+  unlink(guard, recursive = TRUE)
+  target <- file.path(dirname(path), "missing")
+  file.symlink(target, guard)
+
+  status <- renv_lock_acquire_impl(path)
+  expect_false(status$acquired)
+  expect_true(status$blocked)
+  expect_equal(Sys.readlink(guard), target)
+
+})
+
+test_that("lock paths are removed literally, not as patterns", {
+
+  skip_on_cran()
+  skip_on_os("windows")
+
+  renv_scope_options(renv.config.locking.enabled = TRUE)
+
+  # 'project[1]' would match 'project1' as a pattern
+  root <- renv_scope_tempfile("renv-projects-")
+  ensure_directory(file.path(root, c("project[1]", "project1")))
+
+  ours <- renv_lock_path(file.path(root, "project[1]", "lock"))
+  theirs <- file.path(root, "project1", "lock")
+  dir.create(theirs)
+
+  renv_lock_acquire(ours)
+  expect_true(dir.exists(ours))
+
+  renv_lock_release(ours)
+  expect_false(dir.exists(ours))
+  expect_true(dir.exists(theirs))
 
 })
 

@@ -4,7 +4,10 @@
   both take it over. One could remove the lock the other had just created, so
   both went on as though they held it, and could write to the package cache at
   the same time. Removing an abandoned lock is now coordinated between
-  sessions. (#2482)
+  sessions. renv also no longer reads lock paths as patterns when removing
+  them; releasing a lock in a project whose path contains brackets, such as
+  `project[1]`, could remove the lock of another project (here `project1`)
+  instead. (#2482)
 
 * `renv::sysreqs()` now reports its pre-install commands and its package
   install command consistently. Previously, only the install command was
