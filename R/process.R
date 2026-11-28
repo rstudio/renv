@@ -55,10 +55,15 @@ renv_process_context <- function() {
   if (length(boot) != 1L || !nzchar(boot) || is.na(pidns) || !nzchar(pidns))
     return(NA_character_)
 
-  # kernels before 5.6 have no time namespaces; every process shares one
-  timens <- Sys.readlink("/proc/self/ns/time")
+  # kernels before 5.6 have no time namespaces, and so no link for them;
+  # every process there shares the one clock
+  timens <- if (file.exists("/proc/self/ns/time"))
+    Sys.readlink("/proc/self/ns/time")
+  else
+    "-"
+
   if (is.na(timens) || !nzchar(timens))
-    timens <- "-"
+    return(NA_character_)
 
   paste(sysname, boot, pidns, timens)
 
@@ -74,14 +79,13 @@ renv_process_proc_own <- function() {
   if (!identical(self, as.character(Sys.getpid())))
     return(FALSE)
 
+  # kernels before 4.1 don't report NSpid; without it, we can't be sure
   status <- renv_process_proc_read("/proc/self/status")
   nspid <- grep("^NSpid:", status, value = TRUE, useBytes = TRUE)
+  if (length(nspid) != 1L)
+    return(FALSE)
 
-  # kernels before 4.1 don't report NSpid
-  if (length(nspid) == 0L)
-    return(TRUE)
-
-  ids <- strsplit(trimws(sub("^NSpid:", "", nspid[[1L]])), "\\s+")[[1L]]
+  ids <- strsplit(trimws(sub("^NSpid:", "", nspid)), "\\s+")[[1L]]
   length(ids) == 1L
 
 }
