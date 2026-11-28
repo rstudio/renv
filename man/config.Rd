@@ -188,6 +188,27 @@ attempt to copy a directory could leave a half-copied directory behind
 in the final location.
 }
 
+\section{The watchdog}{
+
+
+When renv writes to state that is shared between \R sessions, such as the
+package cache, it holds a lock so that other sessions wait until it's done.
+The first time an \R session takes one of these locks, renv starts a
+watchdog: a separate \R process that marks the session's locks as still in
+use, and removes them if the session exits unexpectedly (for example, if it
+crashes), so that other sessions don't wait on them. The watchdog exits
+when its \R session does.
+
+By default, the watchdog is not used on Windows, with \R versions before
+4.0, or in \R processes started by callr or as workers of a parallel socket
+cluster. To turn it off elsewhere, set the environment variable
+\code{RENV_WATCHDOG_ENABLED = FALSE}; for example, in a startup \code{.Renviron} file.
+This is safe as long as you don't run several \R sessions that install
+packages at the same time. Without the watchdog, a lock left behind by an \R
+session that exited unexpectedly is removed once it's older than 60
+seconds.
+}
+
 \section{Project-local settings}{
 
 

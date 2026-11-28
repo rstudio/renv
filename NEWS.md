@@ -5,7 +5,9 @@
   R session that exits unexpectedly. It was started by the lock renv takes on
   the sandbox, so wherever the watchdog is enabled (it is off by default on
   Windows), a separate R process ran beside each R session using renv, even
-  sessions that never install a package. (#2139)
+  sessions that never install a package. `?renv::config` now describes the
+  watchdog, and how to turn it off with `RENV_WATCHDOG_ENABLED = FALSE`.
+  (#2139)
 
 * `renv::sysreqs()` now reports its pre-install commands and its package
   install command consistently. Previously, only the install command was
