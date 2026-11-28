@@ -330,152 +330,6 @@ test_that("a lock held by a live process is not orphaned, even if stale", {
 
 })
 
-# create a lock with the given owner record, aged past the lock timeout
-renv_test_stale_lock <- function(owner, scope = parent.frame()) {
-  path <- renv_lock_path(renv_scope_tempfile(scope = scope))
-  dir.create(path)
-  writeLines(owner, con = file.path(path, "owner"))
-  Sys.setFileTime(path, Sys.time() - 3600)
-  path
-}
-
-test_that("a stale lock whose owner's process id was reused is orphaned", {
-
-  skip_on_cran()
-  skip_on_os("linux")
-
-  renv_scope_options(renv.lock.timeout = 60L)
-
-  # the owner record names this (live) process
-  created <- as.numeric(Sys.time()) - 600
-  owner <- c(
-    sprintf("Host: %s", renv_platform_nodename()),
-    sprintf("Pid: %i", Sys.getpid()),
-    sprintf("Created: %.3f", created),
-    sprintf("Context: %s", renv_process_self()$context)
-  )
-
-  started <- NULL
-  renv_scope_binding(
-    envir       = asNamespace("renv"),
-    symbol      = "renv_process_started",
-    replacement = function(pid) started
-  )
-
-  # the process with that id started after the lock was created, so it
-  # isn't the owner
-  started <- created + 60
-  expect_true(renv_lock_orphaned(renv_test_stale_lock(owner)))
-
-  # the process started before the lock was created, so it is the owner
-  started <- created - 60
-  expect_false(renv_lock_orphaned(renv_test_stale_lock(owner)))
-
-  # we can't tell when the process started
-  started <- NA_real_
-  expect_false(renv_lock_orphaned(renv_test_stale_lock(owner)))
-
-  # the lock doesn't record when it was created, as with older renv
-  started <- created + 60
-  expect_false(renv_lock_orphaned(renv_test_stale_lock(owner[1:2])))
-
-  # the lock was recorded on another operating system sharing this host
-  # name (as with Windows and WSL), where this process id means another
-  # process
-  record <- c(owner[1:3], "Context: Linux boot pid:[1] -")
-  expect_false(renv_lock_orphaned(renv_test_stale_lock(record)))
-
-})
-
-test_that("on Linux, a stale lock whose owner's process id was reused is orphaned", {
-
-  skip_on_cran()
-  skip_if_not(renv_platform_linux())
-
-  context <- renv_process_self()$context
-  skip_if(is.na(context), "/proc doesn't show this process's own view")
-
-  renv_scope_options(renv.lock.timeout = 60L)
-
-  # the owner record names this (live) process
-  started <- renv_process_proc_starttime(Sys.getpid())
-  owner <- c(
-    sprintf("Host: %s", renv_platform_nodename()),
-    sprintf("Pid: %i", Sys.getpid()),
-    sprintf("Created: %.3f", as.numeric(Sys.time())),
-    sprintf("Context: %s", context)
-  )
-
-  # the record matches this process, so it is the owner
-  record <- c(owner, sprintf("Started: %.0f", started))
-  expect_false(renv_lock_orphaned(renv_test_stale_lock(record)))
-
-  # a process with this id that started at another time isn't the owner
-  record <- c(owner, sprintf("Started: %.0f", started - 100))
-  expect_true(renv_lock_orphaned(renv_test_stale_lock(record)))
-
-  # a record made on another boot or in another pid namespace numbers
-  # processes differently, so we can't tell
-  record <- c(
-    owner[1:3],
-    "Context: other pid:[1]",
-    sprintf("Started: %.0f", started - 100)
-  )
-  expect_false(renv_lock_orphaned(renv_test_stale_lock(record)))
-
-  # a record without these details, as with older renv
-  expect_false(renv_lock_orphaned(renv_test_stale_lock(owner[1:2])))
-
-})
-
-test_that("renv_process_started() reports when a process started", {
-
-  skip_on_cran()
-  skip_on_os("linux")
-
-  tool <- if (renv_platform_windows()) "powershell.exe" else "ps"
-  skip_if(!nzchar(Sys.which(tool)), paste(tool, "is not available"))
-
-  started <- renv_process_started(Sys.getpid())
-  expected <- as.numeric(Sys.time()) - proc.time()[["elapsed"]]
-  expect_lt(abs(started - expected), 5)
-
-  # find a pid that isn't currently in use
-  deadpid <- 2147483646L
-  while (renv_process_exists(deadpid))
-    deadpid <- deadpid - 1L
-
-  expect_true(is.na(renv_process_started(deadpid)))
-
-})
-
-test_that("elapsed times reported by ps are parsed", {
-  expect_equal(renv_process_etime_seconds("   05:06"), 306)
-  expect_equal(renv_process_etime_seconds("01:02:03"), 3723)
-  expect_equal(renv_process_etime_seconds("2-03:04:05"), 2 * 86400 + 11045)
-  expect_true(is.na(renv_process_etime_seconds(character())))
-  expect_true(is.na(renv_process_etime_seconds("ELAPSED")))
-})
-
-test_that("start times are read from /proc/<pid>/stat lines", {
-
-  # the command name can contain spaces, parentheses, and bytes that aren't
-  # valid in the current locale
-  fields <- c("S", 1:18, 4242, 1:10)
-  stat <- paste0("1234 (a) b \xe2\x82) ", paste(fields, collapse = " "))
-  expect_equal(renv_process_stat_starttime(stat), 4242)
-
-  expect_true(is.na(renv_process_stat_starttime(character())))
-  expect_true(is.na(renv_process_stat_starttime("1234 (R) S 1")))
-
-})
-
-test_that("errors from setTimeLimit() reach the caller of a process check", {
-  message <- gettext("reached elapsed time limit", domain = "R")
-  expect_error(renv_process_try(stop(message), NA), message, fixed = TRUE)
-  expect_true(is.na(renv_process_try(stop("cannot open file"), NA)))
-})
-
 test_that("a lock owned by a dead process falls back to the timeout", {
 
   skip_on_cran()
@@ -502,6 +356,92 @@ test_that("a lock owned by a dead process falls back to the timeout", {
 
   Sys.setFileTime(path, Sys.time() - 3600)
   expect_true(renv_lock_orphaned(path))
+
+})
+
+# create a stale lock owned by this (live) process, whose owner record also
+# holds 'fields'
+renv_test_stale_lock <- function(fields, scope = parent.frame()) {
+
+  path <- renv_lock_path(renv_scope_tempfile(scope = scope))
+  dir.create(path)
+
+  contents <- c(
+    sprintf("Host: %s", renv_platform_nodename()),
+    sprintf("Pid: %i", Sys.getpid()),
+    fields
+  )
+
+  writeLines(contents, con = file.path(path, "owner"))
+  Sys.setFileTime(path, Sys.time() - 3600)
+  path
+
+}
+
+# https://github.com/rstudio/renv/issues/2479
+test_that("a lock whose owner's process id was reused falls back to the timeout", {
+
+  skip_on_cran()
+
+  renv_scope_options(renv.lock.timeout = 60L)
+
+  # report a boot id and start time for this process, as Linux would
+  renv_scope_binding(
+    envir       = asNamespace("renv"),
+    symbol      = "renv_process_boot",
+    replacement = function() "boot-2"
+  )
+
+  renv_scope_binding(
+    envir       = asNamespace("renv"),
+    symbol      = "renv_process_started",
+    replacement = function(pid) "2000"
+  )
+
+  # the owner itself
+  path <- renv_test_stale_lock(c("Boot: boot-2", "Started: 2000"))
+  expect_false(renv_lock_orphaned(path))
+
+  # a process that started at another time, or under another boot
+  path <- renv_test_stale_lock(c("Boot: boot-2", "Started: 1000"))
+  expect_true(renv_lock_orphaned(path))
+
+  path <- renv_test_stale_lock(c("Boot: boot-1", "Started: 2000"))
+  expect_true(renv_lock_orphaned(path))
+
+  # a lock written by an older version of renv
+  path <- renv_test_stale_lock(character())
+  expect_false(renv_lock_orphaned(path))
+
+})
+
+test_that("a lock records what the platform reports about its owner", {
+
+  skip_on_cran()
+
+  path <- renv_lock_path(renv_scope_tempfile())
+  dir.create(path)
+  renv_lock_owner_write(path)
+
+  owner <- renv_lock_owner_read(path)
+  expect_equal(owner$pid, Sys.getpid())
+  expect_equal(owner$boot, renv_process_boot())
+  expect_equal(owner$started, renv_process_started(Sys.getpid()))
+  expect_equal(is.null(owner$started), !renv_platform_linux())
+
+})
+
+test_that("start times are read from the contents of /proc/<pid>/stat", {
+
+  # fields 3 to 22; the start time is the last of them
+  rest <- paste(c("S", 1:18, "85364621"), collapse = " ")
+
+  expect_equal(renv_process_stat_started(paste("7 (R)", rest, "0 0")), "85364621")
+  expect_equal(renv_process_stat_started(paste("7 (a b) c)", rest, "0 0")), "85364621")
+  expect_equal(renv_process_stat_started(paste("7 (\xff\xfe)", rest, "0 0")), "85364621")
+
+  expect_null(renv_process_stat_started("7 (R) S 1 2 3"))
+  expect_null(renv_process_stat_started(""))
 
 })
 

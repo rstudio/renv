@@ -1,12 +1,13 @@
 # renv (development version)
 
-* renv no longer waits forever for a lock left behind by an R session that
-  exited without releasing it, once another process has been given that
-  session's process id. Since renv 1.2.4, a lock held by a running process on
-  the same machine is never treated as abandoned. renv now records enough
-  about the process that creates a lock to tell it apart from a later process
-  with the same id, where the platform makes that possible. Locks created by
-  earlier versions of renv are handled as before. (#2479)
+* On Linux, renv no longer waits forever for a lock left behind by an R
+  session that exited without releasing it, once another process has been
+  given that session's process id; for example, after a reboot, or in a
+  container that was restarted. Since renv 1.2.4, a lock held by a running
+  process on the same machine is never treated as abandoned. A lock now also
+  records which boot of the machine its owner ran under and when the owner
+  started, and a running process that doesn't match is no longer taken for
+  the owner. (#2479)
 
 * `renv::sysreqs()` now reports its pre-install commands and its package
   install command consistently. Previously, only the install command was

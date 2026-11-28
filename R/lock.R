@@ -1,9 +1,6 @@
 
 the$lock_registry <- new.env(parent = emptyenv())
 
-# lock owners confirmed by renv_lock_owner_alive()
-the$lock_owners <- new.env(parent = emptyenv())
-
 renv_lock_acquire <- function(path) {
 
   # normalize path
@@ -116,11 +113,6 @@ renv_lock_acquire_impl <- function(path) {
     unlink(path, recursive = TRUE, force = TRUE)
   }
 
-  # describe this process before creating the lock, so that nothing which
-  # could fail (or hit a setTimeLimit() limit) runs between creating the lock
-  # and recording its owner
-  owner <- renv_lock_owner_record()
-
   # attempt to create the lock, retaining the warning describing why we
   # couldn't -- it's normally the only thing that explains a failure which
   # isn't just ordinary contention
@@ -136,7 +128,7 @@ renv_lock_acquire_impl <- function(path) {
   # if we created the lock, record its owner so that other processes can
   # tell whether the lock is still held by a live process on this machine
   if (created)
-    renv_lock_owner_write(path, owner)
+    renv_lock_owner_write(path)
 
   # a stale lock we could not remove, or a non-directory entry at the lock
   # path, cannot be resolved by retrying even when the parent is writable
@@ -151,28 +143,22 @@ renv_lock_acquire_impl <- function(path) {
 
 # record the host + process that owns a lock, so that renv_lock_orphaned()
 # can check whether the owning process is still alive rather than relying
-# solely on the lock's timestamp being kept fresh by the watchdog. the rest
-# tells the owner apart from a later process given the same id: what its
-# process id refers to (see renv_process_self()), and, on Linux, when the
-# process started; elsewhere, when the lock was created, by this machine's
-# clock rather than the lock's (possibly network) file system
-renv_lock_owner_record <- function() {
+# solely on the lock's timestamp being kept fresh by the watchdog. process ids
+# are reused, so where we can (on Linux), also record what tells this process
+# apart from a later one given the same id; see renv_lock_owner_matches()
+renv_lock_owner_write <- function(path) {
 
-  self <- renv_process_self()
-
-  c(
+  pid <- Sys.getpid()
+  contents <- c(
     sprintf("Host: %s", renv_platform_nodename()),
-    sprintf("Pid: %i", self$pid),
-    sprintf("Created: %.3f", as.numeric(Sys.time())),
-    if (!is.na(self$context)) sprintf("Context: %s", self$context),
-    if (!is.na(self$started)) sprintf("Started: %.0f", self$started)
+    sprintf("Pid: %i", pid),
+    sprintf("Boot: %s", renv_process_boot()),
+    sprintf("Started: %s", renv_process_started(pid))
   )
 
-}
-
-renv_lock_owner_write <- function(path, contents) {
   owner <- file.path(path, "owner")
   catchall(writeLines(contents, con = owner))
+
 }
 
 renv_lock_owner_read <- function(path) {
@@ -190,18 +176,31 @@ renv_lock_owner_read <- function(path) {
   if (is.null(host) || is.na(pid))
     return(NULL)
 
-  # locks written by older versions of renv don't record these
-  created <- suppressWarnings(as.numeric(props[["Created"]] %||% NA))
-  context <- props[["Context"]] %||% NA_character_
-  started <- suppressWarnings(as.numeric(props[["Started"]] %||% NA))
-
   list(
     host    = host,
     pid     = pid,
-    created = created,
-    context = context,
-    started = started
+    boot    = props[["Boot"]],
+    started = props[["Started"]]
   )
+
+}
+
+# whether the live process with the owner's id can be the owner. one that
+# started at another time, or under another boot of the machine, is a later
+# process that was given the same id (#2479). when either side has nothing to
+# compare (a lock written by an older renv, a platform other than Linux, a
+# process we can't inspect), the id is all we have, so trust it
+renv_lock_owner_matches <- function(owner) {
+
+  boot <- renv_process_boot()
+  if (!is.null(owner$boot) && !is.null(boot) && !identical(owner$boot, boot))
+    return(FALSE)
+
+  started <- renv_process_started(owner$pid)
+  if (!is.null(owner$started) && !is.null(started) && !identical(owner$started, started))
+    return(FALSE)
+
+  TRUE
 
 }
 
@@ -238,13 +237,6 @@ renv_lock_orphaned <- function(path) {
   if (is.na(info$isdir))
     return(FALSE)
 
-  # a lock whose timestamp is fresh is still in use. checking this first
-  # keeps the owner checks below, which can launch a process, out of the
-  # path of ordinary lock contention
-  diff <- difftime(Sys.time(), info$mtime, units = "secs")
-  if (diff < timeout)
-    return(FALSE)
-
   # if the lock records an owner on this host and that process is still alive,
   # the lock is not orphaned -- even if its timestamp is stale. this keeps a
   # live but slow lock holder (for example, a large package copy onto a shared
@@ -255,77 +247,20 @@ renv_lock_orphaned <- function(path) {
   # report FALSE for a live process we don't have permission to inspect (for
   # example, another user's process on a shared machine), and treating that as
   # orphaned would let us steal a live holder's lock -- the very race that
-  # corrupts a shared cache. so anything other than a definite "alive" leaves
-  # the lock orphaned by its stale timestamp, as before owners were recorded.
+  # corrupts a shared cache. so anything other than a definite "alive" falls
+  # through to the timeout below, which is no worse than the previous behavior.
   owner <- renv_lock_owner_read(path)
-  if (!is.null(owner) && identical(owner$host, renv_platform_nodename()))
-    if (renv_lock_owner_alive(path, owner))
+  if (!is.null(owner) && identical(owner$host, renv_platform_nodename())) {
+    alive <- catch(renv_process_exists(owner$pid))
+    if (isTRUE(alive) && renv_lock_owner_matches(owner))
       return(FALSE)
+  }
 
   # otherwise (no owner recorded, a lock held on another host, an owner we
-  # can't confirm is alive) the stale lock is orphaned
-  TRUE
-
-}
-
-# whether the process that created the lock at 'path' is still running
-renv_lock_owner_alive <- function(path, owner) {
-
-  alive <- catch(renv_process_exists(owner$pid))
-  if (!isTRUE(alive))
-    return(FALSE)
-
-  # process ids are reused, so the live process might not be the one that
-  # created the lock (#2479). a process id can't be reused while its process
-  # is running, though, so once checked, an owner stays confirmed
-  key <- paste(path, owner$pid, owner$created, owner$started)
-  if (isTRUE(the$lock_owners[[key]]))
-    return(TRUE)
-
-  # the owner's process id only names the same process for us if it was
-  # recorded in the same context (see renv_process_self()); a record from
-  # another context, or without one (as from older versions of renv), can't
-  # be checked, so trust the id
-  context <- renv_process_self()$context
-  comparable <- !is.na(context) && identical(owner$context, context)
-
-  owned <- if (!comparable)
-    TRUE
-  else if (renv_platform_linux())
-    renv_lock_owner_alive_linux(owner)
-  else
-    renv_lock_owner_alive_other(owner)
-
-  if (owned)
-    the$lock_owners[[key]] <- TRUE
-
-  owned
-
-}
-
-# whether the live process with the owner's id is the owner, on Linux: its
-# start time, as /proc reports it, must match the one the owner recorded
-renv_lock_owner_alive_linux <- function(owner) {
-
-  if (is.na(owner$started))
-    return(TRUE)
-
-  started <- renv_process_proc_starttime(owner$pid)
-  is.na(started) || started == owner$started
-
-}
-
-# whether the live process with the owner's id is the owner, elsewhere: it
-# can't have started after the lock was created. both times come from this
-# machine's clock; the second of slack covers start times reported only to the
-# second. if either time is unknown, trust the id
-renv_lock_owner_alive_other <- function(owner) {
-
-  if (is.na(owner$created))
-    return(TRUE)
-
-  started <- renv_process_started(owner$pid)
-  is.na(started) || started <= owner$created + 1
+  # can't confirm is alive, an owner whose id now belongs to another process)
+  # fall back to treating the lock as orphaned once its timestamp becomes stale
+  diff <- difftime(Sys.time(), info$mtime, units = "secs")
+  diff >= timeout
 
 }
 
