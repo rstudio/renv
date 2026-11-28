@@ -89,7 +89,8 @@
 #' By default, the watchdog is not used on Windows, with \R versions before
 #' 4.0, or in \R processes started by callr or as workers of a parallel socket
 #' cluster. To turn it off elsewhere, set the environment variable
-#' `RENV_WATCHDOG_ENABLED = FALSE`; for example, in a startup `.Renviron` file.
+#' `RENV_WATCHDOG_ENABLED = FALSE` before renv is loaded; for example, in a
+#' startup `.Renviron` file.
 #'
 #' Without the watchdog, a session that wants a lock treats it as abandoned
 #' once the lock is older than the `renv.lock.timeout` option (60 seconds by
