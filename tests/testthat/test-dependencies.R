@@ -728,6 +728,8 @@ test_that("we parse package references from arbitrary yaml fields", {
 
 test_that("empty package names in yaml fields are skipped", {
 
+  skip_if_not_installed("yaml")
+
   document <- heredoc('
     ---
     output:
