@@ -3,7 +3,7 @@
 * Activating the sandbox, which renv does each time it loads a project, no
   longer starts renv's watchdog process. The watchdog cleans up the locks of an
   R session that exits unexpectedly. It was started by the lock renv takes on
-  the sandbox, so wherever the watchdog is enabled (it is off on Windows), a
+  the sandbox, so wherever the watchdog is enabled (it is off by default on Windows), a
   separate R process ran beside each R session using renv, even sessions that
   never install a package. (#2139)
 
