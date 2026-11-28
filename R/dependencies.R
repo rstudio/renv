@@ -1863,9 +1863,6 @@ renv_dependencies_discover_r_targets_packages <- function(node) {
     return(character())
 
   args <- as.list(node)[-1L]
-  keys <- names(args) %||% rep.int("", length(args))
-  args <- args[!keys %in% c("recursive", "use.names")]
-
   packages <- map(args, renv_dependencies_discover_r_targets_packages)
   unlist(packages, use.names = FALSE)
 
