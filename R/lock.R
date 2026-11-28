@@ -200,9 +200,16 @@ renv_lock_reclaim_guard <- function(guard) {
   if (!renv_lock_orphaned(guard))
     return(list(held = FALSE, blocked = FALSE))
 
-  # a guard holds nothing but its owner record; leave anything else alone
+  # a guard holds its owner record, or nothing if its creator exited before
+  # writing one; leave anything else alone
   contents <- list.files(guard, all.files = TRUE, no.. = TRUE)
-  if (!all(contents %in% "owner")) {
+  recognized <- length(contents) == 0L || (
+    identical(contents, "owner") &&
+    !dir.exists(file.path(guard, "owner")) &&
+    !is.null(renv_lock_owner_read(guard))
+  )
+
+  if (!recognized) {
     reason <- sprintf("%s holds files that aren't renv's", renv_path_pretty(guard))
     return(list(held = FALSE, blocked = TRUE, reason = reason))
   }
@@ -235,9 +242,15 @@ renv_suspend_interrupts <- function(expr) {
 
 # remove a lock or guard; the path is taken literally, as unlink() would
 # otherwise read characters such as '[' in it as a pattern, and could remove
-# another project's lock
+# another project's lock. unlink() can only be told so from R 4.0.0
 renv_lock_unlink <- function(path) {
-  unlink(path, recursive = TRUE, force = TRUE, expand = FALSE)
+
+  args <- list(path, recursive = TRUE, force = TRUE)
+  if (getRversion() >= "4.0.0")
+    args$expand <- FALSE
+
+  do.call(unlink, args)
+
 }
 
 # the guard for reclaiming the lock at 'path'; named so that it's unlikely to
@@ -280,7 +293,7 @@ renv_lock_owner_read <- function(path) {
 
   host <- props[["Host"]]
   pid <- suppressWarnings(as.integer(props[["Pid"]]))
-  if (is.null(host) || is.na(pid))
+  if (is.null(host) || length(pid) != 1L || is.na(pid))
     return(NULL)
 
   list(host = host, pid = pid)
