@@ -183,6 +183,23 @@ test_that("targets::tar_option_set() dependencies are handled", {
   expect_setequal(deps$Package, c("A", "B", "targets"))
 })
 
+test_that("tar_option_set() keeps the packages it can read without evaluation", {
+
+  code <- heredoc('
+    extra <- "Z"
+    targets::tar_option_set(packages = c("A", extra, c("B", toupper("z"))))
+    targets::tar_option_set(packages = c("C", "", NA_character_, use.names = FALSE, recursive = TRUE))
+    library(D)
+  ')
+
+  script <- renv_scope_tempfile("renv-test-", fileext = ".R")
+  writeLines(code, con = script)
+
+  deps <- dependencies(script)
+  expect_setequal(deps$Package, c("A", "B", "C", "D", "targets"))
+
+})
+
 test_that("renv warns when large number of files found in total", {
 
   renv_scope_options(renv.config.dependencies.limit = 5L)
