@@ -342,17 +342,16 @@ renv_test_stale_lock <- function(owner, scope = parent.frame()) {
 test_that("a stale lock whose owner's process id was reused is orphaned", {
 
   skip_on_cran()
+  skip_on_os("linux")
 
   renv_scope_options(renv.lock.timeout = 60L)
 
   # the owner record names this (live) process
   created <- as.numeric(Sys.time()) - 600
-  namespace <- renv_process_namespace()
   owner <- c(
     sprintf("Host: %s", renv_platform_nodename()),
     sprintf("Pid: %i", Sys.getpid()),
-    sprintf("Created: %.3f", created),
-    if (!is.na(namespace)) sprintf("Namespace: %s", namespace)
+    sprintf("Created: %.3f", created)
   )
 
   started <- NULL
@@ -379,27 +378,56 @@ test_that("a stale lock whose owner's process id was reused is orphaned", {
   started <- created + 60
   expect_false(renv_lock_orphaned(renv_test_stale_lock(owner[1:2])))
 
-  # the owner was in another pid namespace, so this isn't its process id
-  other <- c(owner[1:3], "Namespace: pid:[1]")
-  expect_false(renv_lock_orphaned(renv_test_stale_lock(other)))
+})
+
+test_that("on Linux, a stale lock whose owner's process id was reused is orphaned", {
+
+  skip_on_cran()
+  skip_if_not(renv_platform_linux())
+
+  context <- renv_process_proc_context()
+  skip_if(is.na(context), "/proc doesn't show this process's own view")
+
+  renv_scope_options(renv.lock.timeout = 60L)
+
+  # the owner record names this (live) process
+  started <- renv_process_proc_starttime(Sys.getpid())
+  owner <- c(
+    sprintf("Host: %s", renv_platform_nodename()),
+    sprintf("Pid: %i", Sys.getpid()),
+    sprintf("Created: %.3f", as.numeric(Sys.time())),
+    sprintf("Context: %s", context)
+  )
+
+  # the record matches this process, so it is the owner
+  record <- c(owner, sprintf("Started: %.0f", started))
+  expect_false(renv_lock_orphaned(renv_test_stale_lock(record)))
+
+  # a process with this id that started at another time isn't the owner
+  record <- c(owner, sprintf("Started: %.0f", started - 100))
+  expect_true(renv_lock_orphaned(renv_test_stale_lock(record)))
+
+  # a record made on another boot or in another pid namespace numbers
+  # processes differently, so we can't tell
+  record <- c(
+    owner[1:3],
+    "Context: other pid:[1]",
+    sprintf("Started: %.0f", started - 100)
+  )
+  expect_false(renv_lock_orphaned(renv_test_stale_lock(record)))
+
+  # a record without these details, as with older renv
+  expect_false(renv_lock_orphaned(renv_test_stale_lock(owner[1:2])))
 
 })
 
 test_that("renv_process_started() reports when a process started", {
 
   skip_on_cran()
+  skip_on_os("linux")
 
-  tool <- if (renv_platform_windows())
-    "powershell.exe"
-  else if (renv_platform_linux())
-    "getconf"
-  else
-    "ps"
-
+  tool <- if (renv_platform_windows()) "powershell.exe" else "ps"
   skip_if(!nzchar(Sys.which(tool)), paste(tool, "is not available"))
-
-  procfs <- file.exists(c("/proc/self/stat", "/proc/stat"))
-  skip_if(renv_platform_linux() && !all(procfs), "/proc is not available")
 
   started <- renv_process_started(Sys.getpid())
   expected <- as.numeric(Sys.time()) - proc.time()[["elapsed"]]
@@ -435,10 +463,10 @@ test_that("start times are read from /proc/<pid>/stat lines", {
 
 })
 
-test_that("errors from setTimeLimit() are recognized", {
+test_that("errors from setTimeLimit() reach the caller of a process check", {
   message <- gettext("reached elapsed time limit", domain = "R")
-  expect_true(renv_process_time_limit(simpleError(message)))
-  expect_false(renv_process_time_limit(simpleError("cannot open file")))
+  expect_error(renv_process_try(stop(message), NA), message, fixed = TRUE)
+  expect_true(is.na(renv_process_try(stop("cannot open file"), NA)))
 })
 
 test_that("a lock owned by a dead process falls back to the timeout", {
