@@ -2,6 +2,15 @@
 
 ## renv (development version)
 
+- [`renv::sysreqs()`](https://rstudio.github.io/renv/dev/reference/sysreqs.md)
+  now reports its pre-install commands and its package install command
+  consistently. Previously, only the install command was prefixed with
+  `sudo`. Both are now prefixed with `sudo` (with shell snippets wrapped
+  in `sudo sh -c`), unless R is running as root, in which case neither
+  is. The same applies to the install command suggested when system
+  packages are missing.
+  ([\#2124](https://github.com/rstudio/renv/issues/2124))
+
 - [`renv::restore()`](https://rstudio.github.io/renv/dev/reference/restore.md)
   and
   [`renv::install()`](https://rstudio.github.io/renv/dev/reference/install.md)
