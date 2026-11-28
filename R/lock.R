@@ -150,14 +150,22 @@ renv_lock_acquire_impl <- function(path) {
 # reclaiming the lock, or it no longer needs reclaiming
 renv_lock_reclaim <- function(path) {
 
-  guard <- paste(path, "reclaim", sep = ".")
-  status <- renv_lock_reclaim_guard(guard)
+  # take the guard and arrange its release with interrupts held off, so that
+  # an interrupt (say, while waiting on a busy lock) can't leave this process
+  # holding a guard it never releases
+  guard <- renv_lock_reclaim_path(path)
+  scope <- environment()
+  status <- renv_suspend_interrupts({
+    status <- renv_lock_reclaim_guard(guard)
+    if (status$held)
+      defer(unlink(guard, recursive = TRUE, force = TRUE), scope = scope)
+    status
+  })
+
   if (!status$held) {
     status$held <- NULL
     return(c(list(removed = FALSE), status))
   }
-
-  defer(unlink(guard, recursive = TRUE, force = TRUE))
 
   if (!renv_lock_orphaned(path))
     return(list(removed = FALSE, blocked = FALSE))
@@ -177,12 +185,14 @@ renv_lock_reclaim_guard <- function(guard) {
   if (renv_lock_reclaim_guard_create(guard))
     return(list(held = TRUE, blocked = FALSE))
 
-  # anything other than a directory here isn't a guard, so leave it alone
-  info <- renv_file_info(guard)
-  if (is.na(info$isdir))
+  # the guard may have been released since we tried to create it
+  if (!renv_file_exists(guard))
     return(list(held = FALSE, blocked = FALSE))
 
-  if (!info$isdir) {
+  # anything other than a directory here (including a link to nothing) isn't
+  # a guard, so leave it alone
+  info <- renv_file_info(guard)
+  if (!identical(info$isdir, TRUE)) {
     reason <- sprintf("%s exists, but is not a directory", renv_path_pretty(guard))
     return(list(held = FALSE, blocked = TRUE, reason = reason))
   }
@@ -205,6 +215,21 @@ renv_lock_reclaim_guard <- function(guard) {
 
   list(held = FALSE, blocked = FALSE)
 
+}
+
+# evaluate 'expr' with interrupts held off, where R supports that (3.5.0 and
+# later); a pending interrupt is delivered once it completes
+renv_suspend_interrupts <- function(expr) {
+  if (getRversion() < "3.5.0")
+    return(expr)
+  suspend <- get("suspendInterrupts", envir = baseenv())
+  suspend(expr)
+}
+
+# the guard for reclaiming the lock at 'path'; named so that it's unlikely to
+# collide with anything else beside the lock
+renv_lock_reclaim_path <- function(path) {
+  paste(path, "renv-reclaim", sep = ".")
 }
 
 renv_lock_reclaim_guard_create <- function(guard) {

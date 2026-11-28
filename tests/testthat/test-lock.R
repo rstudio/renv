@@ -364,7 +364,7 @@ test_that("an orphaned lock is left alone while another process reclaims it", {
 
   # a process on this host that is still running holds the guard, even one
   # that has held it for a long time
-  guard <- paste(path, "reclaim", sep = ".")
+  guard <- renv_lock_reclaim_path(path)
   dir.create(guard)
   renv_test_lock_owner(guard, Sys.getpid())
 
@@ -400,7 +400,7 @@ test_that("an entry at the reclaim guard's path that isn't a guard is kept", {
   renv_scope_options(renv.lock.timeout = 60L)
   path <- renv_test_orphaned_lock()
 
-  guard <- paste(path, "reclaim", sep = ".")
+  guard <- renv_lock_reclaim_path(path)
   writeLines("not a guard", con = guard)
 
   status <- renv_lock_acquire_impl(path)
@@ -408,6 +408,16 @@ test_that("an entry at the reclaim guard's path that isn't a guard is kept", {
   expect_true(status$blocked)
   expect_match(status$reason, "not a directory", fixed = TRUE)
   expect_equal(readLines(guard), "not a guard")
+
+  # nor is a link to nothing
+  skip_on_os("windows")
+  unlink(guard)
+  file.symlink(file.path(dirname(path), "missing"), guard)
+
+  status <- renv_lock_acquire_impl(path)
+  expect_false(status$acquired)
+  expect_true(status$blocked)
+  expect_true(nzchar(Sys.readlink(guard)))
 
 })
 
@@ -429,7 +439,7 @@ test_that("an abandoned reclaim guard that can't be removed blocks the lock", {
 
   # an abandoned guard we can't remove, as with another user's guard in a
   # directory with the sticky bit set
-  guard <- paste(path, "reclaim", sep = ".")
+  guard <- renv_lock_reclaim_path(path)
   dir.create(guard)
   Sys.setFileTime(guard, Sys.time() - 3600)
   Sys.chmod(parent, "0555")
