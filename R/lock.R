@@ -152,10 +152,12 @@ renv_lock_acquire_impl <- function(path) {
 # given the same id
 renv_lock_owner_write <- function(path) {
 
+  namespace <- renv_process_namespace()
   contents <- c(
     sprintf("Host: %s", renv_platform_nodename()),
     sprintf("Pid: %i", Sys.getpid()),
-    sprintf("Created: %.3f", as.numeric(Sys.time()))
+    sprintf("Created: %.3f", as.numeric(Sys.time())),
+    if (!is.na(namespace)) sprintf("Namespace: %s", namespace)
   )
 
   owner <- file.path(path, "owner")
@@ -178,10 +180,11 @@ renv_lock_owner_read <- function(path) {
   if (is.null(host) || is.na(pid))
     return(NULL)
 
-  # locks written by older versions of renv don't record this
+  # locks written by older versions of renv don't record these
   created <- suppressWarnings(as.numeric(props[["Created"]] %||% NA))
+  namespace <- props[["Namespace"]] %||% NA_character_
 
-  list(host = host, pid = pid, created = created)
+  list(host = host, pid = pid, created = created, namespace = namespace)
 
 }
 
@@ -256,19 +259,29 @@ renv_lock_owner_alive <- function(path, owner) {
     return(FALSE)
 
   # process ids are reused, so the live process might not be the one that
-  # created the lock (#2479). a process id can't be reused while its process
-  # is running, though, so once checked, an owner stays confirmed
+  # created the lock (#2479). without a record of when the lock was created
+  # (as in locks from older versions of renv), we can't tell; trust the id
+  if (is.na(owner$created))
+    return(TRUE)
+
+  # the same id in another pid namespace (say, another container with the
+  # same host name) is a different process, so its start time says nothing
+  # about the owner; trust the id there too
+  if (!identical(owner$namespace, renv_process_namespace()))
+    return(TRUE)
+
+  # a process id can't be reused while its process is running, so once
+  # checked, an owner stays confirmed
   key <- paste(path, owner$pid, owner$created)
   if (isTRUE(the$lock_owners[[key]]))
     return(TRUE)
 
   # a process that started after the lock was created can't have created it.
   # both times come from this machine's clock; the second of slack covers
-  # start times that are only reported to the second. if either time is
-  # unknown (for example, a lock from an older version of renv), trust the id
+  # start times that are only reported to the second. if we can't tell when
+  # the process started, trust the id
   started <- renv_process_started(owner$pid)
-  owned <- is.na(owner$created) || is.na(started) ||
-    started <= owner$created + 1
+  owned <- is.na(started) || started <= owner$created + 1
 
   if (owned)
     the$lock_owners[[key]] <- TRUE

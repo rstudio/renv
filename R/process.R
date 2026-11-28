@@ -68,31 +68,81 @@ renv_process_started_linux <- function(pid) {
   if (is.na(hz))
     return(NA_real_)
 
-  # the process can exit before we read this, which is the same as not
-  # finding it
-  path <- sprintf("/proc/%i/stat", as.integer(pid))
-  stat <- tryCatch(
-    readLines(path, warn = FALSE),
-    error = function(e) character()
-  )
+  stat <- renv_process_proc_read(sprintf("/proc/%i/stat", as.integer(pid)))
+  ticks <- renv_process_stat_starttime(stat)
 
-  if (length(stat) != 1L)
-    return(NA_real_)
-
-  # the 22nd field is the process's start time, in clock ticks since boot.
-  # the fields are counted from the start of the line, but the second (the
-  # command name, in parentheses) can contain spaces, so they're split after
-  # it, which makes the 22nd field the 20th
-  fields <- strsplit(sub(".*\\) ", "", stat), " ", fixed = TRUE)[[1L]]
-  ticks <- suppressWarnings(as.numeric(fields[20L]))
-
-  proc <- readLines("/proc/stat", warn = FALSE)
-  btime <- grep("^btime ", proc, value = TRUE)
-  btime <- suppressWarnings(as.numeric(sub("^btime ", "", btime)))
+  proc <- renv_process_proc_read("/proc/stat")
+  btime <- grep("^btime ", proc, value = TRUE, useBytes = TRUE)
+  btime <- suppressWarnings(as.numeric(sub("^btime ", "", btime, useBytes = TRUE)))
   if (length(btime) != 1L)
     return(NA_real_)
 
   btime + ticks / hz
+
+}
+
+# the start time recorded in a line of /proc/<pid>/stat, in clock ticks since
+# boot; NA if the line isn't in that form
+renv_process_stat_starttime <- function(stat) {
+
+  if (length(stat) != 1L)
+    return(NA_real_)
+
+  # the start time is the 22nd field. the fields are counted from the start
+  # of the line, but the second (the command name, in parentheses) can contain
+  # spaces, so they're split after it, which makes the 22nd field the 20th.
+  # the command name can also hold bytes that aren't valid in this locale, so
+  # work with bytes
+  rest <- sub(".*\\) ", "", stat, useBytes = TRUE)
+  fields <- strsplit(rest, " ", fixed = TRUE, useBytes = TRUE)[[1L]]
+  suppressWarnings(as.numeric(fields[20L]))
+
+}
+
+# read a file from /proc; empty if it's missing, which includes the process
+# having exited before or while we read it
+renv_process_proc_read <- function(path) {
+
+  if (!file.exists(path))
+    return(character())
+
+  tryCatch(
+    readLines(path, warn = FALSE),
+    error = function(cnd) {
+      if (renv_process_time_limit(cnd))
+        stop(cnd)
+      character()
+    }
+  )
+
+}
+
+# whether 'cnd' is the error setTimeLimit() signals once a limit is reached
+renv_process_time_limit <- function(cnd) {
+
+  limits <- c(
+    "reached elapsed time limit",
+    "reached CPU time limit",
+    "reached session elapsed time limit",
+    "reached session CPU time limit"
+  )
+
+  messages <- vapply(limits, gettext, character(1L), domain = "R")
+  conditionMessage(cnd) %in% messages
+
+}
+
+# the pid namespace of this process, on Linux; NA elsewhere, or if unknown
+renv_process_namespace <- function() {
+
+  if (!renv_platform_linux())
+    return(NA_character_)
+
+  namespace <- Sys.readlink("/proc/self/ns/pid")
+  if (!nzchar(namespace))
+    return(NA_character_)
+
+  namespace
 
 }
 

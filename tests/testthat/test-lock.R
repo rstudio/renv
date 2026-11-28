@@ -347,10 +347,12 @@ test_that("a stale lock whose owner's process id was reused is orphaned", {
 
   # the owner record names this (live) process
   created <- as.numeric(Sys.time()) - 600
+  namespace <- renv_process_namespace()
   owner <- c(
     sprintf("Host: %s", renv_platform_nodename()),
     sprintf("Pid: %i", Sys.getpid()),
-    sprintf("Created: %.3f", created)
+    sprintf("Created: %.3f", created),
+    if (!is.na(namespace)) sprintf("Namespace: %s", namespace)
   )
 
   started <- NULL
@@ -377,6 +379,10 @@ test_that("a stale lock whose owner's process id was reused is orphaned", {
   started <- created + 60
   expect_false(renv_lock_orphaned(renv_test_stale_lock(owner[1:2])))
 
+  # the owner was in another pid namespace, so this isn't its process id
+  other <- c(owner[1:3], "Namespace: pid:[1]")
+  expect_false(renv_lock_orphaned(renv_test_stale_lock(other)))
+
 })
 
 test_that("renv_process_started() reports when a process started", {
@@ -391,6 +397,9 @@ test_that("renv_process_started() reports when a process started", {
     "ps"
 
   skip_if(!nzchar(Sys.which(tool)), paste(tool, "is not available"))
+
+  procfs <- file.exists(c("/proc/self/stat", "/proc/stat"))
+  skip_if(renv_platform_linux() && !all(procfs), "/proc is not available")
 
   started <- renv_process_started(Sys.getpid())
   expected <- as.numeric(Sys.time()) - proc.time()[["elapsed"]]
@@ -411,6 +420,25 @@ test_that("elapsed times reported by ps are parsed", {
   expect_equal(renv_process_etime_seconds("2-03:04:05"), 2 * 86400 + 11045)
   expect_true(is.na(renv_process_etime_seconds(character())))
   expect_true(is.na(renv_process_etime_seconds("ELAPSED")))
+})
+
+test_that("start times are read from /proc/<pid>/stat lines", {
+
+  # the command name can contain spaces, parentheses, and bytes that aren't
+  # valid in the current locale
+  fields <- c("S", 1:18, 4242, 1:10)
+  stat <- paste0("1234 (a) b \xe2\x82) ", paste(fields, collapse = " "))
+  expect_equal(renv_process_stat_starttime(stat), 4242)
+
+  expect_true(is.na(renv_process_stat_starttime(character())))
+  expect_true(is.na(renv_process_stat_starttime("1234 (R) S 1")))
+
+})
+
+test_that("errors from setTimeLimit() are recognized", {
+  message <- gettext("reached elapsed time limit", domain = "R")
+  expect_true(renv_process_time_limit(simpleError(message)))
+  expect_false(renv_process_time_limit(simpleError("cannot open file")))
 })
 
 test_that("a lock owned by a dead process falls back to the timeout", {
