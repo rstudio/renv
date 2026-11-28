@@ -16,24 +16,73 @@ renv_process_kill <- function(pid, signal = 15L) {
 # the caller (see renv_lock_acquire()). Anything else that goes wrong makes
 # the answer unknown (NA).
 
-# on Linux, what /proc numbers processes against: the kernel's boot id and
-# this process's pid namespace. NA if /proc doesn't show this process's own
-# view, as when a pid namespace was created without remounting /proc
-renv_process_proc_context <- function() {
+# this process's id, the context that id belongs to, and (on Linux) when the
+# process started, in clock ticks since boot. computed once per process, so
+# that recording a lock's owner runs nothing that can fail
+renv_process_self <- function() {
 
+  pid <- Sys.getpid()
+  self <- the$process_self
+  if (identical(self$pid, pid))
+    return(self)
+
+  context <- renv_process_context()
+  started <- if (renv_platform_linux() && !is.na(context))
+    renv_process_proc_starttime(pid)
+  else
+    NA_real_
+
+  the$process_self <- list(pid = pid, context = context, started = started)
+
+}
+
+# what a process id refers to: the same id names the same process only for
+# processes in the same context. that's the operating system (Windows and WSL
+# can share a host name) and, on Linux, the kernel's boot and the pid and
+# time namespaces that /proc reports. NA if that can't be determined, as when
+# /proc belongs to another pid namespace
+renv_process_context <- function() {
+
+  sysname <- Sys.info()[["sysname"]]
   if (!renv_platform_linux())
-    return(NA_character_)
+    return(sysname)
 
-  self <- Sys.readlink("/proc/self")
-  if (!identical(self, as.character(Sys.getpid())))
+  if (!renv_process_proc_own())
     return(NA_character_)
 
   boot <- renv_process_proc_read("/proc/sys/kernel/random/boot_id")
-  namespace <- Sys.readlink("/proc/self/ns/pid")
-  if (length(boot) != 1L || !nzchar(boot) || !nzchar(namespace))
+  pidns <- Sys.readlink("/proc/self/ns/pid")
+  if (length(boot) != 1L || !nzchar(boot) || is.na(pidns) || !nzchar(pidns))
     return(NA_character_)
 
-  paste(boot, namespace)
+  # kernels before 5.6 have no time namespaces; every process shares one
+  timens <- Sys.readlink("/proc/self/ns/time")
+  if (is.na(timens) || !nzchar(timens))
+    timens <- "-"
+
+  paste(sysname, boot, pidns, timens)
+
+}
+
+# whether /proc shows this process's own pid namespace; it doesn't when a
+# pid namespace is created without remounting /proc. then /proc/self is this
+# process's id in the namespace /proc belongs to, and NSpid lists an id for
+# each namespace from that one down to ours
+renv_process_proc_own <- function() {
+
+  self <- Sys.readlink("/proc/self")
+  if (!identical(self, as.character(Sys.getpid())))
+    return(FALSE)
+
+  status <- renv_process_proc_read("/proc/self/status")
+  nspid <- grep("^NSpid:", status, value = TRUE, useBytes = TRUE)
+
+  # kernels before 4.1 don't report NSpid
+  if (length(nspid) == 0L)
+    return(TRUE)
+
+  ids <- strsplit(trimws(sub("^NSpid:", "", nspid[[1L]])), "\\s+")[[1L]]
+  length(ids) == 1L
 
 }
 

@@ -116,6 +116,11 @@ renv_lock_acquire_impl <- function(path) {
     unlink(path, recursive = TRUE, force = TRUE)
   }
 
+  # describe this process before creating the lock, so that nothing which
+  # could fail (or hit a setTimeLimit() limit) runs between creating the lock
+  # and recording its owner
+  owner <- renv_lock_owner_record()
+
   # attempt to create the lock, retaining the warning describing why we
   # couldn't -- it's normally the only thing that explains a failure which
   # isn't just ordinary contention
@@ -131,7 +136,7 @@ renv_lock_acquire_impl <- function(path) {
   # if we created the lock, record its owner so that other processes can
   # tell whether the lock is still held by a live process on this machine
   if (created)
-    renv_lock_owner_write(path)
+    renv_lock_owner_write(path, owner)
 
   # a stale lock we could not remove, or a non-directory entry at the lock
   # path, cannot be resolved by retrying even when the parent is writable
@@ -147,27 +152,27 @@ renv_lock_acquire_impl <- function(path) {
 # record the host + process that owns a lock, so that renv_lock_orphaned()
 # can check whether the owning process is still alive rather than relying
 # solely on the lock's timestamp being kept fresh by the watchdog. the rest
-# tells the owner apart from a later process given the same id: on Linux,
-# where /proc numbers that process, and when it started; elsewhere, when the
-# lock was created, by this machine's clock rather than the lock's (possibly
-# network) file system
-renv_lock_owner_write <- function(path) {
+# tells the owner apart from a later process given the same id: what its
+# process id refers to (see renv_process_self()), and, on Linux, when the
+# process started; elsewhere, when the lock was created, by this machine's
+# clock rather than the lock's (possibly network) file system
+renv_lock_owner_record <- function() {
 
-  context <- renv_process_proc_context()
-  started <- if (!is.na(context))
-    renv_process_proc_starttime(Sys.getpid())
+  self <- renv_process_self()
 
-  contents <- c(
+  c(
     sprintf("Host: %s", renv_platform_nodename()),
-    sprintf("Pid: %i", Sys.getpid()),
+    sprintf("Pid: %i", self$pid),
     sprintf("Created: %.3f", as.numeric(Sys.time())),
-    if (!is.na(context)) sprintf("Context: %s", context),
-    if (length(started) && !is.na(started)) sprintf("Started: %.0f", started)
+    if (!is.na(self$context)) sprintf("Context: %s", self$context),
+    if (!is.na(self$started)) sprintf("Started: %.0f", self$started)
   )
 
+}
+
+renv_lock_owner_write <- function(path, contents) {
   owner <- file.path(path, "owner")
   catchall(writeLines(contents, con = owner))
-
 }
 
 renv_lock_owner_read <- function(path) {
@@ -277,7 +282,16 @@ renv_lock_owner_alive <- function(path, owner) {
   if (isTRUE(the$lock_owners[[key]]))
     return(TRUE)
 
-  owned <- if (renv_platform_linux())
+  # the owner's process id only names the same process for us if it was
+  # recorded in the same context (see renv_process_self()); a record from
+  # another context, or without one (as from older versions of renv), can't
+  # be checked, so trust the id
+  context <- renv_process_self()$context
+  comparable <- !is.na(context) && identical(owner$context, context)
+
+  owned <- if (!comparable)
+    TRUE
+  else if (renv_platform_linux())
     renv_lock_owner_alive_linux(owner)
   else
     renv_lock_owner_alive_other(owner)
@@ -290,19 +304,10 @@ renv_lock_owner_alive <- function(path, owner) {
 }
 
 # whether the live process with the owner's id is the owner, on Linux: its
-# start time, as /proc reports it, must match the one the owner recorded.
-# that only holds when /proc numbers processes the same way for both of us
-# (same boot, same pid namespace); otherwise, or for a record without these
-# details (as from older versions of renv), we can't tell, and trust the id
+# start time, as /proc reports it, must match the one the owner recorded
 renv_lock_owner_alive_linux <- function(owner) {
 
-  context <- renv_process_proc_context()
-  comparable <-
-    !is.na(context) &&
-    identical(owner$context, context) &&
-    !is.na(owner$started)
-
-  if (!comparable)
+  if (is.na(owner$started))
     return(TRUE)
 
   started <- renv_process_proc_starttime(owner$pid)
@@ -313,8 +318,7 @@ renv_lock_owner_alive_linux <- function(owner) {
 # whether the live process with the owner's id is the owner, elsewhere: it
 # can't have started after the lock was created. both times come from this
 # machine's clock; the second of slack covers start times reported only to the
-# second. if either time is unknown (say, a record from an older version of
-# renv), trust the id
+# second. if either time is unknown, trust the id
 renv_lock_owner_alive_other <- function(owner) {
 
   if (is.na(owner$created))

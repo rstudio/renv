@@ -351,7 +351,8 @@ test_that("a stale lock whose owner's process id was reused is orphaned", {
   owner <- c(
     sprintf("Host: %s", renv_platform_nodename()),
     sprintf("Pid: %i", Sys.getpid()),
-    sprintf("Created: %.3f", created)
+    sprintf("Created: %.3f", created),
+    sprintf("Context: %s", renv_process_self()$context)
   )
 
   started <- NULL
@@ -378,6 +379,12 @@ test_that("a stale lock whose owner's process id was reused is orphaned", {
   started <- created + 60
   expect_false(renv_lock_orphaned(renv_test_stale_lock(owner[1:2])))
 
+  # the lock was recorded on another operating system sharing this host
+  # name (as with Windows and WSL), where this process id means another
+  # process
+  record <- c(owner[1:3], "Context: Linux boot pid:[1] -")
+  expect_false(renv_lock_orphaned(renv_test_stale_lock(record)))
+
 })
 
 test_that("on Linux, a stale lock whose owner's process id was reused is orphaned", {
@@ -385,7 +392,7 @@ test_that("on Linux, a stale lock whose owner's process id was reused is orphane
   skip_on_cran()
   skip_if_not(renv_platform_linux())
 
-  context <- renv_process_proc_context()
+  context <- renv_process_self()$context
   skip_if(is.na(context), "/proc doesn't show this process's own view")
 
   renv_scope_options(renv.lock.timeout = 60L)
