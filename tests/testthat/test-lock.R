@@ -330,40 +330,67 @@ test_that("a lock held by a live process is not orphaned, even if stale", {
 
 })
 
+# create a lock with the given owner record, aged past the lock timeout
+renv_test_stale_lock <- function(owner, scope = parent.frame()) {
+  path <- renv_lock_path(renv_scope_tempfile(scope = scope))
+  dir.create(path)
+  writeLines(owner, con = file.path(path, "owner"))
+  Sys.setFileTime(path, Sys.time() - 3600)
+  path
+}
+
 test_that("a stale lock whose owner's process id was reused is orphaned", {
 
   skip_on_cran()
 
   renv_scope_options(renv.lock.timeout = 60L)
 
-  path <- renv_lock_path(renv_scope_tempfile())
-  dir.create(path)
-
-  # record this (live) process as the owner, but date the owner record from
-  # before this process started, as if another process had written it and
-  # its id had since been reused by this one
-  owner <- file.path(path, "owner")
-  contents <- c(
+  # the owner record names this (live) process
+  created <- as.numeric(Sys.time()) - 600
+  owner <- c(
     sprintf("Host: %s", renv_platform_nodename()),
-    sprintf("Pid: %i", Sys.getpid())
+    sprintf("Pid: %i", Sys.getpid()),
+    sprintf("Created: %.3f", created)
   )
-  writeLines(contents, con = owner)
 
-  started <- Sys.time() - proc.time()[["elapsed"]]
-  Sys.setFileTime(owner, started - 3600)
+  started <- NULL
+  renv_scope_binding(
+    envir       = asNamespace("renv"),
+    symbol      = "renv_process_started",
+    replacement = function(pid) started
+  )
 
-  # a fresh lock is still in use ...
-  expect_false(renv_lock_orphaned(path))
+  # the process with that id started after the lock was created, so it
+  # isn't the owner
+  started <- created + 60
+  expect_true(renv_lock_orphaned(renv_test_stale_lock(owner)))
 
-  # ... but a stale one is orphaned, as its owner is gone
-  Sys.setFileTime(path, Sys.time() - 3600)
-  expect_true(renv_lock_orphaned(path))
+  # the process started before the lock was created, so it is the owner
+  started <- created - 60
+  expect_false(renv_lock_orphaned(renv_test_stale_lock(owner)))
+
+  # we can't tell when the process started
+  started <- NA_real_
+  expect_false(renv_lock_orphaned(renv_test_stale_lock(owner)))
+
+  # the lock doesn't record when it was created, as with older renv
+  started <- created + 60
+  expect_false(renv_lock_orphaned(renv_test_stale_lock(owner[1:2])))
 
 })
 
 test_that("renv_process_started() reports when a process started", {
 
   skip_on_cran()
+
+  tool <- if (renv_platform_windows())
+    "powershell.exe"
+  else if (renv_platform_linux())
+    "getconf"
+  else
+    "ps"
+
+  skip_if(!nzchar(Sys.which(tool)), paste(tool, "is not available"))
 
   started <- renv_process_started(Sys.getpid())
   expected <- as.numeric(Sys.time()) - proc.time()[["elapsed"]]
@@ -382,7 +409,8 @@ test_that("elapsed times reported by ps are parsed", {
   expect_equal(renv_process_etime_seconds("   05:06"), 306)
   expect_equal(renv_process_etime_seconds("01:02:03"), 3723)
   expect_equal(renv_process_etime_seconds("2-03:04:05"), 2 * 86400 + 11045)
-  expect_error(renv_process_etime_seconds(character()))
+  expect_true(is.na(renv_process_etime_seconds(character())))
+  expect_true(is.na(renv_process_etime_seconds("ELAPSED")))
 })
 
 test_that("a lock owned by a dead process falls back to the timeout", {
