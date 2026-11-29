@@ -39,6 +39,12 @@
   the lock for longer than the timeout, no longer removes that session's lock
   when it is done.
 
+* A lock left behind by an R session that was killed can now be removed by
+  other users of the directory it is in; for example, a package cache shared
+  between users. Since renv 1.2.4, only the user who left the lock could
+  remove it, unless the watchdog had done so, and other users got the error
+  "renv failed to acquire the lock".
+
 * `renv::dependencies()` now skips empty package names, as in `library("")`.
   Previously, one such call stopped renv from reporting any of the
   dependencies in that file, and an empty package name before `::` in an

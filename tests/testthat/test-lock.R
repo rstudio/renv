@@ -435,6 +435,34 @@ test_that("releasing a lock that another session took over leaves it alone", {
 
 })
 
+test_that("a lock can be written to by whoever can write to its directory", {
+
+  skip_on_cran()
+  skip_on_os("windows")
+
+  # another user of a shared directory can only remove a lock left there
+  # if they can remove the owner record inside it
+  shared <- renv_scope_tempfile("renv-shared-")
+  dir.create(shared)
+  Sys.chmod(shared, mode = "0777", use_umask = FALSE)
+
+  path <- renv_lock_path(file.path(shared, "lock"))
+  renv_lock_acquire(path)
+  expect_equal(format(file.mode(path)), "777")
+  renv_lock_release(path)
+
+  # and a lock in a directory that isn't shared stays private
+  private <- renv_scope_tempfile("renv-private-")
+  dir.create(private)
+  Sys.chmod(private, mode = "0700", use_umask = FALSE)
+
+  path <- renv_lock_path(file.path(private, "lock"))
+  renv_lock_acquire(path)
+  expect_equal(format(file.mode(path)), "700")
+  renv_lock_release(path)
+
+})
+
 test_that("a lock recording this process as its owner falls back to the timeout", {
 
   skip_on_cran()

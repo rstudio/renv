@@ -110,8 +110,10 @@ renv_lock_acquire_impl <- function(path) {
 
   # if we created the lock, record its owner so that other processes can
   # tell whether the lock is still held by a live process on this machine
-  if (created)
+  if (created) {
+    renv_lock_share(path)
     renv_lock_owner_write(path)
+  }
 
   # a stale lock we could not remove, or a non-directory entry at the lock
   # path, cannot be resolved by retrying even when the parent is writable
@@ -149,6 +151,25 @@ renv_lock_reclaim <- function(path) {
   dlog("lock", "%s: removing orphaned lock", path)
   unlink(path, recursive = TRUE, force = TRUE)
   TRUE
+
+}
+
+# let whoever can write to the directory a lock is in write to the lock too.
+# a lock left by a session that was killed is removed by the next session to
+# want it, which might run as another user (a shared cache or index): they can
+# only remove the lock once they've removed the owner record inside it, and
+# for that they need write access to the lock itself.
+#
+# this is done before the owner record is written, so that a session killed in
+# between leaves an empty lock, which needs no such access to remove
+renv_lock_share <- function(path) {
+
+  # on Windows, a directory inherits its parent's permissions already
+  if (renv_platform_windows())
+    return(FALSE)
+
+  mode <- file.mode(dirname(path))
+  Sys.chmod(path, mode = mode, use_umask = FALSE)
 
 }
 
