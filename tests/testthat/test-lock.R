@@ -410,6 +410,31 @@ test_that("a lock held by a running process is given longer, but not forever", {
 
 })
 
+test_that("releasing a lock that another session took over leaves it alone", {
+
+  skip_on_cran()
+
+  path <- renv_lock_path(renv_scope_tempfile("renv-lock-"))
+  renv_lock_acquire(path)
+
+  # another session decides that our lock was abandoned, and takes it
+  unlink(path, recursive = TRUE)
+  dir.create(path)
+
+  contents <- c(
+    sprintf("Host: %s", renv_platform_nodename()),
+    sprintf("Pid: %i", Sys.getpid() + 1L)
+  )
+  writeLines(contents, con = file.path(path, "owner"))
+
+  renv_lock_release(path)
+  expect_true(dir.exists(path))
+
+  # and we no longer count it as ours
+  expect_null(the$lock_registry[[path]])
+
+})
+
 test_that("a lock recording this process as its owner falls back to the timeout", {
 
   skip_on_cran()

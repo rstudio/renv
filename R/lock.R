@@ -203,9 +203,27 @@ renv_lock_release <- function(path) {
 }
 
 renv_lock_release_impl <- function(path) {
-  unlink(path, recursive = TRUE, force = TRUE)
+  renv_lock_remove(path)
   remaining <- intersect(path, ls(envir = the$lock_registry, all.names = TRUE))
   rm(list = remaining, envir = the$lock_registry)
+}
+
+# remove locks this process took, unless they've changed hands: a lock held
+# for longer than its timeout can be taken over by another session, and
+# removing the path then would remove that session's lock
+renv_lock_remove <- function(paths) {
+
+  for (path in paths) {
+    owner <- renv_lock_owner_read(path)
+    ours <- is.null(owner) || (
+      identical(owner$host, renv_platform_nodename()) &&
+      identical(owner$pid, Sys.getpid())
+    )
+
+    if (ours)
+      unlink(path, recursive = TRUE, force = TRUE)
+  }
+
 }
 
 renv_lock_orphaned <- function(path) {
@@ -243,7 +261,7 @@ renv_lock_orphaned <- function(path) {
 
 renv_lock_unload <- function() {
   locks <- ls(envir = the$lock_registry, all.names = TRUE)
-  unlink(locks, recursive = TRUE, force = TRUE)
+  renv_lock_remove(locks)
 }
 
 renv_lock_path <- function(path) {
