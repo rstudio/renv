@@ -457,6 +457,92 @@ test_that("a lock owned by a dead process falls back to the timeout", {
 
 })
 
+# create a stale lock owned by this (live) process, whose owner record also
+# holds 'fields'
+renv_test_stale_lock <- function(fields, scope = parent.frame()) {
+
+  path <- renv_lock_path(renv_scope_tempfile(scope = scope))
+  dir.create(path)
+
+  contents <- c(
+    sprintf("Host: %s", renv_platform_nodename()),
+    sprintf("Pid: %i", Sys.getpid()),
+    fields
+  )
+
+  writeLines(contents, con = file.path(path, "owner"))
+  Sys.setFileTime(path, Sys.time() - 3600)
+  path
+
+}
+
+# https://github.com/rstudio/renv/issues/2479
+test_that("a lock whose owner's process id was reused falls back to the timeout", {
+
+  skip_on_cran()
+
+  renv_scope_options(renv.lock.timeout = 60L)
+
+  # report a boot id and start time for this process, as Linux would
+  renv_scope_binding(
+    envir       = asNamespace("renv"),
+    symbol      = "renv_process_boot",
+    replacement = function() "boot-2"
+  )
+
+  renv_scope_binding(
+    envir       = asNamespace("renv"),
+    symbol      = "renv_process_started",
+    replacement = function(pid) "2000"
+  )
+
+  # the owner itself
+  path <- renv_test_stale_lock(c("Boot: boot-2", "Started: 2000"))
+  expect_false(renv_lock_orphaned(path))
+
+  # a process that started at another time, or under another boot
+  path <- renv_test_stale_lock(c("Boot: boot-2", "Started: 1000"))
+  expect_true(renv_lock_orphaned(path))
+
+  path <- renv_test_stale_lock(c("Boot: boot-1", "Started: 2000"))
+  expect_true(renv_lock_orphaned(path))
+
+  # a lock written by an older version of renv
+  path <- renv_test_stale_lock(character())
+  expect_false(renv_lock_orphaned(path))
+
+})
+
+test_that("a lock records what the platform reports about its owner", {
+
+  skip_on_cran()
+
+  path <- renv_lock_path(renv_scope_tempfile())
+  dir.create(path)
+  renv_lock_owner_write(path)
+
+  owner <- renv_lock_owner_read(path)
+  expect_equal(owner$pid, Sys.getpid())
+  expect_equal(owner$boot, renv_process_boot())
+  expect_equal(owner$started, renv_process_started(Sys.getpid()))
+  expect_equal(is.null(owner$started), !renv_platform_linux())
+
+})
+
+test_that("start times are read from the contents of /proc/<pid>/stat", {
+
+  # fields 3 to 22; the start time is the last of them
+  rest <- paste(c("S", 1:18, "85364621"), collapse = " ")
+
+  expect_equal(renv_process_stat_started(paste("7 (R)", rest, "0 0")), "85364621")
+  expect_equal(renv_process_stat_started(paste("7 (a b) c)", rest, "0 0")), "85364621")
+  expect_equal(renv_process_stat_started(paste("7 (\xff\xfe)", rest, "0 0")), "85364621")
+
+  expect_null(renv_process_stat_started("7 (R) S 1 2 3"))
+  expect_null(renv_process_stat_started(""))
+
+})
+
 test_that("a lock owned by another host falls back to the timeout", {
 
   skip_on_cran()
