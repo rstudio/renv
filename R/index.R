@@ -26,26 +26,21 @@ index <- function(scope, key = NULL, value = NULL, limit = 3600L) {
   key <- if (!is.null(key)) renv_index_encode(key)
   now <- as.integer(Sys.time())
 
-  # acquire index lock
-  lockfile <- file.path(root, "index.lock")
-  renv_scope_lock(lockfile)
-
-  # load the index file
-  index <- tryCatch(renv_index_load(root, scope), error = identity)
-  if (inherits(index, "error"))
+  # check for an index entry, and return it if it exists
+  # (with no key, this is the index itself)
+  item <- renv_index_read(root, scope, key, now, limit)
+  if (inherits(item, "error"))
     return(value)
 
-  # return index as-is when key is NULL
-  if (is.null(key))
-    return(index)
-
-  # check for an index entry, and return it if it exists
-  item <- renv_index_get(root, scope, index, key, now, limit)
-  if (!is.null(item))
+  if (is.null(key) || !is.null(item))
     return(item)
 
   # otherwise, compute the value; computations can signal 'renv.index.skip'
   # to indicate a partial result which shouldn't be cached (#2350)
+  #
+  # the index lock is not held here: computing a value can take as long as
+  # a repository takes to respond, and other sessions shouldn't have to wait
+  # for that. sessions that miss at the same time each compute the value
   skip <- FALSE
   withCallingHandlers(
     force(value),
@@ -56,7 +51,22 @@ index <- function(scope, key = NULL, value = NULL, limit = 3600L) {
     return(value)
 
   # otherwise, update the index
-  renv_index_set(root, scope, index, key, value, now, limit)
+  renv_index_set(root, scope, key, value, now, limit)
+
+}
+
+# read the entry for 'key' from the index, or the index itself if 'key' is
+# NULL; an error object if the index couldn't be loaded
+renv_index_read <- function(root, scope, key, now, limit) {
+
+  lockfile <- file.path(root, "index.lock")
+  renv_scope_lock(lockfile)
+
+  index <- tryCatch(renv_index_load(root, scope), error = identity)
+  if (inherits(index, "error") || is.null(key))
+    return(index)
+
+  renv_index_get(root, scope, index, key, now, limit)
 
 }
 
@@ -125,7 +135,7 @@ renv_index_get <- function(root, scope, index, key, now, limit) {
 
 }
 
-renv_index_set <- function(root, scope, index, key, value, now, limit) {
+renv_index_set <- function(root, scope, key, value, now, limit) {
 
   # force promises
   force(value)
@@ -133,15 +143,27 @@ renv_index_set <- function(root, scope, index, key, value, now, limit) {
   # files being written here should be shared
   renv_scope_umask("0")
 
-  # write data into index
+  # write data into index; its name is unique, so this needs no lock
   data <- tempfile("data-", tmpdir = root, fileext = ".rds")
   ensure_parent_directory(data)
   saveRDS(value, file = data, version = 2L)
 
+  # the index may have been updated while the value was being computed,
+  # so load it again rather than writing back what was read earlier
+  lockfile <- file.path(root, "index.lock")
+  renv_scope_lock(lockfile)
+
+  index <- tryCatch(renv_index_load(root, scope), error = identity)
+  if (inherits(index, "error")) {
+    unlink(data)
+    return(value)
+  }
+
   # clean up stale entries
   index <- renv_index_clean(root, scope, index, now, limit)
 
-  # add index entry
+  # add index entry, replacing one another session added in the meantime
+  unlink(file.path(root, index[[key]]$data))
   index[[key]] <- list(time = now, data = basename(data))
 
   # update index file
@@ -212,12 +234,5 @@ renv_index_writable <- function(root) {
     key   = root,
     value = unname(file.access(root, 7L) == 0L)
   )
-}
-
-# in case of emergency, break glass
-renv_index_reset <- function(root = NULL) {
-  root <- root %||% renv_paths_index()
-  lockfiles <- list.files(root, pattern = "^index\\.lock$", full.names = TRUE)
-  unlink(lockfiles)
 }
 

@@ -176,3 +176,44 @@ test_that("values signaling 'renv.index.skip' are not indexed", {
   expect_equal(counter$get(), 2L)
 
 })
+
+test_that("the index lock is not held while a value is computed", {
+
+  key <- renv_id_generate()
+  lockfile <- renv_paths_index(scope, "index.lock")
+
+  locked <- NA
+  index(
+    scope = scope,
+    key   = key,
+    value = locked <- file.exists(lockfile)
+  )
+
+  expect_false(locked)
+
+})
+
+test_that("an entry indexed while its value was being computed is replaced", {
+
+  path <- renv_scope_tempfile("renv-index-")
+  ensure_directory(path)
+  renv_scope_envvars(RENV_PATHS_INDEX = path)
+
+  key <- renv_id_generate()
+
+  # the inner call stands in for another session indexing the same key
+  index(
+    scope = scope,
+    key   = key,
+    value = {
+      index(scope = scope, key = key, value = "theirs")
+      "ours"
+    }
+  )
+
+  expect_equal(index(scope = scope, key = key, value = "unused"), "ours")
+
+  files <- list.files(renv_paths_index(scope), pattern = "^data-")
+  expect_length(files, 1L)
+
+})
