@@ -1,4 +1,16 @@
 
+test_that("the watchdog is only enabled on request", {
+
+  skip_if(getRversion() < "4.0.0")
+
+  renv_scope_envvars(RENV_WATCHDOG_ENABLED = NULL)
+  expect_false(renv_watchdog_enabled_impl())
+
+  renv_scope_envvars(RENV_WATCHDOG_ENABLED = "TRUE")
+  expect_true(renv_watchdog_enabled_impl())
+
+})
+
 test_that("the watchdog process acquires and releases locks as expected", {
 
   skip_on_cran()
