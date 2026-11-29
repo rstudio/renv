@@ -239,6 +239,19 @@ renv_file_rename <- function(source, target) {
   identical(status, TRUE) && renv_file_exists(target)
 }
 
+# whether files in the directory 'source' can be renamed into the directory
+# 'target'; they can't when the two are on different filesystems
+renv_file_renameable <- function(source, target) {
+
+  from <- tempfile(".renv-probe-", tmpdir = source)
+  to <- tempfile(".renv-probe-", tmpdir = target)
+  defer(unlink(c(from, to)))
+
+  status <- catchall(file.create(from))
+  identical(status, TRUE) && renv_file_rename(from, to)
+
+}
+
 # write the lines 'contents' to 'path', such that a reader of 'path' doesn't
 # see a partly written file: they're written to a temporary file next to
 # 'path', which is renamed into place only if the write succeeded. returns
