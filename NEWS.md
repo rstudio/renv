@@ -35,6 +35,10 @@
   the same time. Removing an abandoned lock is now coordinated between
   sessions. (#2482)
 
+* An R session whose lock was taken over by another session, because it held
+  the lock for longer than the timeout, no longer removes that session's lock
+  when it is done.
+
 * `renv::dependencies()` now skips empty package names, as in `library("")`.
   Previously, one such call stopped renv from reporting any of the
   dependencies in that file, and an empty package name before `::` in an
