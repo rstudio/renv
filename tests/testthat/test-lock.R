@@ -14,6 +14,31 @@ test_that("locks can be acquired, released", {
 
 })
 
+test_that("a running watchdog is told when a lock is acquired and released", {
+
+  renv_scope_binding(
+    envir       = asNamespace("renv"),
+    symbol      = "renv_watchdog_running",
+    replacement = function() TRUE
+  )
+
+  methods <- character()
+  renv_scope_binding(
+    envir       = asNamespace("renv"),
+    symbol      = "renv_watchdog_notify",
+    replacement = function(method, data = list()) {
+      methods <<- c(methods, method)
+      TRUE
+    }
+  )
+
+  path <- renv_lock_path(renv_scope_tempfile())
+  renv_lock_acquire(path)
+  renv_lock_release(path)
+  expect_equal(methods, c("LockAcquired", "LockReleased"))
+
+})
+
 test_that("scoped locks are released appropriately", {
 
   skip_on_cran()

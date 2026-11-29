@@ -6,6 +6,28 @@
   the same time. Removing an abandoned lock is now coordinated between
   sessions. (#2482)
 
+* `renv::dependencies()` now skips empty package names, as in `library("")`.
+  Previously, one such call stopped renv from reporting any of the
+  dependencies in that file, and an empty package name before `::` in an
+  R Markdown or Quarto YAML header was reported as a dependency. Similarly,
+  `library(NA_character_)` no longer records a package called `NA`. (#2478)
+
+* Activating the sandbox, which renv does each time it loads a project, no
+  longer starts renv's watchdog process. The watchdog cleans up the locks of an
+  R session that exits unexpectedly. It was started by the lock renv takes on
+  the sandbox, so wherever the watchdog is enabled (it is off by default on
+  Windows), a separate R process ran beside each R session using renv, even
+  sessions that never install a package. `?renv::config` now describes the
+  watchdog, and how to turn it off with `RENV_WATCHDOG_ENABLED = FALSE`.
+  (#2139)
+
+* `renv::dependencies()` now reads the package names given to
+  `targets::tar_option_set(packages = )` one at a time, and skips the ones it
+  can't read without evaluating code. Previously, a list such as
+  `c("tibble", extra_pkgs)` was dropped entirely, and an empty name, as in
+  `c("", "tibble")`, stopped every dependency in that file from being
+  reported. (#2449)
+
 * `renv::sysreqs()` now reports its pre-install commands and its package
   install command consistently. Previously, only the install command was
   prefixed with `sudo`. Both are now prefixed with `sudo` (with shell snippets

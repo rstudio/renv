@@ -73,7 +73,11 @@ renv_sandbox_activate_impl <- function(project = NULL, sandbox = NULL) {
     sandbox <- sandbox %||% renv_sandbox_path(project = project)
     lockfile <- paste(sandbox, "lock", sep = ".")
     ensure_parent_directory(lockfile)
-    renv_scope_lock(lockfile)
+
+    # every session takes this lock when it loads a project, and holds it only
+    # briefly; launching a watchdog process for it would leave one running
+    # beside every R session (#2139)
+    renv_scope_lock(lockfile, watchdog = FALSE)
     ensure_directory(sandbox)
   }
 

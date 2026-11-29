@@ -884,7 +884,9 @@ renv_dependencies_discover_rmd_yaml_header <- function(path, mode) {
     for (value in values) {
       call <- tryCatch(parse(text = value)[[1]], error = function(err) NULL)
       if (renv_call_matches(call, names = c("::", ":::"), nargs = 2L)) {
-        deps$push(as.character(call[[2L]]))
+        package <- as.character(call[[2L]])
+        if (!is.na(package) && nzchar(package))
+          deps$push(package)
       }
     }
 
@@ -1404,6 +1406,15 @@ renv_dependencies_discover_r_dispatch <- function() {
 
 }
 
+# record packages named by the code being scanned; an empty name, as in
+# library(""), can't be bound in 'envir', and the error would lose every
+# dependency in the file
+renv_dependencies_discover_r_add <- function(envir, packages) {
+  for (package in packages)
+    if (!is.na(package) && nzchar(package))
+      envir[[package]] <- TRUE
+}
+
 renv_dependencies_discover_r_methods <- function(node, envir) {
 
   node <- renv_call_expect(node, "methods", c("setClass", "setGeneric"))
@@ -1439,8 +1450,7 @@ renv_dependencies_discover_r_xfun <- function(node, envir) {
   if (empty(packages))
     return(FALSE)
 
-  for (package in packages)
-    envir[[package]] <- TRUE
+  renv_dependencies_discover_r_add(envir, packages)
 
   TRUE
 }
@@ -1460,7 +1470,7 @@ renv_dependencies_discover_r_library_require <- function(node, envir) {
   if (is.character(matched$package) &&
       length(matched$package) == 1)
   {
-    envir[[matched$package]] <- TRUE
+    renv_dependencies_discover_r_add(envir, matched$package)
     return(TRUE)
   }
 
@@ -1468,7 +1478,7 @@ renv_dependencies_discover_r_library_require <- function(node, envir) {
   if (is.symbol(matched$package) &&
       identical(matched$character.only %||% FALSE, FALSE))
   {
-    envir[[as.character(matched$package)]] <- TRUE
+    renv_dependencies_discover_r_add(envir, as.character(matched$package))
     return(TRUE)
   }
 
@@ -1489,7 +1499,7 @@ renv_dependencies_discover_r_require_namespace <- function(node, envir) {
 
   package <- matched$package
   if (is.character(package) && length(package) == 1) {
-    envir[[package]] <- TRUE
+    renv_dependencies_discover_r_add(envir, package)
     return(TRUE)
   }
 
@@ -1521,8 +1531,7 @@ renv_dependencies_discover_r_rlang <- function(node, envir) {
 
     # entries can include version requirements, e.g. "pkg (>= 1.0.0)"
     package <- sub("\\s*\\(.*", "", part)
-    if (nzchar(package))
-      envir[[package]] <- TRUE
+    renv_dependencies_discover_r_add(envir, package)
 
   }
 
@@ -1543,7 +1552,7 @@ renv_dependencies_discover_r_colon <- function(node, envir) {
   if (!is.character(package) || length(package) != 1L)
     return(FALSE)
 
-  envir[[package]] <- TRUE
+  renv_dependencies_discover_r_add(envir, package)
   TRUE
 
 }
@@ -1562,7 +1571,7 @@ renv_dependencies_discover_r_citation <- function(node, envir) {
   if (!is.character(package) || length(package) != 1L)
     return(FALSE)
 
-  envir[[package]] <- TRUE
+  renv_dependencies_discover_r_add(envir, package)
   TRUE
 
 }
@@ -1581,7 +1590,7 @@ renv_dependencies_discover_r_system_file <- function(node, envir) {
   if (!is.character(package) || length(package) != 1L)
     return(FALSE)
 
-  envir[[package]] <- TRUE
+  renv_dependencies_discover_r_add(envir, package)
   TRUE
 
 }
@@ -1600,7 +1609,7 @@ renv_dependencies_discover_r_data <- function(node, envir) {
   if (!is.character(package) || length(package) != 1L)
     return(FALSE)
 
-  envir[[package]] <- TRUE
+  renv_dependencies_discover_r_add(envir, package)
   TRUE
 
 }
@@ -1649,7 +1658,7 @@ renv_dependencies_discover_r_pacman <- function(node, envir) {
       next
 
     # add it
-    envir[[as.character(arg)]] <- TRUE
+    renv_dependencies_discover_r_add(envir, as.character(arg))
 
   }
 
@@ -1690,14 +1699,16 @@ renv_dependencies_discover_r_modules_impl <- function(node, envir) {
   if (inherits(matched, "error"))
     return(FALSE)
 
-  # extract character vector or symbol from `from`
+  # `from` names the package with a string or a symbol; anything else, such
+  # as a call, can't be read without evaluating it
   package <- matched[["from"]]
-  if (empty(package))
+  if (is.symbol(package))
+    package <- as.character(package)
+
+  if (!is.character(package) || length(package) != 1L)
     return(FALSE)
 
-  # package could be symbols or character so call as.character
-  # to be safe then mark packages as known
-  envir[[as.character(package)]] <- TRUE
+  renv_dependencies_discover_r_add(envir, package)
   TRUE
 
 }
@@ -1745,7 +1756,7 @@ renv_dependencies_discover_r_import <- function(node, envir) {
   if (grepl("\\.[rR]$", from, perl = TRUE))
     return(FALSE)
 
-  envir[[from]] <- TRUE
+  renv_dependencies_discover_r_add(envir, from)
   TRUE
 
 }
@@ -1767,9 +1778,7 @@ renv_dependencies_discover_r_use <- function(node, envir) {
   m <- renv_call_expect(node, "renv", "use")
   if (length(m)) {
     pkgs <- setdiff(names(m), names(formals(use)))
-    for (pkg in pkgs)
-      if (nzchar(pkg))
-        envir[[pkg]] <- TRUE
+    renv_dependencies_discover_r_add(envir, pkgs)
     return(TRUE)
   }
 
@@ -1803,7 +1812,7 @@ renv_dependencies_discover_r_use_base <- function(node, envir) {
     return(FALSE)
 
   # add to dependency set
-  envir[[package]] <- TRUE
+  renv_dependencies_discover_r_add(envir, package)
   TRUE
 
 }
@@ -1829,7 +1838,7 @@ renv_dependencies_discover_r_use_box <- function(node, envir) {
   if (is.null(name) || name == "." || name == "..")
     return(FALSE)
 
-  envir[[name]] <- TRUE
+  renv_dependencies_discover_r_add(envir, name)
   TRUE
 
 }
@@ -1842,21 +1851,34 @@ renv_dependencies_discover_r_targets <- function(node, envir) {
 
   envir[["targets"]] <- TRUE
 
-  packages <- tryCatch(
-    renv_dependencies_eval(node$packages),
-    error = identity
-  )
-
-  # TODO: evaluation can fail for a multitude of reasons;
-  # are any of these worth signalling to the user?
-  if (inherits(packages, "error"))
+  # an empty argument, as in `tar_option_set(packages = )`, can't be assigned
+  # to a variable and then read back
+  if (identical(node$packages, quote(expr = )))
     return(TRUE)
 
-  if (is.character(packages))
-    for (package in packages)
-      envir[[package]] <- TRUE
+  # read the names from the parsed call, rather than evaluating it, so that
+  # an element we can't resolve (a variable, a function call) only loses
+  # that element and not the whole list
+  packages <- renv_dependencies_eval_unqualify(node$packages, "c")
+  packages <- renv_dependencies_discover_r_targets_packages(packages)
+  for (package in packages)
+    envir[[package]] <- TRUE
 
   TRUE
+
+}
+
+renv_dependencies_discover_r_targets_packages <- function(node) {
+
+  if (is.character(node))
+    return(node[!is.na(node) & nzchar(node)])
+
+  if (!renv_call_matches(node, "c"))
+    return(character())
+
+  args <- as.list(node)[-1L]
+  packages <- map(args, renv_dependencies_discover_r_targets_packages)
+  unlist(packages, use.names = FALSE)
 
 }
 
@@ -2168,8 +2190,7 @@ renv_dependencies_discover_r_parsnip <- function(node, envir) {
   if (is.null(packages))
     return(FALSE)
 
-  for (package in packages)
-    envir[[package]] <- TRUE
+  renv_dependencies_discover_r_add(envir, packages)
 
   # TODO: a number of model routines appear to depend on dials;
   # should we just assume it's required by default? or should
@@ -2183,8 +2204,7 @@ renv_dependencies_discover_r_database <- function(node, envir) {
   found <- FALSE
 
   matched <- function(requirements) {
-    for (requirement in requirements)
-      envir[[requirement]] <<- TRUE
+    renv_dependencies_discover_r_add(envir, requirements)
     found <<- TRUE
   }
 
