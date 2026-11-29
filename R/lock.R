@@ -1,7 +1,7 @@
 
 the$lock_registry <- new.env(parent = emptyenv())
 
-renv_lock_acquire <- function(path) {
+renv_lock_acquire <- function(path, watchdog = TRUE) {
 
   # normalize path
   path <- renv_lock_path(path)
@@ -64,8 +64,10 @@ renv_lock_acquire <- function(path) {
   # mark this path as locked by us
   the$lock_registry[[path]] <- 1L
 
-  # notify the watchdog
-  renv_watchdog_notify("LockAcquired", list(path = path))
+  # notify the watchdog; 'watchdog = FALSE' only declines to start one, so
+  # a watchdog that's already running still learns of this lock
+  if (watchdog || renv_watchdog_running())
+    renv_watchdog_notify("LockAcquired", list(path = path))
 
   # TRUE to mark successful lock
   dlog("lock", "%s [lock acquired]", renv_path_pretty(path))
@@ -195,7 +197,11 @@ renv_lock_release_impl <- function(path) {
   unlink(path, recursive = TRUE, force = TRUE)
   remaining <- intersect(path, ls(envir = the$lock_registry, all.names = TRUE))
   rm(list = remaining, envir = the$lock_registry)
-  renv_watchdog_notify("LockReleased", list(path = path))
+
+  # a watchdog that isn't running holds no record of this lock, so don't
+  # launch one just to report its release
+  if (renv_watchdog_running())
+    renv_watchdog_notify("LockReleased", list(path = path))
 }
 
 renv_lock_orphaned <- function(path) {
