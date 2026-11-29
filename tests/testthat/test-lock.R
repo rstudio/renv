@@ -456,6 +456,26 @@ test_that("a lock records what the platform reports about its owner", {
 
 })
 
+test_that("a lock's owner is recorded even if the record can't be renamed into place", {
+
+  skip_on_cran()
+
+  renv_scope_binding(
+    envir       = asNamespace("renv"),
+    symbol      = "renv_file_write",
+    replacement = function(contents, path) FALSE
+  )
+
+  path <- renv_lock_path(renv_scope_tempfile())
+  dir.create(path)
+  expect_true(renv_lock_owner_write(path))
+
+  owner <- renv_lock_owner_read(path)
+  expect_equal(owner$pid, Sys.getpid())
+  expect_equal(owner$boot, renv_process_boot())
+
+})
+
 test_that("start times are read from the contents of /proc/<pid>/stat", {
 
   # fields 3 to 22; the start time is the last of them
