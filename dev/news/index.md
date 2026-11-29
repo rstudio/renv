@@ -2,6 +2,17 @@
 
 ## renv (development version)
 
+- Activating the sandbox, which renv does each time it loads a project,
+  no longer starts renv’s watchdog process. The watchdog cleans up the
+  locks of an R session that exits unexpectedly. It was started by the
+  lock renv takes on the sandbox, so wherever the watchdog is enabled
+  (it is off by default on Windows), a separate R process ran beside
+  each R session using renv, even sessions that never install a package.
+  [`?renv::config`](https://rstudio.github.io/renv/dev/reference/config.md)
+  now describes the watchdog, and how to turn it off with
+  `RENV_WATCHDOG_ENABLED = FALSE`.
+  ([\#2139](https://github.com/rstudio/renv/issues/2139))
+
 - [`renv::dependencies()`](https://rstudio.github.io/renv/dev/reference/dependencies.md)
   now reads the package names given to
   `targets::tar_option_set(packages = )` one at a time, and skips the
