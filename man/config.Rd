@@ -195,15 +195,15 @@ When renv updates state that is shared between \R sessions, such as the
 package cache, it holds a lock so that other sessions wait until it's done.
 These locks are held only briefly. A session that wants a lock treats it as
 abandoned once the lock is older than the \code{renv.lock.timeout} option (60
-seconds by default), unless the session holding it is still running on the
-same machine.
+seconds by default), or 60 times that if the session holding it is still
+running on the same machine.
 
 The lock taken when the \code{locking.enabled} configuration option is set is
 held for much longer: for as long as a function such as \code{renv::restore()}
-runs. A session on another machine sharing the same project can therefore
-take over that lock while it is still in use, if the function runs for longer
-than the timeout. If that could happen in your setup, raise the
-\code{renv.lock.timeout} option.
+runs. Another session can therefore take over that lock while it is still
+in use: after an hour if it is on the same machine, and after a minute if it
+is on another machine sharing the project. If that could happen in your
+setup, raise the \code{renv.lock.timeout} option.
 }
 
 \section{Project-local settings}{

@@ -154,22 +154,16 @@ renv_lock_reclaim <- function(path) {
 
 # record the host + process that owns a lock, so that renv_lock_orphaned()
 # can check whether the owning process is still alive rather than relying
-# solely on the lock's timestamp. process ids
-# are reused, so where we can (on Linux), also record what tells this process
-# apart from a later one given the same id; see renv_lock_owner_matches()
+# solely on the lock's timestamp
 renv_lock_owner_write <- function(path) {
 
-  pid <- Sys.getpid()
   contents <- c(
     sprintf("Host: %s", renv_platform_nodename()),
-    sprintf("Pid: %i", pid),
-    sprintf("Boot: %s", renv_process_boot()),
-    sprintf("Started: %s", renv_process_started(pid))
+    sprintf("Pid: %i", Sys.getpid())
   )
 
-  # a record cut short could hold part of a start time, which would then
-  # never match the owner's, so publish only a whole record
-  renv_file_write(contents, file.path(path, "owner"))
+  owner <- file.path(path, "owner")
+  catchall(writeLines(contents, con = owner))
 
 }
 
@@ -188,31 +182,7 @@ renv_lock_owner_read <- function(path) {
   if (is.null(host) || is.na(pid))
     return(NULL)
 
-  list(
-    host    = host,
-    pid     = pid,
-    boot    = props[["Boot"]],
-    started = props[["Started"]]
-  )
-
-}
-
-# whether the live process with the owner's id can be the owner. one that
-# started at another time, or under another boot of the machine, is a later
-# process that was given the same id (#2479). when either side has nothing to
-# compare (a lock written by an older renv, a platform other than Linux, a
-# process we can't inspect), the id is all we have, so trust it
-renv_lock_owner_matches <- function(owner) {
-
-  boot <- renv_process_boot()
-  if (!is.null(owner$boot) && !is.null(boot) && !identical(owner$boot, boot))
-    return(FALSE)
-
-  started <- renv_process_started(owner$pid)
-  if (!is.null(owner$started) && !is.null(started) && !identical(owner$started, started))
-    return(FALSE)
-
-  TRUE
+  list(host = host, pid = pid)
 
 }
 
@@ -248,27 +218,24 @@ renv_lock_orphaned <- function(path) {
   if (is.na(info$isdir))
     return(FALSE)
 
-  # if the lock records an owner on this host and that process is still alive,
-  # the lock is not orphaned -- even if its timestamp is stale. this keeps a
-  # live but slow lock holder (for example, a long restore holding the project
-  # lock) from having its lock stolen.
+  # a lock whose owner is still running on this host is given much longer, so
+  # that a slow holder (for example, a long restore holding the project lock)
+  # doesn't have its lock taken. it isn't given forever: process ids are
+  # reused, so a running process with the owner's id needn't be the owner
+  # (#2479). this process is the plainest case of that; had it taken the lock,
+  # it wouldn't be waiting for it.
   #
   # NOTE: we only trust a *positive* liveness result. renv_process_exists() can
   # report FALSE for a live process we don't have permission to inspect (for
-  # example, another user's process on a shared machine), and treating that as
-  # orphaned would let us steal a live holder's lock -- the very race that
-  # corrupts a shared cache. so anything other than a definite "alive" falls
-  # through to the timeout below, which is no worse than the previous behavior.
+  # example, another user's process on a shared machine), so a lock is never
+  # treated as orphaned sooner because its owner looks dead.
   owner <- renv_lock_owner_read(path)
   if (!is.null(owner) && identical(owner$host, renv_platform_nodename())) {
-    alive <- catch(renv_process_exists(owner$pid))
-    if (isTRUE(alive) && renv_lock_owner_matches(owner))
-      return(FALSE)
+    alive <- owner$pid != Sys.getpid() && catch(renv_process_exists(owner$pid))
+    if (isTRUE(alive))
+      timeout <- timeout * 60
   }
 
-  # otherwise (no owner recorded, a lock held on another host, an owner we
-  # can't confirm is alive, an owner whose id now belongs to another process)
-  # fall back to treating the lock as orphaned once its timestamp becomes stale
   diff <- difftime(Sys.time(), info$mtime, units = "secs")
   diff >= timeout
 
