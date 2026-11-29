@@ -2,8 +2,8 @@
 
 * `renv::dependencies()` now skips empty package names, as in `library("")`.
   Previously, one such call stopped renv from reporting any of the
-  dependencies in that file, and a `""::fn` reference in an R Markdown or
-  Quarto YAML header was reported as a package with an empty name. Similarly,
+  dependencies in that file, and an empty package name before `::` in an
+  R Markdown or Quarto YAML header was reported as a dependency. Similarly,
   `library(NA_character_)` no longer records a package called `NA`. (#2478)
 
 * `renv::dependencies()` now reads the package names given to
