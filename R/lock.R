@@ -108,12 +108,8 @@ renv_lock_acquire_abort <- function(path, reason) {
 # https://rcrowley.org/2010/01/06/things-unix-can-do-atomically.html
 renv_lock_acquire_impl <- function(path) {
 
-  # check for orphaned locks
-  orphaned <- renv_lock_orphaned(path)
-  if (orphaned) {
-    dlog("lock", "%s: removing orphaned lock", path)
-    unlink(path, recursive = TRUE, force = TRUE)
-  }
+  # check for an orphaned lock, and try to remove it
+  removed <- renv_lock_orphaned(path) && renv_lock_reclaim(path)
 
   # attempt to create the lock, retaining the warning describing why we
   # couldn't -- it's normally the only thing that explains a failure which
@@ -137,9 +133,37 @@ renv_lock_acquire_impl <- function(path) {
   info <- renv_file_info(path)
   blocked <- !created &&
     renv_file_exists(path) &&
-    (orphaned || !identical(info$isdir, TRUE))
+    (removed || !identical(info$isdir, TRUE))
 
   list(acquired = created, reason = reason, blocked = blocked)
+
+}
+
+# remove the orphaned lock at 'path', returning TRUE if we tried to. two
+# sessions can both find a lock orphaned; if one removes it and creates its
+# own before the other acts, the other would remove that live lock (#2482).
+# so a lock is only removed while holding a second lock (a guard), and only
+# if it is still orphaned then
+renv_lock_reclaim <- function(path) {
+
+  # a guard is held only for a moment, so an old one was left behind by a
+  # session that exited while holding it; remove it, so that the next
+  # attempt can take it
+  guard <- paste(path, "reclaim", sep = ".")
+  if (!dir.create(guard, mode = "0755", showWarnings = FALSE)) {
+    if (renv_lock_orphaned(guard))
+      unlink(guard, recursive = TRUE, force = TRUE)
+    return(FALSE)
+  }
+
+  defer(unlink(guard, recursive = TRUE, force = TRUE))
+
+  if (!renv_lock_orphaned(path))
+    return(FALSE)
+
+  dlog("lock", "%s: removing orphaned lock", path)
+  unlink(path, recursive = TRUE, force = TRUE)
+  TRUE
 
 }
 

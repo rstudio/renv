@@ -1,5 +1,11 @@
 # renv (development version)
 
+* Fixed an issue where two R sessions waiting on the same abandoned lock could
+  both take it over. One could remove the lock the other had just created, so
+  both went on as though they held it, and could write to the package cache at
+  the same time. Removing an abandoned lock is now coordinated between
+  sessions. (#2482)
+
 * `renv::dependencies()` now skips empty package names, as in `library("")`.
   Previously, one such call stopped renv from reporting any of the
   dependencies in that file, and an empty package name before `::` in an
