@@ -160,16 +160,7 @@ renv_lock_owner_write <- function(path) {
 
   # a record cut short could hold part of a start time, which would then
   # never match the owner's, so publish only a whole record
-  owner <- file.path(path, "owner")
-  if (renv_file_write(contents, owner))
-    return(TRUE)
-
-  # that can fail for reasons other than the write; on Windows, a file that
-  # another program has open can't be renamed. a lock without an owner record
-  # can be taken from a live owner once its timestamp is stale, so write the
-  # record in place instead
-  status <- catchall(writeLines(contents, con = owner))
-  !inherits(status, "condition")
+  renv_file_write(contents, file.path(path, "owner"))
 
 }
 

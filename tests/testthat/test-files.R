@@ -146,6 +146,29 @@ test_that("renv_file_write() replaces a file only when the write succeeds", {
 
 })
 
+test_that("renv_file_write() writes in place if the rename fails", {
+
+  renv_scope_binding(
+    envir       = asNamespace("renv"),
+    symbol      = "renv_file_rename",
+    replacement = function(source, target) FALSE
+  )
+
+  root <- renv_scope_tempfile("renv-write-")
+  ensure_directory(root)
+  path <- file.path(root, "file")
+  writeLines("alpha", con = path)
+
+  expect_true(renv_file_write("beta", path))
+  expect_equal(readLines(path), "beta")
+  expect_equal(list.files(root, all.files = TRUE, no.. = TRUE), "file")
+
+  # a failed write still leaves the file alone
+  expect_false(renv_file_write(list(), path))
+  expect_equal(readLines(path), "beta")
+
+})
+
 test_that("permissions, timestamps are preserved", {
 
   skip("failing test; mtime sometimes differs?")
