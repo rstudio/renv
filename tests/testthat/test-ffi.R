@@ -46,6 +46,21 @@ test_that("ffi wrappers call the extension routines by native symbol", {
 
 })
 
+test_that("ffi routine bindings are accepted by R CMD check", {
+
+  # 'R CMD check --as-cran' evaluates the routine passed to each .Call(),
+  # and wants a native symbol, or a string when the library isn't loaded
+  envir <- renv_envir_self()
+  names <- ls(envir = envir, pattern = "^renv_ffi__")
+  expect_gt(length(names), 0L)
+
+  for (name in names) {
+    routine <- get(name, envir = envir)
+    expect_true(is.character(routine) || inherits(routine, "NativeSymbolInfo"))
+  }
+
+})
+
 test_that("the renv extensions library was loaded if available", {
 
   skip_if_not(renv_ext_enabled())

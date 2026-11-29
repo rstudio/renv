@@ -4,11 +4,16 @@
 # loaded, so that .Call() doesn't need to resolve the routine by name on
 # every call. They're only used via the `__ffi__` wrappers below, which are
 # themselves only put into place once the library is loaded.
-renv_ffi__enumerate <- NULL
-renv_ffi__recurse <- NULL
-renv_ffi__renv_version_matrix <- NULL
-renv_ffi__renv_call_expect <- NULL
-renv_ffi__renv_dependencies_recurse <- NULL
+#
+# Until then, each is bound to its routine's name rather than NULL: when the
+# library isn't loaded (e.g. on Windows), 'R CMD check --as-cran' evaluates
+# the first argument of each .Call() below, and reports anything that is
+# neither a native symbol nor a string as a registration problem.
+renv_ffi__enumerate <- "renv_ffi__enumerate"
+renv_ffi__recurse <- "renv_ffi__recurse"
+renv_ffi__renv_version_matrix <- "renv_ffi__renv_version_matrix"
+renv_ffi__renv_call_expect <- "renv_ffi__renv_call_expect"
+renv_ffi__renv_dependencies_recurse <- "renv_ffi__renv_dependencies_recurse"
 
 `__ffi__enumerate` <- function(x, f, ..., FUN.VALUE = NULL) {
 
