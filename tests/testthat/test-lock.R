@@ -334,6 +334,79 @@ test_that("old locks are considered 'orphaned'", {
 
 })
 
+# create a stale lock at a new path, with no owner record
+renv_test_orphaned_lock <- function(scope = parent.frame()) {
+  path <- renv_lock_path(renv_scope_tempfile("renv-lock-", scope = scope))
+  dir.create(path)
+  Sys.setFileTime(path, Sys.time() - 3600)
+  path
+}
+
+# https://github.com/rstudio/renv/issues/2482
+test_that("an orphaned lock is checked again before it is removed", {
+
+  skip_on_cran()
+
+  renv_scope_options(renv.lock.timeout = 60L)
+  path <- renv_test_orphaned_lock()
+  marker <- file.path(path, "marker")
+
+  # just after we find the lock orphaned, another session removes it and
+  # takes the lock itself
+  calls <- 0L
+  orphaned <- get("renv_lock_orphaned", envir = asNamespace("renv"))
+  renv_scope_binding(
+    envir       = asNamespace("renv"),
+    symbol      = "renv_lock_orphaned",
+    replacement = function(path) {
+      result <- orphaned(path)
+      calls <<- calls + 1L
+      if (calls == 1L) {
+        unlink(path, recursive = TRUE)
+        dir.create(path)
+        file.create(marker)
+      }
+      result
+    }
+  )
+
+  status <- renv_lock_acquire_impl(path)
+  expect_false(status$acquired)
+  expect_false(status$blocked)
+  expect_true(file.exists(marker))
+
+})
+
+test_that("an orphaned lock is left alone while another session reclaims it", {
+
+  skip_on_cran()
+
+  renv_scope_options(renv.lock.timeout = 60L)
+  path <- renv_test_orphaned_lock()
+
+  # another session holds the guard
+  guard <- paste(path, "reclaim", sep = ".")
+  dir.create(guard)
+
+  status <- renv_lock_acquire_impl(path)
+  expect_false(status$acquired)
+  expect_false(status$blocked)
+  expect_true(dir.exists(guard))
+
+  # that session exited without releasing the guard; the stale guard is
+  # removed, and the next attempt takes the lock
+  Sys.setFileTime(guard, Sys.time() - 3600)
+
+  status <- renv_lock_acquire_impl(path)
+  expect_false(status$acquired)
+  expect_false(status$blocked)
+
+  status <- renv_lock_acquire_impl(path)
+  expect_true(status$acquired)
+  expect_false(dir.exists(guard))
+
+})
+
 test_that("a lock held by a live process is not orphaned, even if stale", {
 
   skip_on_cran()
