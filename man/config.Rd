@@ -193,25 +193,25 @@ in the final location.
 
 When renv updates state that is shared between \R sessions, such as the
 package cache, it holds a lock so that other sessions wait until it's done.
-While a session holds these locks, renv runs a watchdog: a separate \R
-process that marks the session's locks as still in use, and removes them if
-the session exits unexpectedly (for example, if it crashes). renv starts the
-watchdog the first time a session needs it (the brief lock taken when a
-project is loaded doesn't start one), and the watchdog exits when its \R
-session does.
+A session that wants a lock treats it as abandoned once the lock is older
+than the \code{renv.lock.timeout} option (60 seconds by default), unless the
+session holding it is still running on the same machine.
 
-By default, the watchdog is not used on Windows, with \R versions before
-4.0, or in \R processes started by callr or as workers of a parallel socket
-cluster. To turn it off elsewhere, set the environment variable
-\code{RENV_WATCHDOG_ENABLED = FALSE} before renv is loaded; for example, in a
-startup \code{.Renviron} file.
+A session on another machine sharing the same cache or project can
+therefore take over a lock that is still in use, if the session holding it
+takes longer than that. If that could happen in your setup, raise the
+\code{renv.lock.timeout} option, or turn on renv's watchdog.
 
-Without the watchdog, a session that wants a lock treats it as abandoned
-once the lock is older than the \code{renv.lock.timeout} option (60 seconds by
-default), unless the session holding it is still running on the same
-machine. A session on another machine sharing the same cache or project can
-then take over a lock that is still in use, if the session holding it takes
-longer than that.
+The watchdog is a separate \R process that marks a session's locks as still
+in use, and removes them if the session exits unexpectedly (for example, if
+it crashes). It is off by default. To turn it on, set the environment
+variable \code{RENV_WATCHDOG_ENABLED = TRUE} before renv is loaded; for example,
+in a startup \code{.Renviron} file. renv then starts a watchdog the first time a
+session needs it (the brief lock taken when a project is loaded doesn't
+start one), and the watchdog exits when its \R session does. Each \R
+process that takes a lock runs its own watchdog, including processes
+started by callr or as workers of a parallel cluster. The watchdog requires
+\R 4.0 or newer.
 }
 
 \section{Project-local settings}{

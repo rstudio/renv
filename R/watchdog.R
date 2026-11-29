@@ -31,45 +31,10 @@ renv_watchdog_enabled_impl <- function() {
   if (getRversion() < "4.0.0")
     return(FALSE)
 
-  # allow override via environment variable
-  enabled <- Sys.getenv("RENV_WATCHDOG_ENABLED", unset = NA)
-  if (!is.na(enabled))
-    return(truthy(enabled))
-
-  # disable on Windows; need to understand CI test failures
-  # https://github.com/rstudio/renv/actions/runs/5273668333/jobs/9537353788#step:6:242
-  if (renv_platform_windows())
-    return(FALSE)
-
-  # disable in child processes launched by parallel frameworks
-  # https://github.com/rstudio/renv/issues/2223
-  if (renv_envvar_exists("CALLR_CHILD_R_LIBS"))
-    return(FALSE)
-
-  args <- commandArgs()
-  for (arg in args)
-    if (grepl("parallel:::.workRSOCK|parallel:::.slaveRSOCK", arg))
-      return(FALSE)
-
-  # skip during R CMD check (but not when running tests)
-  checking <- renv_envvar_exists("_R_CHECK_PACKAGE_NAME_")
-  if (checking && !testing())
-    return(FALSE)
-
-  # skip during R CMD build or R CMD INSTALL
-  # ... unless we are running tests on CI
-  building <-
-    renv_envvar_exists("R_PACKAGE_NAME") ||
-    renv_envvar_exists("R_PACKAGE_DIR")
-
-  if (building) {
-    ci <- Sys.getenv("CI", unset = "FALSE")
-    if (!truthy(ci))
-      return(FALSE)
-  }
-
-  # ok, we're enabled
-  TRUE
+  # the watchdog is opt-in: a lock's owner record already tells sessions on
+  # the same machine whether its holder is still running, so the watchdog
+  # only matters for locks shared with other machines; see ?renv::config
+  truthy(Sys.getenv("RENV_WATCHDOG_ENABLED", unset = "FALSE"))
 
 }
 

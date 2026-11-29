@@ -1,5 +1,14 @@
 # renv (development version)
 
+* renv's watchdog process is now off by default. The watchdog is a separate R
+  process that keeps a session's locks marked as in use, and removes them if
+  the session exits unexpectedly. Since renv 1.2.4, a lock records which
+  process holds it, so sessions on the same machine can tell a lock in use
+  from an abandoned one without the watchdog. It can still help when sessions
+  on different machines share a package cache or project, and one holds a
+  lock for longer than the `renv.lock.timeout` option (60 seconds by default).
+  Set `RENV_WATCHDOG_ENABLED = TRUE` to turn it on; see `?renv::config`.
+
 * On Linux, renv no longer waits forever for a lock left behind by an R
   session that exited without releasing it, once another process has been
   given that session's process id; for example, after a reboot, or in a
@@ -24,11 +33,10 @@
 * Activating the sandbox, which renv does each time it loads a project, no
   longer starts renv's watchdog process. The watchdog cleans up the locks of an
   R session that exits unexpectedly. It was started by the lock renv takes on
-  the sandbox, so wherever the watchdog is enabled (it is off by default on
+  the sandbox, so wherever the watchdog was enabled (it was off by default on
   Windows), a separate R process ran beside each R session using renv, even
   sessions that never install a package. `?renv::config` now describes the
-  watchdog, and how to turn it off with `RENV_WATCHDOG_ENABLED = FALSE`.
-  (#2139)
+  watchdog. (#2139)
 
 * `renv::dependencies()` now reads the package names given to
   `targets::tar_option_set(packages = )` one at a time, and skips the ones it
