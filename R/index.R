@@ -35,12 +35,27 @@ index <- function(scope, key = NULL, value = NULL, limit = 3600L) {
   if (is.null(key) || !is.null(item))
     return(item)
 
+  # one session at a time computes the value for a key, so that sessions
+  # which miss together compute it once between them: the others wait here,
+  # and then find the first one's value in the index. this lock is held for
+  # as long as the computation takes, but nothing breaks if another session
+  # takes it over meanwhile; the value is only computed twice
+  lockfile <- file.path(root, paste(key, "lock", sep = "."))
+  renv_scope_lock(lockfile)
+
+  item <- renv_index_read(root, scope, key, now, limit)
+  if (inherits(item, "error"))
+    return(value)
+
+  if (!is.null(item))
+    return(item)
+
   # otherwise, compute the value; computations can signal 'renv.index.skip'
   # to indicate a partial result which shouldn't be cached (#2350)
   #
   # the index lock is not held here: computing a value can take as long as
-  # a repository takes to respond, and other sessions shouldn't have to wait
-  # for that. sessions that miss at the same time each compute the value
+  # a repository takes to respond, and sessions reading or computing other
+  # entries shouldn't have to wait for that
   skip <- FALSE
   withCallingHandlers(
     force(value),

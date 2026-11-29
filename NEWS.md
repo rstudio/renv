@@ -13,11 +13,12 @@
   between machines, see the new section on locks in `?renv::config`. (#2139,
   #2483)
 
-* renv no longer makes other R sessions wait while it queries package
-  repositories, or while it copies a package into a cache on another
-  filesystem. The locks that protect renv's indexes and the package cache
-  were held for the whole of those operations; they are now held only while
-  the result is put in place.
+* renv no longer makes other R sessions wait on its indexes or on the package
+  cache while it queries package repositories, or while it copies a package
+  into a cache on another filesystem. The locks that protect them were held
+  for the whole of those operations; they are now held only while the result
+  is put in place. A session still waits for another that is making the same
+  repository queries, so that it can use that session's answer.
 
 * renv no longer waits forever for a lock left behind by an R session that
   exited without releasing it, once another process has been given that

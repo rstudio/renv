@@ -79,17 +79,24 @@
 #'
 #' When renv updates state that is shared between \R sessions, such as the
 #' package cache, it holds a lock so that other sessions wait until it's done.
-#' These locks are held only briefly. A session that wants a lock treats it as
-#' abandoned once the lock is older than the `renv.lock.timeout` option (60
-#' seconds by default), or 60 times that if the session holding it is still
-#' running on the same machine.
+#' A session that wants a lock treats it as abandoned once the lock is older
+#' than the `renv.lock.timeout` option (60 seconds by default), or 60 times
+#' that if the session holding it is still running on the same machine.
 #'
-#' The lock taken when the `locking.enabled` configuration option is set is
-#' held for much longer: for as long as a function such as `renv::restore()`
-#' runs. Another session can therefore take over that lock while it is still
-#' in use: after an hour if it is on the same machine, and after a minute if it
-#' is on another machine sharing the project. If that could happen in your
-#' setup, raise the `renv.lock.timeout` option.
+#' Most of these locks are held only briefly. Two are held for longer:
+#'
+#' - The lock a session holds while it queries package repositories. Other
+#'   sessions that want the same answer wait for it, so that sessions started
+#'   together don't each make the same queries. If this lock is taken over
+#'   while it is still in use, the only cost is that the queries are made
+#'   twice.
+#'
+#' - The lock taken when the `locking.enabled` configuration option is set,
+#'   which is held for as long as a function such as `renv::restore()` runs.
+#'   Another session can take over that lock while it is still in use: after
+#'   an hour if it is on the same machine, and after a minute if it is on
+#'   another machine sharing the project. If that could happen in your setup,
+#'   raise the `renv.lock.timeout` option.
 #'
 #' @section Project-local settings:
 #'

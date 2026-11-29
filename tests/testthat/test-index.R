@@ -193,6 +193,43 @@ test_that("the index lock is not held while a value is computed", {
 
 })
 
+test_that("a session waiting on another's computation uses its result", {
+
+  path <- renv_scope_tempfile("renv-index-")
+  ensure_directory(path)
+  renv_scope_envvars(RENV_PATHS_INDEX = path)
+
+  counter$reset()
+  key <- renv_id_generate()
+
+  # stand in for a session that holds the lock on this key when we ask for
+  # it, and has indexed the value by the time we're given it
+  acquire <- get("renv_lock_acquire", envir = asNamespace("renv"))
+  waited <- FALSE
+  renv_scope_binding(
+    envir       = asNamespace("renv"),
+    symbol      = "renv_lock_acquire",
+    replacement = function(path) {
+      if (!waited && basename(path) != "index.lock") {
+        waited <<- TRUE
+        index(scope = scope, key = key, value = "theirs")
+      }
+      acquire(path)
+    }
+  )
+
+  value <- index(
+    scope = scope,
+    key   = key,
+    value = counter$increment()
+  )
+
+  expect_true(waited)
+  expect_equal(value, "theirs")
+  expect_equal(counter$get(), 0L)
+
+})
+
 test_that("an entry indexed while its value was being computed is replaced", {
 
   path <- renv_scope_tempfile("renv-index-")
