@@ -189,6 +189,7 @@ test_that("tar_option_set() keeps the packages it can read without evaluation", 
     extra <- "Z"
     targets::tar_option_set(packages = c("A", extra, c("B", toupper("z"))))
     targets::tar_option_set(packages = c("C", "", NA_character_, use.names = FALSE, recursive = TRUE))
+    targets::tar_option_set(packages = )
     library(D)
   ')
 
