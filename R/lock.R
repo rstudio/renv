@@ -27,10 +27,8 @@ renv_lock_acquire <- function(path) {
   # wrapping this in tryCatch() would also swallow the error signalled by
   # setTimeLimit(), leaving callers with no way to bound the wait.
   # https://github.com/rstudio/renv/issues/2358
-  failures <- 0L
-  blocked <- 0L
-  probefailures <- 0L
-  probeafter <- 3L
+  attempts <- 0L
+  hopeless <- 0L
   repeat {
 
     status <- renv_lock_acquire_impl(path)
@@ -38,23 +36,15 @@ renv_lock_acquire <- function(path) {
       break
 
     # ordinary contention and a lock path we simply cannot write to are
-    # reported identically -- dir.create() just returns FALSE -- so occasionally
-    # probe the parent directory to determine whether retrying could succeed.
-    failures <- failures + 1L
-    blocked <- if (status$blocked) blocked + 1L else 0L
-    if (failures >= probeafter) {
-      if (renv_lock_writable(path)) {
-        if (blocked >= 3L)
-          renv_lock_acquire_abort(path, status$reason)
-        probefailures <- 0L
-        probeafter <- if (renv_file_exists(path)) 25L else 3L
-      } else {
-        probefailures <- probefailures + 1L
-        if (probefailures >= 3L)
-          renv_lock_acquire_abort(path, status$reason)
-        probeafter <- probeafter * 2L
-      }
-      failures <- 0L
+    # reported identically -- dir.create() just returns FALSE -- so check once
+    # a second whether retrying could succeed, and give up once several
+    # checks in a row say it couldn't
+    attempts <- attempts + 1L
+    if (attempts %% 5L == 0L) {
+      stuck <- status$blocked || !renv_lock_writable(path)
+      hopeless <- if (stuck) hopeless + 1L else 0L
+      if (hopeless >= 3L)
+        renv_lock_acquire_abort(path, status$reason)
     }
 
     Sys.sleep(0.2)

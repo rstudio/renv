@@ -221,12 +221,12 @@ test_that("transient writability failures are retried", {
     },
     renv_lock_writable = function(path) {
       probes <<- probes + 1L
-      probes > 1L
+      FALSE
     }
   )
 
   expect_true(renv_lock_acquire(path))
-  expect_equal(probes, 2L)
+  expect_equal(probes, 1L)
   renv_lock_release(path)
 
 })
