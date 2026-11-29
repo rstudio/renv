@@ -2,6 +2,16 @@
 
 ## renv (development version)
 
+- [`renv::dependencies()`](https://rstudio.github.io/renv/dev/reference/dependencies.md)
+  now skips empty package names, as in
+  [`library("")`](https://rdrr.io/r/base/library.html). Previously, one
+  such call stopped renv from reporting any of the dependencies in that
+  file, and an empty package name before `::` in an R Markdown or Quarto
+  YAML header was reported as a dependency. Similarly,
+  [`library(NA_character_)`](https://rdrr.io/r/base/library.html) no
+  longer records a package called `NA`.
+  ([\#2478](https://github.com/rstudio/renv/issues/2478))
+
 - Activating the sandbox, which renv does each time it loads a project,
   no longer starts renv’s watchdog process. The watchdog cleans up the
   locks of an R session that exits unexpectedly. It was started by the
