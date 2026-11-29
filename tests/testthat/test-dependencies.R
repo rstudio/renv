@@ -71,22 +71,22 @@ test_that("a fenced code block is not mistaken for inline code", {
 # https://github.com/rstudio/renv/issues/2468
 test_that("inline code is not looked for within chunks", {
 
-  lines <- c(
-    "An unfinished `r opener does not reach past the next chunk.",
-    "",
-    "```{r, eval = FALSE}",
-    "writeLines(\"Inline code looks like `r digest::digest(1)`.\")",
-    "```",
-    "",
-    "```{r}",
-    "writeLines(\"Inline code looks like `r not valid`.\")",
-    "```",
-    "",
-    "Real inline code is still found: `r glue::glue('')`."
-  )
+  document <- heredoc('
+    An unfinished `r opener does not reach past the next chunk.
+
+    ```{r, eval = FALSE}
+    writeLines("Inline code looks like `r digest::digest(1)`.")
+    ```
+
+    ```{r}
+    writeLines("Inline code looks like `r not valid`.")
+    ```
+
+    Real inline code is still found: `r glue::glue(\'\')`.
+  ')
 
   path <- renv_scope_tempfile("renv-", fileext = ".Rmd")
-  writeLines(lines, path)
+  writeLines(document, path)
 
   deps <- dependencies(path, errors = "fatal")
   expect_setequal(deps$Package, c("glue", "rmarkdown"))
@@ -97,16 +97,16 @@ test_that("inline code is not looked for within chunks", {
 # https://github.com/rstudio/renv/issues/2468
 test_that("inline code in Sweave documents is written with \\Sexpr{}", {
 
-  lines <- c(
-    "\\documentclass{article}",
-    "\\begin{document}",
-    "The digest is \\Sexpr{digest::digest(1)}; not `r glue::glue('')`.",
-    "% a comment: \\Sexpr{not valid}",
-    "\\end{document}"
-  )
+  document <- heredoc('
+    \\documentclass{article}
+    \\begin{document}
+    The digest is \\Sexpr{digest::digest(1)}; not `r glue::glue(\'\')`.
+    % a comment: \\Sexpr{not valid}
+    \\end{document}
+  ')
 
   path <- renv_scope_tempfile("renv-", fileext = ".Rnw")
-  writeLines(lines, path)
+  writeLines(document, path)
 
   deps <- dependencies(path, errors = "fatal")
   expect_equal(deps$Package, "digest")
@@ -118,16 +118,16 @@ test_that("inline code that fails to parse does not hide other inline code", {
 
   renv_scope_caution(FALSE)
 
-  lines <- c(
-    "The digest is `r digest::digest(1)`.",
-    "",
-    "This one is broken: `r not valid`.",
-    "",
-    "And `r glue::glue('')` comes after it."
-  )
+  document <- heredoc('
+    The digest is `r digest::digest(1)`.
+
+    This one is broken: `r not valid`.
+
+    And `r glue::glue(\'\')` comes after it.
+  ')
 
   path <- renv_scope_tempfile("renv-", fileext = ".Rmd")
-  writeLines(lines, path)
+  writeLines(document, path)
 
   problems <- NULL
   deps <- withCallingHandlers(
@@ -181,6 +181,23 @@ test_that("box::use() usages are handled", {
 test_that("targets::tar_option_set() dependencies are handled", {
   deps <- dependencies("resources/targets.R")
   expect_setequal(deps$Package, c("A", "B", "targets"))
+})
+
+test_that("tar_option_set() keeps the packages it can read without evaluation", {
+
+  code <- heredoc('
+    extra <- "Z"
+    targets::tar_option_set(packages = c("A", extra, c("B", toupper("z"))))
+    targets::tar_option_set(packages = c("C", "", NA_character_, use.names = FALSE, recursive = TRUE))
+    library(D)
+  ')
+
+  script <- renv_scope_tempfile("renv-test-", fileext = ".R")
+  writeLines(code, con = script)
+
+  deps <- dependencies(script)
+  expect_setequal(deps$Package, c("A", "B", "C", "D", "targets"))
+
 })
 
 test_that("renv warns when large number of files found in total", {
@@ -430,11 +447,11 @@ test_that("glue::glue() escapes next to expressions are handled", {
 
   # written as strings, since R CMD check requires packages used via '::'
   # in test code to be declared in DESCRIPTION
-  code <- c(
-    'glue::glue("Hello {{{A::f()}}}")',
-    'glue::glue("Hello {{.strong {B::f()}}}")',
-    'glue::glue("{{ {C::f({D::g()})} }}")'
-  )
+  code <- heredoc('
+    glue::glue("Hello {{{A::f()}}}")
+    glue::glue("Hello {{.strong {B::f()}}}")
+    glue::glue("{{ {C::f({D::g()})} }}")
+  ')
 
   file <- renv_scope_tempfile("renv-test-", fileext = ".R")
   writeLines(code, con = file)
@@ -447,23 +464,29 @@ test_that("glue::glue() escapes next to expressions are handled", {
 # https://github.com/rstudio/renv/issues/2471
 test_that("glue::glue() strings are read the way glue reads them", {
 
-  code <- c(
-    # a '#' in the literal text does not start a comment
-    'glue::glue("Item #{i}: {A::f()}")',
+  code <- heredoc('
+    # a \'#\' in the literal text does not start a comment
+    glue::glue("Item #{i}: {A::f()}")
+
     # quotes within an expression protect what they contain
-    'glue::glue("{paste0(\'#\', B::f())}")',
-    'glue::glue("{paste(\'}\', C::f())}")',
+    glue::glue("{paste0(\'#\', B::f())}")
+    glue::glue("{paste(\'}\', C::f())}")
+
     # a comment within an expression hides a delimiter
-    'glue::glue("{D::f() # }\\n}")',
+    glue::glue("{D::f() # }\\n}")
+
     # there are no comments when .comment is empty
-    'glue::glue("{E::f() # }{F::f()}", .comment = "")',
+    glue::glue("{E::f() # }{F::f()}", .comment = "")
+
     # a backslash in the literal text does not escape a delimiter
-    'glue::glue("C:\\\\{G::f()}")',
+    glue::glue("C:\\\\{G::f()}")
+
     # an empty expression is not code
-    'glue::glue("{} {H::f()}")',
+    glue::glue("{} {H::f()}")
+
     # the same delimiter can open and close an expression
-    'glue::glue("|I::f()| and |J::f()|", .open = "|", .close = "|")'
-  )
+    glue::glue("|I::f()| and |J::f()|", .open = "|", .close = "|")
+  ')
 
   file <- renv_scope_tempfile("renv-test-", fileext = ".R")
   writeLines(code, con = file)
@@ -476,13 +499,13 @@ test_that("glue::glue() strings are read the way glue reads them", {
 # https://github.com/rstudio/renv/issues/2471
 test_that("glue::glue() calls with unknown delimiters are skipped", {
 
-  code <- c(
-    'library(A)',
-    'glue::glue("Hello <<B::f()>>", .open = open, .close = close)',
-    'glue::glue("Hello <<C::f()>>", .open = strrep("<", 2), .close = ">>")',
-    'glue::glue("Hello {D::f()}", .comment = marker)',
-    'glue::glue("Hello {E::f()}", .open = "")'
-  )
+  code <- heredoc('
+    library(A)
+    glue::glue("Hello <<B::f()>>", .open = open, .close = close)
+    glue::glue("Hello <<C::f()>>", .open = strrep("<", 2), .close = ">>")
+    glue::glue("Hello {D::f()}", .comment = marker)
+    glue::glue("Hello {E::f()}", .open = "")
+  ')
 
   file <- renv_scope_tempfile("renv-test-", fileext = ".R")
   writeLines(code, con = file)
@@ -872,12 +895,12 @@ test_that("namespace-qualified calls resolve only to permitted base functions", 
   expect_true("A" %in% deps$Package)
   expect_false("B" %in% deps$Package)
 
-  code <- c(
-    'targets::tar_option_set(packages = base:::Sys.setenv(RENV_TESTS_VALUE = "targets"))',
-    'targets::tar_option_set(packages = base::c("C", "D"))',
-    'targets::tar_option_set(packages = "base"::c("E"))',
-    'targets::tar_option_set(packages = base::"c"("F"))'
-  )
+  code <- heredoc('
+    targets::tar_option_set(packages = base:::Sys.setenv(RENV_TESTS_VALUE = "targets"))
+    targets::tar_option_set(packages = base::c("C", "D"))
+    targets::tar_option_set(packages = "base"::c("E"))
+    targets::tar_option_set(packages = base::"c"("F"))
+  ')
 
   script <- renv_scope_tempfile("renv-test-", fileext = ".R")
   writeLines(code, con = script)

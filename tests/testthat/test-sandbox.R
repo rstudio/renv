@@ -35,6 +35,60 @@ test_that("the sandbox can be activated and deactivated", {
 
 })
 
+test_that("activating the sandbox does not start the watchdog", {
+
+  renv_scoped_sandbox()
+
+  # act as though the watchdog is enabled, but not yet running
+  renv_scope_binding(the, "watchdog_enabled", TRUE)
+  renv_scope_binding(the, "watchdog_process", NULL)
+
+  started <- 0L
+  renv_scope_binding(
+    envir       = asNamespace("renv"),
+    symbol      = "renv_watchdog_start",
+    replacement = function() {
+      started <<- started + 1L
+      FALSE
+    }
+  )
+
+  renv_sandbox_activate()
+  renv_sandbox_deactivate()
+  expect_equal(started, 0L)
+
+  # other locks still start the watchdog
+  renv_scope_lock(renv_scope_tempfile("renv-lock-"))
+  expect_equal(started, 1L)
+
+})
+
+test_that("activating the sandbox tells a running watchdog about its lock", {
+
+  renv_scoped_sandbox()
+
+  renv_scope_binding(
+    envir       = asNamespace("renv"),
+    symbol      = "renv_watchdog_running",
+    replacement = function() TRUE
+  )
+
+  methods <- character()
+  renv_scope_binding(
+    envir       = asNamespace("renv"),
+    symbol      = "renv_watchdog_notify",
+    replacement = function(method, data = list()) {
+      methods <<- c(methods, method)
+      TRUE
+    }
+  )
+
+  renv_sandbox_activate()
+  renv_sandbox_deactivate()
+  expect_equal(methods, c("LockAcquired", "LockReleased"))
+
+})
+
 test_that("multiple attempts to activate sandbox are handled", {
 
   renv_scoped_sandbox()
