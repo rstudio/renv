@@ -2,6 +2,16 @@
 
 ## renv (development version)
 
+- On Linux, renv no longer waits forever for a lock left behind by an R
+  session that exited without releasing it, once another process has
+  been given that session’s process id; for example, after a reboot, or
+  in a container that was restarted. Since renv 1.2.4, a lock held by a
+  running process on the same machine is never treated as abandoned. A
+  lock now also records which boot of the machine its owner ran under
+  and when the owner started, and a running process that doesn’t match
+  is no longer taken for the owner.
+  ([\#2479](https://github.com/rstudio/renv/issues/2479))
+
 - Fixed an issue where two R sessions waiting on the same abandoned lock
   could both take it over. One could remove the lock the other had just
   created, so both went on as though they held it, and could write to
