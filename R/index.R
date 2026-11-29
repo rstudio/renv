@@ -163,35 +163,37 @@ renv_index_set <- function(root, scope, key, value, now, limit) {
   ensure_parent_directory(data)
   saveRDS(value, file = data, version = 2L)
 
-  # the index may have been updated while the value was being computed,
-  # so load it again rather than writing back what was read earlier
+  # the index may have been updated while the value was being computed, so
+  # read it again rather than writing back what was read earlier. it is read
+  # from the file itself: the cached copy is trusted for as long as the file's
+  # size and time are unchanged, and another session's update can leave both
+  # as they were
   lockfile <- file.path(root, "index.lock")
   renv_scope_lock(lockfile)
 
-  index <- tryCatch(renv_index_load(root, scope), error = identity)
-  if (inherits(index, "error")) {
-    unlink(data)
-    return(value)
-  }
+  path <- file.path(root, "index.json")
+  index <- renv_index_load_impl(path)
 
   # clean up stale entries
   index <- renv_index_clean(root, scope, index, now, limit)
 
-  # add index entry, replacing one another session added in the meantime
-  unlink(file.path(root, index[[key]]$data))
+  # add index entry, in place of one another session added in the meantime
+  superseded <- index[[key]]$data
   index[[key]] <- list(time = now, data = basename(data))
-
-  # update index file
-  path <- file.path(root, "index.json")
-  ensure_parent_directory(path)
 
   # write to tempfile and then copy to minimize risk of collisions
   tempfile <- tempfile(".index-", tmpdir = dirname(path), fileext = ".json")
   renv_json_write(index, file = tempfile)
-  file.rename(tempfile, path)
+  renamed <- file.rename(tempfile, path)
 
-  # the index loaded above is cached for as long as the file's size and time
-  # are unchanged, and a write this soon after can leave both as they were
+  # the entry replaced above is in the index until the rename has worked,
+  # so its data has to be there until then too
+  if (renamed)
+    unlink(file.path(root, superseded))
+
+  # the copy of the index this session cached when it looked for the entry is
+  # trusted on the same terms, and the write above can also leave the file's
+  # size and time as they were
   renv_filebacked_clear("renv_index_load", path)
 
   # return value
