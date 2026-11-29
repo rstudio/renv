@@ -1842,6 +1842,11 @@ renv_dependencies_discover_r_targets <- function(node, envir) {
 
   envir[["targets"]] <- TRUE
 
+  # an empty argument, as in `tar_option_set(packages = )`, can't be assigned
+  # to a variable and then read back
+  if (identical(node$packages, quote(expr = )))
+    return(TRUE)
+
   # read the names from the parsed call, rather than evaluating it, so that
   # an element we can't resolve (a variable, a function call) only loses
   # that element and not the whole list
