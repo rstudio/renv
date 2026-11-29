@@ -231,8 +231,8 @@ renv_lock_orphaned <- function(path) {
   # treated as orphaned sooner because its owner looks dead.
   owner <- renv_lock_owner_read(path)
   if (!is.null(owner) && identical(owner$host, renv_platform_nodename())) {
-    alive <- owner$pid != Sys.getpid() && catch(renv_process_exists(owner$pid))
-    if (isTRUE(alive))
+    alive <- catch(renv_process_exists(owner$pid))
+    if (isTRUE(alive) && owner$pid != Sys.getpid())
       timeout <- timeout * 60
   }
 

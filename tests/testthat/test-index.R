@@ -201,6 +201,20 @@ test_that("an entry indexed while its value was being computed is replaced", {
 
   key <- renv_id_generate()
 
+  # report file times as a filesystem with coarse timestamps would, so that
+  # the two versions of the index written below can't be told apart by time
+  info <- get("renv_file_info", envir = asNamespace("renv"))
+  renv_scope_binding(
+    envir       = asNamespace("renv"),
+    symbol      = "renv_file_info",
+    replacement = function(paths, extra_cols = FALSE) {
+      result <- info(paths, extra_cols = extra_cols)
+      hours <- floor(as.numeric(result$mtime) / 3600)
+      result$mtime <- as.POSIXct(hours * 3600, origin = "1970-01-01")
+      result
+    }
+  )
+
   # the inner call stands in for another session indexing the same key
   index(
     scope = scope,

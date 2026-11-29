@@ -175,6 +175,10 @@ renv_index_set <- function(root, scope, key, value, now, limit) {
   renv_json_write(index, file = tempfile)
   file.rename(tempfile, path)
 
+  # the index loaded above is cached for as long as the file's size and time
+  # are unchanged, and a write this soon after can leave both as they were
+  renv_filebacked_clear("renv_index_load", path)
+
   # return value
   value
 
