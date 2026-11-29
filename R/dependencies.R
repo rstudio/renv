@@ -1842,21 +1842,29 @@ renv_dependencies_discover_r_targets <- function(node, envir) {
 
   envir[["targets"]] <- TRUE
 
-  packages <- tryCatch(
-    renv_dependencies_eval(node$packages),
-    error = identity
-  )
-
-  # TODO: evaluation can fail for a multitude of reasons;
-  # are any of these worth signalling to the user?
-  if (inherits(packages, "error"))
-    return(TRUE)
-
-  if (is.character(packages))
-    for (package in packages)
-      envir[[package]] <- TRUE
+  # read the names from the parsed call, rather than evaluating it, so that
+  # an element we can't resolve (a variable, a function call) only loses
+  # that element and not the whole list
+  packages <- renv_dependencies_eval_unqualify(node$packages, "c")
+  packages <- renv_dependencies_discover_r_targets_packages(packages)
+  for (package in packages)
+    envir[[package]] <- TRUE
 
   TRUE
+
+}
+
+renv_dependencies_discover_r_targets_packages <- function(node) {
+
+  if (is.character(node))
+    return(node[!is.na(node) & nzchar(node)])
+
+  if (!renv_call_matches(node, "c"))
+    return(character())
+
+  args <- as.list(node)[-1L]
+  packages <- map(args, renv_dependencies_discover_r_targets_packages)
+  unlist(packages, use.names = FALSE)
 
 }
 

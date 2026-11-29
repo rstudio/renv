@@ -9,6 +9,13 @@
   watchdog, and how to turn it off with `RENV_WATCHDOG_ENABLED = FALSE`.
   (#2139)
 
+* `renv::dependencies()` now reads the package names given to
+  `targets::tar_option_set(packages = )` one at a time, and skips the ones it
+  can't read without evaluating code. Previously, a list such as
+  `c("tibble", extra_pkgs)` was dropped entirely, and an empty name, as in
+  `c("", "tibble")`, stopped every dependency in that file from being
+  reported. (#2449)
+
 * `renv::sysreqs()` now reports its pre-install commands and its package
   install command consistently. Previously, only the install command was
   prefixed with `sudo`. Both are now prefixed with `sudo` (with shell snippets
