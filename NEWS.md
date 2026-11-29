@@ -1,13 +1,23 @@
 # renv (development version)
 
-* renv's watchdog process is now off by default. The watchdog is a separate R
-  process that keeps a session's locks marked as in use, and removes them if
-  the session exits unexpectedly. Since renv 1.2.4, a lock records which
-  process holds it, so sessions on the same machine can tell a lock in use
-  from an abandoned one without the watchdog. It can still help when sessions
-  on different machines share a package cache or project, and one holds a
-  lock for longer than the `renv.lock.timeout` option (60 seconds by default).
-  Set `RENV_WATCHDOG_ENABLED = TRUE` to turn it on; see `?renv::config`.
+* renv no longer runs a watchdog: a separate R process that kept an R
+  session's locks marked as in use, and removed them if the session exited
+  unexpectedly. On macOS and Linux, one usually ran beside each R session
+  using renv, even sessions that never installed a package.
+  It existed for locks held for longer than the `renv.lock.timeout` option
+  (60 seconds by default), and renv now holds its locks on the package cache
+  and on its indexes only briefly. Since renv 1.2.4, a lock also records
+  which process holds it, so sessions on the same machine can tell a lock in
+  use from an abandoned one. The `RENV_WATCHDOG_ENABLED` environment variable
+  is now ignored. If you use the `locking.enabled` option for a project shared
+  between machines, see the new section on locks in `?renv::config`. (#2139,
+  #2483)
+
+* renv no longer makes other R sessions wait while it queries package
+  repositories, or while it copies a package into a cache on another
+  filesystem. The locks that protect renv's indexes and the package cache
+  were held for the whole of those operations; they are now held only while
+  the result is put in place.
 
 * On Linux, renv no longer waits forever for a lock left behind by an R
   session that exited without releasing it, once another process has been
@@ -29,14 +39,6 @@
   dependencies in that file, and an empty package name before `::` in an
   R Markdown or Quarto YAML header was reported as a dependency. Similarly,
   `library(NA_character_)` no longer records a package called `NA`. (#2478)
-
-* Activating the sandbox, which renv does each time it loads a project, no
-  longer starts renv's watchdog process. The watchdog cleans up the locks of an
-  R session that exits unexpectedly. It was started by the lock renv takes on
-  the sandbox, so wherever the watchdog was enabled (it was off by default on
-  Windows), a separate R process ran beside each R session using renv, even
-  sessions that never install a package. `?renv::config` now describes the
-  watchdog. (#2139)
 
 * `renv::dependencies()` now reads the package names given to
   `targets::tar_option_set(packages = )` one at a time, and skips the ones it

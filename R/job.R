@@ -53,7 +53,6 @@ job <- function(callback, data = list()) {
   writeLines(deparse(code), con = paths$script)
 
   # run that code
-  renv_scope_envvars(RENV_WATCHDOG_ENABLED = FALSE)
   args <- c("--vanilla", "-s", "-f", renv_shell_path(paths$script))
   status <- r(args)
   if (status != 0L)

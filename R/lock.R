@@ -1,7 +1,7 @@
 
 the$lock_registry <- new.env(parent = emptyenv())
 
-renv_lock_acquire <- function(path, watchdog = TRUE) {
+renv_lock_acquire <- function(path) {
 
   # normalize path
   path <- renv_lock_path(path)
@@ -63,11 +63,6 @@ renv_lock_acquire <- function(path, watchdog = TRUE) {
 
   # mark this path as locked by us
   the$lock_registry[[path]] <- 1L
-
-  # notify the watchdog; 'watchdog = FALSE' only declines to start one, so
-  # a watchdog that's already running still learns of this lock
-  if (watchdog || renv_watchdog_running())
-    renv_watchdog_notify("LockAcquired", list(path = path))
 
   # TRUE to mark successful lock
   dlog("lock", "%s [lock acquired]", renv_path_pretty(path))
@@ -169,7 +164,7 @@ renv_lock_reclaim <- function(path) {
 
 # record the host + process that owns a lock, so that renv_lock_orphaned()
 # can check whether the owning process is still alive rather than relying
-# solely on the lock's timestamp being kept fresh by the watchdog. process ids
+# solely on the lock's timestamp. process ids
 # are reused, so where we can (on Linux), also record what tells this process
 # apart from a later one given the same id; see renv_lock_owner_matches()
 renv_lock_owner_write <- function(path) {
@@ -251,11 +246,6 @@ renv_lock_release_impl <- function(path) {
   unlink(path, recursive = TRUE, force = TRUE)
   remaining <- intersect(path, ls(envir = the$lock_registry, all.names = TRUE))
   rm(list = remaining, envir = the$lock_registry)
-
-  # a watchdog that isn't running holds no record of this lock, so don't
-  # launch one just to report its release
-  if (renv_watchdog_running())
-    renv_watchdog_notify("LockReleased", list(path = path))
 }
 
 renv_lock_orphaned <- function(path) {
@@ -270,9 +260,8 @@ renv_lock_orphaned <- function(path) {
 
   # if the lock records an owner on this host and that process is still alive,
   # the lock is not orphaned -- even if its timestamp is stale. this keeps a
-  # live but slow lock holder (for example, a large package copy onto a shared
-  # network cache) from having its lock stolen when the watchdog isn't
-  # refreshing the lock's timestamp.
+  # live but slow lock holder (for example, a long restore holding the project
+  # lock) from having its lock stolen.
   #
   # NOTE: we only trust a *positive* liveness result. renv_process_exists() can
   # report FALSE for a live process we don't have permission to inspect (for
@@ -293,10 +282,6 @@ renv_lock_orphaned <- function(path) {
   diff <- difftime(Sys.time(), info$mtime, units = "secs")
   diff >= timeout
 
-}
-
-renv_lock_refresh <- function(lock) {
-  Sys.setFileTime(lock, Sys.time())
 }
 
 renv_lock_unload <- function() {

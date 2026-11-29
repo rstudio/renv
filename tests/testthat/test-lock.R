@@ -14,31 +14,6 @@ test_that("locks can be acquired, released", {
 
 })
 
-test_that("a running watchdog is told when a lock is acquired and released", {
-
-  renv_scope_binding(
-    envir       = asNamespace("renv"),
-    symbol      = "renv_watchdog_running",
-    replacement = function() TRUE
-  )
-
-  methods <- character()
-  renv_scope_binding(
-    envir       = asNamespace("renv"),
-    symbol      = "renv_watchdog_notify",
-    replacement = function(method, data = list()) {
-      methods <<- c(methods, method)
-      TRUE
-    }
-  )
-
-  path <- renv_lock_path(renv_scope_tempfile())
-  renv_lock_acquire(path)
-  renv_lock_release(path)
-  expect_equal(methods, c("LockAcquired", "LockReleased"))
-
-})
-
 test_that("scoped locks are released appropriately", {
 
   skip_on_cran()
@@ -278,36 +253,12 @@ test_that("locks are released on process exit", {
 
 })
 
-test_that("we can refresh locks", {
-
-  skip_on_cran()
-
-  # create a file
-  path <- renv_scope_tempfile("renv-lock-")
-  file.create(path)
-
-  # get current info
-  old <- file.info(path, extra_cols = FALSE)
-
-  # wait a bit
-  Sys.sleep(2)
-
-  # refresh the 'lock'
-  renv_lock_refresh(path)
-  new <- file.info(path, extra_cols = FALSE)
-
-  # check for updated time
-  expect_gt(new$mtime, old$mtime)
-
-})
-
 
 test_that("old locks are considered 'orphaned'", {
 
   skip_on_cran()
 
   renv_scope_options(renv.config.locking.enabled = TRUE)
-  renv_scope_envvars(RENV_WATCHDOG_ENABLED = "FALSE")
 
   path <- renv_lock_path(renv_scope_tempfile())
 
@@ -412,7 +363,6 @@ test_that("a lock held by a live process is not orphaned, even if stale", {
   skip_on_cran()
 
   renv_scope_options(renv.config.locking.enabled = TRUE)
-  renv_scope_envvars(RENV_WATCHDOG_ENABLED = "FALSE")
   renv_scope_options(renv.lock.timeout = 60L)
 
   path <- renv_lock_path(renv_scope_tempfile())
@@ -575,7 +525,6 @@ test_that("multiple renv processes successfully acquire, release locks", {
   skip_on_ci()
 
   renv_scope_options(renv.config.locking.enabled = TRUE)
-  renv_scope_envvars(RENV_WATCHDOG_ENABLED = "FALSE")
 
   # initialize server
   server <- tryCatch(renv_socket_server(), error = skip)
