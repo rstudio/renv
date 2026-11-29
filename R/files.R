@@ -239,6 +239,25 @@ renv_file_rename <- function(source, target) {
   identical(status, TRUE) && renv_file_exists(target)
 }
 
+# write the lines 'contents' to 'path', such that a reader of 'path' never
+# sees a partly written file: they're written to a temporary file next to
+# 'path', which is renamed into place only if the write succeeded. returns
+# TRUE if 'path' now holds 'contents', and FALSE otherwise
+renv_file_write <- function(contents, path) {
+
+  tempfile <- tempfile(".renv-write-", tmpdir = dirname(path))
+  defer(unlink(tempfile))
+
+  # a write that was cut short (for example, by a full disk) is reported
+  # as a warning when the file is closed, so warnings are failures here
+  status <- catchall(writeLines(contents, con = tempfile))
+  if (inherits(status, "condition"))
+    return(FALSE)
+
+  renv_file_rename(tempfile, path)
+
+}
+
 renv_file_link <- function(source, target, overwrite = FALSE) {
 
   if (renv_file_same(source, target))

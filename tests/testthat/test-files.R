@@ -125,6 +125,27 @@ test_that("attempts to overwrite existing files are handled appropriately", {
 
 })
 
+test_that("renv_file_write() replaces a file only when the write succeeds", {
+
+  root <- renv_scope_tempfile("renv-write-")
+  ensure_directory(root)
+  path <- file.path(root, "file")
+
+  expect_true(renv_file_write(c("alpha", "beta"), path))
+  expect_equal(readLines(path), c("alpha", "beta"))
+
+  expect_true(renv_file_write("gamma", path))
+  expect_equal(readLines(path), "gamma")
+
+  # writeLines() fails for contents that aren't character
+  expect_false(renv_file_write(list(), path))
+  expect_equal(readLines(path), "gamma")
+
+  # no temporary files are left behind
+  expect_equal(list.files(root, all.files = TRUE, no.. = TRUE), "file")
+
+})
+
 test_that("permissions, timestamps are preserved", {
 
   skip("failing test; mtime sometimes differs?")

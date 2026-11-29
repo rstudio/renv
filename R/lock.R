@@ -156,8 +156,9 @@ renv_lock_owner_write <- function(path) {
     sprintf("Started: %s", renv_process_started(pid))
   )
 
-  owner <- file.path(path, "owner")
-  catchall(writeLines(contents, con = owner))
+  # a record cut short could hold part of a start time, which would then
+  # never match the owner's, so publish only a whole record
+  renv_file_write(contents, file.path(path, "owner"))
 
 }
 
