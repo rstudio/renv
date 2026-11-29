@@ -336,8 +336,8 @@ renv_scope_bioconductor <- function(project = NULL,
   renv_scope_options(repos = renv_vector_unique(allrepos), scope = scope)
 }
 
-renv_scope_lock <- function(path = NULL, scope = parent.frame()) {
-  renv_lock_acquire(path)
+renv_scope_lock <- function(path = NULL, watchdog = TRUE, scope = parent.frame()) {
+  renv_lock_acquire(path, watchdog = watchdog)
   defer(renv_lock_release(path), scope = scope)
 }
 
