@@ -1,5 +1,9 @@
 # renv (development version)
 
+* Fixed an issue where a time limit set with `setTimeLimit()` could be lost
+  while renv waited for a lock held by another R session, so that the wait
+  went on past the limit. (#2486)
+
 * renv no longer runs a watchdog: a separate R process that kept an R
   session's locks marked as in use, and removed them if the session exited
   unexpectedly. On macOS and Linux, one usually ran beside each R session

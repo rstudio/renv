@@ -225,13 +225,24 @@ renv_lock_owner_write <- function(path) {
 
 }
 
+# catch() for the checks made on each attempt to take a lock. a caller can
+# bound its wait with setTimeLimit(), and the error R signals for that must
+# not be raised in here: it has no class of its own, so it would be taken for
+# a failure of 'expr', and R drops a limit once it has signalled it, so
+# nothing would bound the wait from then on (#2486). R checks time limits
+# where it checks for interrupts, so it signals the error just after this
+# instead
+renv_lock_catch <- function(expr) {
+  suspendInterrupts(catch(expr))
+}
+
 renv_lock_owner_read <- function(path) {
 
   owner <- file.path(path, "owner")
   if (!file.exists(owner))
     return(NULL)
 
-  props <- catch(renv_properties_read(owner))
+  props <- renv_lock_catch(renv_properties_read(owner))
   if (inherits(props, "error"))
     return(NULL)
 
@@ -307,7 +318,7 @@ renv_lock_orphaned <- function(path) {
   # treated as orphaned sooner because its owner looks dead.
   owner <- renv_lock_owner_read(path)
   if (!is.null(owner) && identical(owner$host, renv_platform_nodename())) {
-    alive <- catch(renv_process_exists(owner$pid))
+    alive <- renv_lock_catch(renv_process_exists(owner$pid))
     if (isTRUE(alive) && owner$pid != Sys.getpid())
       timeout <- timeout * 60
   }
