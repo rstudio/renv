@@ -14,27 +14,44 @@ test_that("renv_socket_accept times out when no client connects", {
 
 })
 
-test_that("renv_socket_server checks that connections to its port reach it", {
+test_that("renv_socket_server passes over a port that is taken", {
 
   skip_on_cran()
+
+  # report the first port tried as taken
+  ports <- integer()
+  renv_scope_binding(
+    envir       = asNamespace("renv"),
+    symbol      = "renv_socket_port_taken",
+    replacement = function(port) {
+      ports <<- c(ports, port)
+      length(ports) == 1L
+    }
+  )
 
   server <- tryCatch(renv_socket_server(), error = skip)
   defer(close(server$socket))
 
+  expect_gt(length(ports), 1L)
+  expect_equal(server$port, ports[[length(ports)]])
+
+})
+
+test_that("renv_socket_port_taken finds a listener on 127.0.0.1", {
+
+  skip_on_cran()
+  skip_if_not(renv_platform_macos())
+
+  server <- tryCatch(renv_socket_server(), error = skip)
+  defer(close(server$socket))
+
+  expect_true(renv_socket_port_taken(server$port))
+
+  # a port nobody is listening on
   other <- tryCatch(renv_socket_server(), error = skip)
-  defer(close(other$socket))
+  close(other$socket)
 
-  expect_true(renv_socket_server_reachable(server$socket, server$port))
-
-  # a connection which another listener received, as happens when that
-  # listener has the same port at 127.0.0.1, doesn't count
-  expect_false(renv_socket_server_reachable(server$socket, other$port))
-
-  # and the check leaves nothing behind for the server's real clients
-  expect_error(
-    renv_socket_accept(server$socket, open = "rb", timeout = 1),
-    "timed out"
-  )
+  expect_false(renv_socket_port_taken(other$port))
 
 })
 

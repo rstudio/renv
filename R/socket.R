@@ -11,17 +11,14 @@ renv_socket_server <- function(min = 49152, max = 65535) {
   for (i in 1:2000) {
 
     port <- sample(min:max, size = 1L)
-    socket <- catch(serverSocket(port))
-    if (inherits(socket, "error")) {
-      socket <- NULL
+    if (renv_socket_port_taken(port))
       next
-    }
 
-    if (renv_socket_server_reachable(socket, port))
+    socket <- catch(serverSocket(port))
+    if (inherits(socket, "error"))
+      socket <- NULL
+    else
       break
-
-    close(socket)
-    socket <- NULL
 
   }
 
@@ -38,28 +35,27 @@ renv_socket_server <- function(min = 49152, max = 65535) {
 
 }
 
-# check that a connection made to 'port' on this machine arrives at 'socket'.
+# check whether another process is listening on 'port' at 127.0.0.1.
 #
 # serverSocket() listens on every address, and asks to share the port. on
 # macOS that succeeds even when another process is already listening on the
 # port at 127.0.0.1 alone, as local proxies and IDEs do; connections to
 # 127.0.0.1 then go to that process, and our clients never reach us
-renv_socket_server_reachable <- function(socket, port) {
+renv_socket_port_taken <- function(port) {
 
-  client <- catch(suppressWarnings(renv_socket_connect(port, open = "wb", timeout = 5)))
+  # only macOS is known to let serverSocket() open such a port
+  if (!renv_platform_macos())
+    return(FALSE)
+
+  client <- catch(
+    suppressWarnings(
+      renv_socket_connect(port, open = "wb", timeout = 1)
+    )
+  )
   if (inherits(client, "error"))
     return(FALSE)
 
-  defer(close(client))
-
-  # the connection has already been made, so there's no need to wait long
-  # to learn that it was made to someone else
-  if (!socketSelect(list(socket), write = FALSE, timeout = 1))
-    return(FALSE)
-
-  conn <- socketAccept(socket, open = "rb", blocking = TRUE, timeout = 5)
-  close(conn)
-
+  close(client)
   TRUE
 
 }
