@@ -410,25 +410,27 @@ test_that("a lock held by a running process is given longer, but not forever", {
 
 })
 
-test_that("a session waiting for a lock says who holds it", {
+test_that("a session waiting for a lock says who took it", {
 
   skip_on_cran()
 
-  renv_scope_caution(TRUE)
+  # the message is needed most where renv's other output is turned off
+  renv_scope_options(renv.verbose = FALSE)
+  renv_scope_caution(FALSE)
 
   pid <- Sys.getpid() + 1L
   path <- renv_test_owned_lock(pid, age = 0)
 
   output <- capture.output(renv_lock_acquire_waiting(path), type = "message")
   expect_match(output, basename(path), fixed = TRUE)
-  expect_match(output, sprintf("held by process %i.", pid), fixed = TRUE)
+  expect_match(output, sprintf("taken by process %i.", pid), fixed = TRUE)
 
   # a lock taken on another machine names that machine
   owner <- c("Host: elsewhere", sprintf("Pid: %i", pid))
   writeLines(owner, con = file.path(path, "owner"))
 
   output <- capture.output(renv_lock_acquire_waiting(path), type = "message")
-  expected <- sprintf("held by process %i on elsewhere.", pid)
+  expected <- sprintf("taken by process %i on elsewhere.", pid)
   expect_match(output, expected, fixed = TRUE)
 
   # and a lock without an owner record is still reported
@@ -436,7 +438,7 @@ test_that("a session waiting for a lock says who holds it", {
 
   output <- capture.output(renv_lock_acquire_waiting(path), type = "message")
   expect_match(output, basename(path), fixed = TRUE)
-  expect_no_match(output, "held by")
+  expect_no_match(output, "taken by")
 
 })
 

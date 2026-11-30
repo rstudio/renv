@@ -83,22 +83,27 @@ renv_lock_writable <- function(path) {
 
 }
 
-# written to stderr, and not subject to 'renv.verbose': a session that loads
-# a project quietly would otherwise give no sign of why it has stopped
+# written straight to stderr, not with writef() or caution(): renv turns both
+# off in places where it takes a lock (when a project is loaded quietly, or
+# while it checks at startup whether the project is synchronized), and a
+# session would then give no sign of why it has stopped.
+#
+# the process named took the lock, and needn't hold it still: the lock might
+# have been left behind by a session that was killed
 renv_lock_acquire_waiting <- function(path) {
 
   owner <- renv_lock_owner_read(path)
   local <- identical(owner$host, renv_platform_nodename())
 
-  holder <- if (is.null(owner))
+  taker <- if (is.null(owner))
     ""
   else if (local)
-    sprintf(", held by process %i", owner$pid)
+    sprintf(", taken by process %i", owner$pid)
   else
-    sprintf(", held by process %i on %s", owner$pid, owner$host)
+    sprintf(", taken by process %i on %s", owner$pid, owner$host)
 
   fmt <- "- Waiting for the lock at %s%s."
-  caution(fmt, renv_path_pretty(path), holder, con = stderr())
+  writeLines(sprintf(fmt, renv_path_pretty(path), taker), con = stderr())
 
 }
 

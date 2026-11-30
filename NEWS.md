@@ -45,7 +45,7 @@
   remove it, unless the watchdog had done so.
 
 * renv now says what it is waiting for once it has waited five seconds for a
-  lock: where the lock is, and which process holds it. Previously, it waited
+  lock: where the lock is, and which process took it. Previously, it waited
   without printing anything.
 
 * `renv::dependencies()` now skips empty package names, as in `library("")`.
