@@ -61,6 +61,20 @@ renv_defer_remove <- function(envir) {
 
 renv_defer_execute <- function(envir = parent.frame()) {
 
+  # a caller can bound its work with setTimeLimit(), and the error R signals
+  # for that must not be raised while a handler runs: it has no class of its
+  # own, so it would be dropped like a handler's own errors, with the rest of
+  # that handler left undone, and R drops a limit once it has signalled it,
+  # so nothing would bound the caller from then on (#2497). R checks time
+  # limits where it checks for interrupts, so it signals the error just after
+  # this instead. an interrupt from the user waits for the handlers as well
+  force(envir)
+  suspendInterrupts(renv_defer_execute_impl(envir))
+
+}
+
+renv_defer_execute_impl <- function(envir) {
+
   # check for handlers -- may be NULL if they were intentionally executed
   # early via a call to `renv_defer_execute()`
   handlers <- renv_defer_get(envir)

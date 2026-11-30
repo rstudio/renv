@@ -142,6 +142,37 @@ test_that("a scope that registers handlers when evaluated gets one entry", {
 
 })
 
+# https://github.com/rstudio/renv/issues/2497
+test_that("a time limit that passes while a handler runs isn't lost", {
+
+  skip_on_cran()
+  skip_if(getRversion() < "3.5.0", "suspendInterrupts() is not available")
+
+  defer(setTimeLimit())
+
+  # R's JIT compiler discards an error raised while it compiles a function, so
+  # a limit that passes just then is lost whatever renv does
+  jit <- compiler::enableJIT(0L)
+  defer(compiler::enableJIT(jit))
+
+  finished <- FALSE
+  scoped <- function() {
+    defer({
+      setTimeLimit(elapsed = 0.1)
+      renv_test_spin(0.3)
+      finished <<- TRUE
+    })
+  }
+
+  expect_error({
+    scoped()
+    renv_test_spin(0.3)
+  })
+
+  expect_true(finished)
+
+})
+
 test_that("renv_scope_options inside catch does not leak", {
 
   wrapper <- function() {
