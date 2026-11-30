@@ -612,14 +612,16 @@ renv_download_parallel_curl_socket <- function(command, callback) {
 
   # build a self-contained R script that runs the curl command,
   # reads completion events from the pipe, and sends each one
-  # to the parent over a persistent socket connection
+  # to the parent over a persistent socket connection. the command isn't
+  # run unless the parent answers, as the parent then runs it itself
   code <- expr({
 
-    socket <- socketConnection(
-      host = "127.0.0.1",
-      port = !!server$port,
-      open = "wb",
-      blocking = TRUE,
+    connect <- !!renv_socket_client
+    socket <- connect(
+      port    = !!server$port,
+      token   = !!server$token,
+      reply   = !!server$reply,
+      hello   = list(type = "hello"),
       timeout = 60
     )
 
@@ -674,7 +676,7 @@ renv_download_parallel_curl_socket <- function(command, callback) {
 
   # accept the single child connection; short timeout to detect launch failure
   conn <- tryCatch(
-    renv_socket_accept(server$socket, open = "rb", timeout = 30),
+    renv_socket_accept(server$socket, open = "r+b", timeout = 30),
     error = function(e) NULL
   )
 
@@ -685,6 +687,15 @@ renv_download_parallel_curl_socket <- function(command, callback) {
   }
 
   defer(close(conn))
+
+  # likewise if something other than the child connected. the child runs
+  # nothing unless it's welcomed, so the command still runs only once
+  if (is.null(renv_socket_hello(conn, server))) {
+    renv_download_parallel_curl_pipe(command, callback)
+    return(invisible())
+  }
+
+  renv_socket_welcome(conn, server)
 
   # receive results until the child sends "done" or the connection closes
   repeat {

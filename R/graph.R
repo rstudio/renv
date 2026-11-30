@@ -2006,6 +2006,11 @@ renv_graph_install <- function(descriptions) {
     defer(close(server$socket))
     active <- list()
 
+    # whether a worker has reached 'server', and how many times it has been
+    # replaced by a server on another port because none had
+    reached <- FALSE
+    moves <- 0L
+
     # worker scripts and data live in one directory, removed once installation
     # completes: on Windows, an exiting worker still holds its script open for
     # a moment after sending its result, so deleting it right away would wait
@@ -2146,7 +2151,7 @@ renv_graph_install <- function(descriptions) {
           } else {
             poolid <- poolid + 1L
             id <- as.character(poolid)
-            renv_graph_install_pool_launch(id, server$port, workdir)
+            renv_graph_install_pool_launch(id, server, workdir)
           }
 
           worker$package <- pkg
@@ -2160,7 +2165,7 @@ renv_graph_install <- function(descriptions) {
 
         }
 
-        active[[pkg]] <- renv_graph_install_launch_socket(prepared, server$port, workdir)
+        active[[pkg]] <- renv_graph_install_launch_socket(prepared, server, workdir)
 
       }
 
@@ -2233,15 +2238,58 @@ renv_graph_install <- function(descriptions) {
       flags <- socketSelect(sockets, write = FALSE, timeout = wait)
 
       if (!any(flags)) {
-        # check for workers that never connected (startup timeout)
+
+        # how long each worker that hasn't connected has had to do so
+        now <- Sys.time()
+        waits <- numeric()
         for (pkg in names(active)) {
           id <- active[[pkg]]$worker
-          conn <- if (is.null(id)) active[[pkg]]$conn else pool[[id]]$conn
-          if (!is.null(conn))
-            next
-          elapsed <- as.double(
-            difftime(Sys.time(), active[[pkg]]$start, units = "secs")
-          )
+          worker <- if (is.null(id)) active[[pkg]] else pool[[id]]
+          if (is.null(worker$conn))
+            waits[[pkg]] <- as.double(difftime(now, worker$launched, units = "secs"))
+        }
+
+        # if no worker has ever reached this server, another program may be
+        # answering its port: listen on another port, and start those workers
+        # again. the ones started before never hear from us, so they do
+        # nothing (see renv_socket_client()); that includes a worker which
+        # was only slow to start, so being wrong about the port costs little
+        if (!reached && moves < 2L && any(waits > 10)) {
+
+          moves <- moves + 1L
+          dlog("graph", "no worker has connected on port %i; trying another", server$port)
+
+          replacement <- renv_socket_server()
+          close(server$socket)
+          server <- replacement
+
+          for (pkg in names(waits)) {
+            id <- active[[pkg]]$worker
+            if (is.null(id)) {
+              old <- active[[pkg]]
+              unlink(old$script)
+              prepared <- entries[[pkg]]$prepared
+              new <- renv_graph_install_launch_socket(prepared, server, workdir)
+              new$start <- old$start
+              active[[pkg]] <- new
+            } else {
+              old <- pool[[id]]
+              unlink(old$script)
+              new <- renv_graph_install_pool_launch(id, server, workdir)
+              new$package <- old$package
+              new$request <- old$request
+              pool[[id]] <- new
+            }
+          }
+
+          next
+
+        }
+
+        # fail the packages whose workers never connected (startup timeout)
+        for (pkg in names(waits)) {
+          id <- active[[pkg]]$worker
+          elapsed <- waits[[pkg]]
           if (elapsed > 60) {
             if (showstatus) {
               progress$clear()
@@ -2270,8 +2318,13 @@ renv_graph_install <- function(descriptions) {
       # worker announces its package; a binary worker announces its id, and
       # receives any request assigned to it while it was starting. errors
       # here are transient -- the startup timeout (60s) handles workers
-      # that genuinely fail to connect
-      if (flags[[1L]]) {
+      # that genuinely fail to connect.
+      #
+      # workers do nothing until they are welcomed, so take every connection
+      # that is waiting rather than one each time around
+      pending <- flags[[1L]]
+      while (pending) {
+
         conn <- tryCatch(
           socketAccept(
             server$socket,
@@ -2281,14 +2334,21 @@ renv_graph_install <- function(descriptions) {
           ),
           error = identity
         )
+
         if (!inherits(conn, "error")) {
-          hello <- tryCatch(unserialize(conn), error = identity)
+
+          hello <- renv_socket_hello(conn, server)
           package <- if (is.list(hello)) hello$package
           id <- if (is.list(hello)) hello$worker
+
           if (is.character(package) && package %in% names(active)) {
+            renv_socket_welcome(conn, server)
+            reached <- TRUE
             active[[package]]$conn <- conn
             active[[package]]$pid <- hello$pid
           } else if (is.character(id) && id %in% names(pool)) {
+            renv_socket_welcome(conn, server)
+            reached <- TRUE
             worker <- pool[[id]]
             worker$conn <- conn
             worker$pid <- hello$pid
@@ -2298,7 +2358,11 @@ renv_graph_install <- function(descriptions) {
           } else {
             close(conn)
           }
+
         }
+
+        pending <- socketSelect(list(server$socket), write = FALSE, timeout = 0)
+
       }
 
       # handle source worker results (the flags following the server's
@@ -2847,7 +2911,7 @@ renv_graph_install_collect <- function(worker) {
 }
 
 # launch a worker process that builds a single source package
-renv_graph_install_launch_socket <- function(prepared, port, workdir = tempdir()) {
+renv_graph_install_launch_socket <- function(prepared, server, workdir = tempdir()) {
 
   # merge stderr into stdout, as R CMD INSTALL writes its diagnostics
   # (including the reason an install failed) to stderr
@@ -2864,7 +2928,7 @@ renv_graph_install_launch_socket <- function(prepared, port, workdir = tempdir()
 
   # build a self-contained R script that:
   # 1. connects to the parent immediately and sends the package name (hello)
-  # 2. installs the package
+  # 2. installs the package, once the parent has answered
   # 3. sends the result on the same connection
   #
   # the persistent connection lets the parent detect worker death via
@@ -2874,18 +2938,17 @@ renv_graph_install_launch_socket <- function(prepared, port, workdir = tempdir()
 
     main <- function() {
 
-      # connect to socket server created by parent
-      conn <- socketConnection(
-        host     = "127.0.0.1",
-        port     = !!port,
-        open     = "wb",
-        blocking = TRUE,
-        timeout  = 60
+      # connect to the socket server created by the parent, and notify it
+      # of the package we're installing
+      connect <- !!renv_socket_client
+      conn <- connect(
+        port    = !!server$port,
+        token   = !!server$token,
+        reply   = !!server$reply,
+        hello   = list(package = !!package, pid = Sys.getpid()),
+        timeout = 60
       )
       on.exit(close(conn), add = TRUE)
-
-      # notify parent of the package we're installing
-      serialize(list(package = !!package, pid = Sys.getpid()), conn)
 
       # install the package and send the result back;
       # on success 'output' is a character vector with a "status"
@@ -2914,11 +2977,13 @@ renv_graph_install_launch_socket <- function(prepared, port, workdir = tempdir()
     wait    = FALSE
   )
 
+  now <- Sys.time()
   list(
-    package = package,
-    start   = Sys.time(),
-    conn    = NULL,
-    script  = script
+    package  = package,
+    start    = now,
+    launched = now,
+    conn     = NULL,
+    script   = script
   )
 
 }
@@ -2927,7 +2992,7 @@ renv_graph_install_launch_socket <- function(prepared, port, workdir = tempdir()
 # its id (and pid, so the parent can terminate it on timeout), then installs
 # (and load-tests) packages as requests arrive, until it is sent NULL or the
 # parent goes away
-renv_graph_install_pool_launch <- function(id, port, workdir) {
+renv_graph_install_pool_launch <- function(id, server, workdir) {
 
   # a binary whose dependencies are still being built can keep its worker
   # waiting for as long as those builds take, which is unbounded by default,
@@ -2943,16 +3008,15 @@ renv_graph_install_pool_launch <- function(id, port, workdir) {
 
     main <- function() {
 
-      conn <- socketConnection(
-        host     = "127.0.0.1",
-        port     = !!port,
-        open     = "r+b",
-        blocking = TRUE,
-        timeout  = !!timeout
+      connect <- !!renv_socket_client
+      conn <- connect(
+        port    = !!server$port,
+        token   = !!server$token,
+        reply   = !!server$reply,
+        hello   = list(worker = !!id, pid = Sys.getpid()),
+        timeout = !!timeout
       )
       on.exit(close(conn), add = TRUE)
-
-      serialize(list(worker = !!id, pid = Sys.getpid()), conn)
 
       install <- !!renv_graph_install_binary_worker
       test <- !!renv_install_test_impl
@@ -2993,12 +3057,12 @@ renv_graph_install_pool_launch <- function(id, port, workdir) {
   )
 
   list(
-    id      = id,
-    conn    = NULL,
-    package = NULL,
-    request = NULL,
-    script  = script,
-    start   = Sys.time()
+    id       = id,
+    conn     = NULL,
+    package  = NULL,
+    request  = NULL,
+    script   = script,
+    launched = Sys.time()
   )
 
 }

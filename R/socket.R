@@ -1,7 +1,7 @@
 
 # avoid R CMD check errors with older R
 if (getRversion() < "4.0") {
-  utils::globalVariables(c("serverSocket", "socketAccept"))
+  utils::globalVariables(c("serverSocket", "socketAccept", "socketTimeout"))
 }
 
 renv_socket_server <- function(min = 49152, max = 65535) {
@@ -22,11 +22,143 @@ renv_socket_server <- function(min = 49152, max = 65535) {
     stop("error creating socket server: couldn't find open port")
 
   # return information about the server
+  secrets <- renv_socket_secrets()
   list(
     socket = socket,
     port = port,
-    pid = Sys.getpid()
+    pid = Sys.getpid(),
+    token = secrets$token,
+    reply = secrets$reply
   )
+
+}
+
+# the strings a server and the processes it starts use to recognize each
+# other: a client sends 'token', and waits to be sent 'reply'. they're made
+# once per session, as making them can require starting a program
+renv_socket_secrets <- function() {
+
+  the$socket_secrets <- the$socket_secrets %||% list(
+    token = renv_socket_secret(),
+    reply = renv_socket_secret()
+  )
+
+}
+
+# 32 hexadecimal digits that another program can't predict. R's random
+# number generator won't do: it may have been seeded by the user
+renv_socket_secret <- function() {
+
+  if (file.exists("/dev/urandom")) {
+    bytes <- catch(renv_socket_secret_urandom())
+    if (is.raw(bytes) && length(bytes) == 16L)
+      return(paste(as.character(bytes), collapse = ""))
+  }
+
+  # elsewhere (on Windows), a random identifier made by the system. not
+  # renv_id_generate(), which tries the 'uuid' package first: this runs just
+  # before packages are installed, and Windows can't replace a package
+  # whose DLL is loaded
+  methods <- list(renv_id_generate_cscript, renv_id_generate_powershell)
+  for (method in methods) {
+    id <- catch(method())
+    if (is.character(id) && length(id) == 1L) {
+      secret <- tolower(gsub("[^[:xdigit:]]", "", id))
+      if (nchar(secret) == 32L)
+        return(secret)
+    }
+  }
+
+  # failing that, something which at least differs between sessions
+  seed <- sample.int(.Machine$integer.max, size = 1L)
+  renv_hash_text(paste(Sys.time(), Sys.getpid(), tempfile(), seed))
+
+}
+
+renv_socket_secret_urandom <- function() {
+
+  # 'raw' as this is a device, which file() otherwise warns about
+  conn <- file("/dev/urandom", open = "rb", raw = TRUE)
+  defer(close(conn))
+
+  readBin(conn, what = "raw", n = 16L)
+
+}
+
+# read what a client which has just connected says about itself: the object
+# it sent as its greeting, or NULL if it isn't a process this server started.
+# a port can be reached by anything on this machine or its network, so
+# nothing else is read from a client until it has sent the server's token
+renv_socket_hello <- function(conn, server, timeout = 5) {
+
+  # a client of ours sends its token as soon as it connects
+  if (!socketSelect(list(conn), write = FALSE, timeout = timeout))
+    return(NULL)
+
+  token <- charToRaw(server$token)
+  bytes <- catch(readBin(conn, what = "raw", n = length(token)))
+  if (!identical(bytes, token))
+    return(NULL)
+
+  hello <- catch(unserialize(conn))
+  if (inherits(hello, "error"))
+    return(NULL)
+
+  hello
+
+}
+
+# tell a client that it has reached the server which started it. clients do
+# no work until they hear this, see renv_socket_client(). a client which has
+# gone away in the meantime is noticed when its connection is next read
+renv_socket_welcome <- function(conn, server) {
+  status <- catch(writeBin(charToRaw(server$reply), conn))
+  !inherits(status, "error")
+}
+
+# connect to the server which started this process, and return the connection
+# once that server has answered.
+#
+# the port may be answered by another program instead (one listening on it at
+# 127.0.0.1 alone takes our connections away from a server listening on every
+# address), and a process which carried on regardless would work unseen by
+# the server, which goes on to start a replacement. so wait to be welcomed,
+# and fail if that doesn't happen within 'patience' seconds: the server can
+# be busy for a while before it gets to us.
+#
+# this function is copied into the scripts those processes run, so it can
+# only use base R
+renv_socket_client <- function(port, token, reply, hello, timeout, patience = 300) {
+
+  # 'patience' is the connection's timeout for now, so that a program which
+  # sends part of an answer can't keep us for longer either
+  conn <- socketConnection(
+    host     = "127.0.0.1",
+    port     = port,
+    open     = "r+b",
+    blocking = TRUE,
+    timeout  = patience
+  )
+
+  writeBin(charToRaw(token), conn)
+  serialize(hello, conn)
+
+  expected <- charToRaw(reply)
+  bytes <- raw()
+  if (socketSelect(list(conn), write = FALSE, timeout = patience)) {
+    bytes <- tryCatch(
+      readBin(conn, what = "raw", n = length(expected)),
+      error = function(e) raw()
+    )
+  }
+
+  if (!identical(bytes, expected)) {
+    close(conn)
+    stop("the process which started this one did not answer on port ", port)
+  }
+
+  socketTimeout(conn, timeout)
+  conn
 
 }
 

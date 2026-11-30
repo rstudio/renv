@@ -1,4 +1,148 @@
 
+# start an R process which connects to 'server' the way the processes renv
+# starts do, and return the path of the file it writes what happened to
+renv_tests_socket_client <- function(server, patience, scope = parent.frame()) {
+
+  outfile <- renv_scope_tempfile("renv-client-", scope = scope)
+
+  script <- renv_test_code({
+
+    status <- tryCatch({
+      conn <- connect(port, token, reply, hello = "hello", timeout = 10, patience = patience)
+      serialize("working", conn)
+      close(conn)
+      "welcomed"
+    }, error = conditionMessage)
+
+    tempfile <- paste(outfile, "tmp", sep = ".")
+    writeLines(status, con = tempfile)
+    file.rename(tempfile, outfile)
+
+  }, list(
+    connect  = renv_socket_client,
+    port     = server$port,
+    token    = server$token,
+    reply    = server$reply,
+    patience = patience,
+    outfile  = outfile
+  ), scope = scope)
+
+  system2(
+    command = R(),
+    args    = c("--vanilla", "-s", "-f", renv_shell_path(script)),
+    stdout  = FALSE,
+    stderr  = FALSE,
+    wait    = FALSE
+  )
+
+  outfile
+
+}
+
+renv_tests_socket_client_status <- function(outfile) {
+
+  for (i in 1:300) {
+    if (file.exists(outfile))
+      break
+    Sys.sleep(0.1)
+  }
+
+  readLines(outfile)
+
+}
+
+# connect to 'server', send it 'token' and a greeting, and return what the
+# server makes of that
+renv_tests_socket_greet <- function(server, token) {
+
+  client <- renv_socket_connect(server$port, open = "wb", timeout = 5)
+  defer(close(client))
+
+  conn <- renv_socket_accept(server$socket, open = "r+b", timeout = 5)
+  defer(close(conn))
+
+  writeBin(charToRaw(token), client)
+  serialize("hello", client)
+
+  renv_socket_hello(conn, server, timeout = 1)
+
+}
+
+test_that("a server's secrets are unpredictable strings of a fixed length", {
+
+  secrets <- c(renv_socket_secret(), renv_socket_secret())
+  expect_match(secrets, "^[0-9a-f]{32}$")
+  expect_false(secrets[[1L]] == secrets[[2L]])
+
+  server <- tryCatch(renv_socket_server(), error = skip)
+  defer(close(server$socket))
+
+  expect_match(c(server$token, server$reply), "^[0-9a-f]{32}$")
+  expect_false(server$token == server$reply)
+
+})
+
+test_that("a client does nothing until the server which started it answers", {
+
+  skip_on_cran()
+  skip_if(getRversion() < "4.0")
+
+  server <- tryCatch(renv_socket_server(), error = skip)
+  defer(close(server$socket))
+
+  outfile <- renv_tests_socket_client(server, patience = 30)
+  conn <- renv_socket_accept(server$socket, open = "r+b", timeout = 30)
+  defer(close(conn))
+
+  expect_identical(renv_socket_hello(conn, server), "hello")
+  expect_false(socketSelect(list(conn), write = FALSE, timeout = 1))
+
+  expect_true(renv_socket_welcome(conn, server))
+  expect_identical(unserialize(conn), "working")
+  expect_equal(renv_tests_socket_client_status(outfile), "welcomed")
+
+})
+
+test_that("a client gives up when its port is answered by something else", {
+
+  skip_on_cran()
+  skip_if(getRversion() < "4.0")
+
+  # a listener which never answers, as another program with the port would be
+  server <- tryCatch(renv_socket_server(), error = skip)
+  defer(close(server$socket))
+
+  outfile <- renv_tests_socket_client(server, patience = 1)
+  expect_match(renv_tests_socket_client_status(outfile), "did not answer")
+
+  # and one which answers with something else
+  other <- server
+  other$reply <- chartr("0123456789abcdef", "123456789abcdef0", server$reply)
+
+  outfile <- renv_tests_socket_client(other, patience = 30)
+  conn <- renv_socket_accept(server$socket, open = "r+b", timeout = 30)
+  defer(close(conn))
+
+  expect_identical(renv_socket_hello(conn, server), "hello")
+  expect_true(renv_socket_welcome(conn, server))
+  expect_match(renv_tests_socket_client_status(outfile), "did not answer")
+
+})
+
+test_that("a server only listens to clients which know its token", {
+
+  skip_on_cran()
+  skip_if(getRversion() < "4.0")
+
+  server <- tryCatch(renv_socket_server(), error = skip)
+  defer(close(server$socket))
+
+  expect_identical(renv_tests_socket_greet(server, server$token), "hello")
+  expect_null(renv_tests_socket_greet(server, server$reply))
+  expect_null(renv_tests_socket_greet(server, ""))
+
+})
+
 test_that("renv_socket_accept times out when no client connects", {
 
   skip_on_cran()

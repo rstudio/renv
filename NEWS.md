@@ -1,5 +1,13 @@
 # renv (development version)
 
+* The R processes renv starts to install packages, and to download them in
+  parallel, now do nothing until the R session that started them has
+  answered, and that session only listens to the processes it started.
+  If no install worker reaches the session within about ten seconds, as
+  happens when another program is using the port they were given, renv now
+  starts the workers again with another port, rather than failing the
+  install with "worker failed to start" after a minute.
+
 * Fixed an issue where a long-running R session could keep using the copy
   of an index entry it had in memory, e.g. the available packages it had
   read earlier, after another R session had updated that entry. (#2491)
