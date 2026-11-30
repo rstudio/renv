@@ -80,6 +80,13 @@ test_that("a server's secrets are unpredictable strings of a fixed length", {
   expect_match(c(server$token, server$reply), "^[0-9a-f]{32}$")
   expect_false(server$token == server$reply)
 
+  # each server has its own
+  other <- tryCatch(renv_socket_server(), error = skip)
+  defer(close(other$socket))
+
+  expect_false(server$token == other$token)
+  expect_false(server$reply == other$reply)
+
 })
 
 test_that("a client does nothing until the server which started it answers", {
@@ -115,7 +122,17 @@ test_that("a client gives up when its port is answered by something else", {
   outfile <- renv_tests_socket_client(server, patience = 1)
   expect_match(renv_tests_socket_client_status(outfile), "did not answer")
 
-  # and one which answers with something else
+})
+
+test_that("a client gives up when the answer it gets is the wrong one", {
+
+  skip_on_cran()
+  skip_if(getRversion() < "4.0")
+
+  server <- tryCatch(renv_socket_server(), error = skip)
+  defer(close(server$socket))
+
+  # the client expects another reply than the one this server sends
   other <- server
   other$reply <- chartr("0123456789abcdef", "123456789abcdef0", server$reply)
 
@@ -125,7 +142,11 @@ test_that("a client gives up when its port is answered by something else", {
 
   expect_identical(renv_socket_hello(conn, server), "hello")
   expect_true(renv_socket_welcome(conn, server))
-  expect_match(renv_tests_socket_client_status(outfile), "did not answer")
+
+  # it's told at once, so it hasn't simply run out of patience
+  elapsed <- system.time(status <- renv_tests_socket_client_status(outfile))
+  expect_match(status, "did not answer")
+  expect_lt(elapsed[["elapsed"]], 20)
 
 })
 

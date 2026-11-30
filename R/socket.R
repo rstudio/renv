@@ -34,15 +34,28 @@ renv_socket_server <- function(min = 49152, max = 65535) {
 }
 
 # the strings a server and the processes it starts use to recognize each
-# other: a client sends 'token', and waits to be sent 'reply'. they're made
-# once per session, as making them can require starting a program
+# other: a client sends 'token', and waits to be sent 'reply'.
+#
+# each server gets its own, since a client sends its token to whatever
+# answers its port: a token which went to another program is then of no use
+# with the server that replaces this one, or with a later one. they're
+# derived from one random string per session, as making that can require
+# starting a program
 renv_socket_secrets <- function() {
 
-  the$socket_secrets <- the$socket_secrets %||% list(
-    token = renv_socket_secret(),
-    reply = renv_socket_secret()
+  the$socket_seed <- the$socket_seed %||% renv_socket_secret()
+  the$socket_count <- (the$socket_count %||% 0L) + 1L
+
+  list(
+    token = renv_socket_secrets_derive("token"),
+    reply = renv_socket_secrets_derive("reply")
   )
 
+}
+
+renv_socket_secrets_derive <- function(purpose) {
+  text <- paste(purpose, the$socket_count, the$socket_seed)
+  unname(renv_hash_text(text))
 }
 
 # 32 hexadecimal digits that another program can't predict. R's random
@@ -123,12 +136,14 @@ renv_socket_welcome <- function(conn, server) {
 # 127.0.0.1 alone takes our connections away from a server listening on every
 # address), and a process which carried on regardless would work unseen by
 # the server, which goes on to start a replacement. so wait to be welcomed,
-# and fail if that doesn't happen within 'patience' seconds: the server can
-# be busy for a while before it gets to us.
+# and fail if that doesn't happen within 'patience' seconds. that is long
+# because the server can be busy before it gets to us, e.g. building another
+# package, and giving up on it fails a package; waiting on another program
+# only leaves an idle process behind for a while.
 #
 # this function is copied into the scripts those processes run, so it can
 # only use base R
-renv_socket_client <- function(port, token, reply, hello, timeout, patience = 300) {
+renv_socket_client <- function(port, token, reply, hello, timeout, patience = 3600) {
 
   # 'patience' is the connection's timeout for now, so that a program which
   # sends part of an answer can't keep us for longer either

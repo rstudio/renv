@@ -606,9 +606,11 @@ renv_download_parallel_curl_socket <- function(command, callback) {
   defer(close(server$socket))
 
   # on Windows, pipe() invokes cmd.exe /c <command>; wrap the whole
-  # command in an extra pair of quotes so inner quotes are preserved
+  # command in an extra pair of quotes so inner quotes are preserved.
+  # only for the child: renv_pipe_create() does the same for the fallback
+  piped <- command
   if (renv_platform_windows())
-    command <- paste0("\"", command, "\"")
+    piped <- paste0("\"", command, "\"")
 
   # build a self-contained R script that runs the curl command,
   # reads completion events from the pipe, and sends each one
@@ -625,7 +627,7 @@ renv_download_parallel_curl_socket <- function(command, callback) {
       timeout = 60
     )
 
-    conn <- pipe(!!command, open = "r")
+    conn <- pipe(!!piped, open = "r")
 
     on.exit(close(conn), add = TRUE)
 
@@ -688,14 +690,14 @@ renv_download_parallel_curl_socket <- function(command, callback) {
 
   defer(close(conn))
 
-  # likewise if something other than the child connected. the child runs
-  # nothing unless it's welcomed, so the command still runs only once
-  if (is.null(renv_socket_hello(conn, server))) {
+  # likewise if something other than the child connected, or the child has
+  # gone. the child runs nothing unless it's welcomed, so the command still
+  # runs only once
+  hello <- renv_socket_hello(conn, server)
+  if (is.null(hello) || !renv_socket_welcome(conn, server)) {
     renv_download_parallel_curl_pipe(command, callback)
     return(invisible())
   }
-
-  renv_socket_welcome(conn, server)
 
   # receive results until the child sends "done" or the connection closes
   repeat {
