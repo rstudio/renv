@@ -263,7 +263,8 @@ test_that("packages moved into a cache on another filesystem appear atomically",
   )
 
   # record where copies into the cache are written, and whether the final
-  # cache path was already visible while the copy was in progress
+  # cache path was already visible, or the cache lock held, while the copy
+  # was in progress
   copies <- new.env(parent = emptyenv())
   impl <- get("renv_file_copy_dir_impl", envir = asNamespace("renv"))
   renv_scope_binding(
@@ -274,7 +275,8 @@ test_that("packages moved into a cache on another filesystem appear atomically",
         final <- file.path(dirname(target), basename(source))
         copies[[renv_path_normalize(final)]] <- list(
           tempdir = basename(target),
-          visible = file.exists(final)
+          visible = file.exists(final),
+          locked  = file.exists(file.path(dirname(target), ".cache.lock"))
         )
       }
       impl(source, target)
@@ -296,6 +298,9 @@ test_that("packages moved into a cache on another filesystem appear atomically",
   expect_match(copy$tempdir, "^\\.renv-copy-")
   expect_false(copy$visible)
 
+  # ... and other sessions weren't kept waiting on the cache lock meanwhile
+  expect_false(copy$locked)
+
   # the cache entry is complete, and the library links to it
   expect_true(renv_cache_package_validate(cache))
   expect_true(file.exists(file.path(cache, "Meta", "package.rds")))
@@ -305,6 +310,61 @@ test_that("packages moved into a cache on another filesystem appear atomically",
   # no temporary directories were left behind in the cache
   leftovers <- list.files(dirname(cache), pattern = "^\\.renv-", all.files = TRUE)
   expect_length(leftovers, 0L)
+
+})
+
+test_that("a package copied into the cache stays in the library", {
+
+  skip_on_cran()
+  renv_tests_scope()
+
+  cachepath <- renv_scope_tempfile("renv-cache-")
+  renv_scope_envvars(RENV_PATHS_CACHE = cachepath)
+  renv_scope_options(renv.config.cache.symlinks = FALSE)
+
+  init()
+  install("bread")
+
+  record <- renv_snapshot_description(package = "bread")
+  cache <- renv_cache_find(record)
+  libpath <- file.path(renv_paths_library(), "bread")
+
+  expect_true(renv_cache_package_validate(cache))
+  expect_equal(renv_file_type(libpath), "directory")
+  expect_true(file.exists(file.path(libpath, "DESCRIPTION")))
+
+  leftovers <- list.files(dirname(cache), pattern = "^\\.renv-", all.files = TRUE)
+  expect_length(leftovers, 0L)
+
+})
+
+test_that("a package already in the cache isn't copied there again", {
+
+  skip_on_cran()
+  renv_tests_scope()
+
+  cachepath <- renv_scope_tempfile("renv-cache-")
+  renv_scope_envvars(RENV_PATHS_CACHE = cachepath)
+  renv_scope_options(renv.config.cache.symlinks = FALSE)
+
+  init()
+  install("bread")
+
+  record <- renv_snapshot_description(package = "bread")
+  cache <- renv_cache_find(record)
+  file.create(file.path(cache, "sentinel"))
+
+  # another session that installed the same package finds it cached already
+  renv_scope_binding(
+    envir       = asNamespace("renv"),
+    symbol      = "renv_file_copy_dir_impl",
+    replacement = function(source, target) {
+      stop("unexpected copy into the cache")
+    }
+  )
+
+  expect_true(renv_cache_synchronize(record, linkable = FALSE))
+  expect_true(file.exists(file.path(cache, "sentinel")))
 
 })
 

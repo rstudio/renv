@@ -52,7 +52,6 @@
   renv_patch_init()
   renv_sandbox_init()
   renv_sdkroot_init()
-  renv_watchdog_init()
   renv_tempdir_init()
 
   if (!renv_metadata_embedded()) {
@@ -93,7 +92,6 @@
 
   renv_lock_unload()
   renv_task_unload()
-  renv_watchdog_unload()
 
   # do some extra cleanup when running R CMD check
   if (renv_platform_unix() && checking() && !ci())

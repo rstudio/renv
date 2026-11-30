@@ -14,31 +14,6 @@ test_that("locks can be acquired, released", {
 
 })
 
-test_that("a running watchdog is told when a lock is acquired and released", {
-
-  renv_scope_binding(
-    envir       = asNamespace("renv"),
-    symbol      = "renv_watchdog_running",
-    replacement = function() TRUE
-  )
-
-  methods <- character()
-  renv_scope_binding(
-    envir       = asNamespace("renv"),
-    symbol      = "renv_watchdog_notify",
-    replacement = function(method, data = list()) {
-      methods <<- c(methods, method)
-      TRUE
-    }
-  )
-
-  path <- renv_lock_path(renv_scope_tempfile())
-  renv_lock_acquire(path)
-  renv_lock_release(path)
-  expect_equal(methods, c("LockAcquired", "LockReleased"))
-
-})
-
 test_that("scoped locks are released appropriately", {
 
   skip_on_cran()
@@ -246,13 +221,24 @@ test_that("transient writability failures are retried", {
     },
     renv_lock_writable = function(path) {
       probes <<- probes + 1L
-      probes > 1L
+      FALSE
     }
   )
 
   expect_true(renv_lock_acquire(path))
-  expect_equal(probes, 2L)
+  expect_equal(probes, 1L)
   renv_lock_release(path)
+
+})
+
+test_that("a file at the lock path fails rather than hanging", {
+
+  skip_on_cran()
+
+  path <- renv_lock_path(renv_scope_tempfile("renv-lock-"))
+  file.create(path)
+
+  expect_error(renv_lock_acquire(path), class = "renv_error_lock_unwritable")
 
 })
 
@@ -278,36 +264,12 @@ test_that("locks are released on process exit", {
 
 })
 
-test_that("we can refresh locks", {
-
-  skip_on_cran()
-
-  # create a file
-  path <- renv_scope_tempfile("renv-lock-")
-  file.create(path)
-
-  # get current info
-  old <- file.info(path, extra_cols = FALSE)
-
-  # wait a bit
-  Sys.sleep(2)
-
-  # refresh the 'lock'
-  renv_lock_refresh(path)
-  new <- file.info(path, extra_cols = FALSE)
-
-  # check for updated time
-  expect_gt(new$mtime, old$mtime)
-
-})
-
 
 test_that("old locks are considered 'orphaned'", {
 
   skip_on_cran()
 
   renv_scope_options(renv.config.locking.enabled = TRUE)
-  renv_scope_envvars(RENV_WATCHDOG_ENABLED = "FALSE")
 
   path <- renv_lock_path(renv_scope_tempfile())
 
@@ -407,24 +369,174 @@ test_that("an orphaned lock is left alone while another session reclaims it", {
 
 })
 
-test_that("a lock held by a live process is not orphaned, even if stale", {
+# create a lock of the given age (in seconds), owned by process 'pid' on this host
+renv_test_owned_lock <- function(pid, age, scope = parent.frame()) {
+
+  path <- renv_lock_path(renv_scope_tempfile(scope = scope))
+  dir.create(path)
+
+  contents <- c(
+    sprintf("Host: %s", renv_platform_nodename()),
+    sprintf("Pid: %i", pid)
+  )
+
+  writeLines(contents, con = file.path(path, "owner"))
+  Sys.setFileTime(path, Sys.time() - age)
+  path
+
+}
+
+test_that("a lock held by a running process is given longer, but not forever", {
 
   skip_on_cran()
 
-  renv_scope_options(renv.config.locking.enabled = TRUE)
-  renv_scope_envvars(RENV_WATCHDOG_ENABLED = "FALSE")
   renv_scope_options(renv.lock.timeout = 60L)
 
-  path <- renv_lock_path(renv_scope_tempfile())
-  renv_lock_acquire(path)
+  # stand in for another running process
+  pid <- Sys.getpid() + 1L
+  renv_scope_binding(
+    envir       = asNamespace("renv"),
+    symbol      = "renv_process_exists",
+    replacement = function(pid) TRUE
+  )
 
-  # age the lock past the timeout; because it records this (live) process as
-  # its owner, it should still not be considered orphaned
-  Sys.setFileTime(path, Sys.time() - 3600)
-
+  # older than the timeout, but its owner is running
+  path <- renv_test_owned_lock(pid, age = 600)
   expect_false(renv_lock_orphaned(path))
 
+  # old enough that the process with the owner's id needn't be the owner (#2479)
+  path <- renv_test_owned_lock(pid, age = 2 * 3600)
+  expect_true(renv_lock_orphaned(path))
+
+})
+
+test_that("a session waiting for a lock says who took it", {
+
+  skip_on_cran()
+
+  # the message is needed most where renv's other output is turned off
+  renv_scope_options(renv.verbose = FALSE)
+  renv_scope_caution(FALSE)
+
+  pid <- Sys.getpid() + 1L
+  path <- renv_test_owned_lock(pid, age = 0)
+
+  output <- capture.output(renv_lock_acquire_waiting(path), type = "message")
+  expect_match(output, basename(path), fixed = TRUE)
+  expect_match(output, sprintf("taken by process %i.", pid), fixed = TRUE)
+
+  # a lock taken on another machine names that machine
+  owner <- c("Host: elsewhere", sprintf("Pid: %i", pid))
+  writeLines(owner, con = file.path(path, "owner"))
+
+  output <- capture.output(renv_lock_acquire_waiting(path), type = "message")
+  expected <- sprintf("taken by process %i on elsewhere.", pid)
+  expect_match(output, expected, fixed = TRUE)
+
+  # and a lock without an owner record is still reported
+  unlink(file.path(path, "owner"))
+
+  output <- capture.output(renv_lock_acquire_waiting(path), type = "message")
+  expect_match(output, basename(path), fixed = TRUE)
+  expect_no_match(output, "taken by")
+
+})
+
+test_that("releasing a lock that another session took over leaves it alone", {
+
+  skip_on_cran()
+
+  path <- renv_lock_path(renv_scope_tempfile("renv-lock-"))
+  renv_lock_acquire(path)
+
+  # another session decides that our lock was abandoned, and takes it
+  unlink(path, recursive = TRUE)
+  dir.create(path)
+
+  contents <- c(
+    sprintf("Host: %s", renv_platform_nodename()),
+    sprintf("Pid: %i", Sys.getpid() + 1L)
+  )
+  writeLines(contents, con = file.path(path, "owner"))
+
   renv_lock_release(path)
+  expect_true(dir.exists(path))
+
+  # and we no longer count it as ours
+  expect_null(the$lock_registry[[path]])
+
+})
+
+test_that("a lock can be written to by whoever can write to its directory", {
+
+  skip_on_cran()
+  skip_on_os("windows")
+
+  # another user of a shared directory can only remove a lock left there
+  # if they can remove the owner record inside it
+  shared <- renv_scope_tempfile("renv-shared-")
+  dir.create(shared)
+  Sys.chmod(shared, mode = "0777", use_umask = FALSE)
+
+  path <- renv_lock_path(file.path(shared, "lock"))
+  renv_lock_acquire(path)
+  expect_equal(format(file.mode(path)), "777")
+  renv_lock_release(path)
+
+  # and a lock in a directory that isn't shared stays private
+  private <- renv_scope_tempfile("renv-private-")
+  dir.create(private)
+  Sys.chmod(private, mode = "0700", use_umask = FALSE)
+
+  path <- renv_lock_path(file.path(private, "lock"))
+  renv_lock_acquire(path)
+  expect_equal(format(file.mode(path)), "700")
+  renv_lock_release(path)
+
+})
+
+test_that("a lock's owner can be read by whoever can read its directory", {
+
+  skip_on_cran()
+  skip_on_os("windows")
+
+  # with this umask, a file is created readable only by its owner; another
+  # user couldn't then tell that the lock's owner is still running
+  renv_scope_umask("077")
+
+  shared <- renv_scope_tempfile("renv-shared-")
+  dir.create(shared)
+  Sys.chmod(shared, mode = "0777", use_umask = FALSE)
+
+  path <- renv_lock_path(file.path(shared, "lock"))
+  renv_lock_acquire(path)
+  expect_equal(format(file.mode(file.path(path, "owner"))), "644")
+  renv_lock_release(path)
+
+  # and the owner of a lock in a directory that isn't shared stays private
+  private <- renv_scope_tempfile("renv-private-")
+  dir.create(private)
+  Sys.chmod(private, mode = "0700", use_umask = FALSE)
+
+  path <- renv_lock_path(file.path(private, "lock"))
+  renv_lock_acquire(path)
+  expect_equal(format(file.mode(file.path(path, "owner"))), "600")
+  renv_lock_release(path)
+
+})
+
+test_that("a lock recording this process as its owner falls back to the timeout", {
+
+  skip_on_cran()
+
+  renv_scope_options(renv.lock.timeout = 60L)
+
+  # as when a container is restarted, and R is given the process id it had
+  path <- renv_test_owned_lock(Sys.getpid(), age = 30)
+  expect_false(renv_lock_orphaned(path))
+
+  path <- renv_test_owned_lock(Sys.getpid(), age = 600)
+  expect_true(renv_lock_orphaned(path))
 
 })
 
@@ -454,92 +566,6 @@ test_that("a lock owned by a dead process falls back to the timeout", {
 
   Sys.setFileTime(path, Sys.time() - 3600)
   expect_true(renv_lock_orphaned(path))
-
-})
-
-# create a stale lock owned by this (live) process, whose owner record also
-# holds 'fields'
-renv_test_stale_lock <- function(fields, scope = parent.frame()) {
-
-  path <- renv_lock_path(renv_scope_tempfile(scope = scope))
-  dir.create(path)
-
-  contents <- c(
-    sprintf("Host: %s", renv_platform_nodename()),
-    sprintf("Pid: %i", Sys.getpid()),
-    fields
-  )
-
-  writeLines(contents, con = file.path(path, "owner"))
-  Sys.setFileTime(path, Sys.time() - 3600)
-  path
-
-}
-
-# https://github.com/rstudio/renv/issues/2479
-test_that("a lock whose owner's process id was reused falls back to the timeout", {
-
-  skip_on_cran()
-
-  renv_scope_options(renv.lock.timeout = 60L)
-
-  # report a boot id and start time for this process, as Linux would
-  renv_scope_binding(
-    envir       = asNamespace("renv"),
-    symbol      = "renv_process_boot",
-    replacement = function() "boot-2"
-  )
-
-  renv_scope_binding(
-    envir       = asNamespace("renv"),
-    symbol      = "renv_process_started",
-    replacement = function(pid) "2000"
-  )
-
-  # the owner itself
-  path <- renv_test_stale_lock(c("Boot: boot-2", "Started: 2000"))
-  expect_false(renv_lock_orphaned(path))
-
-  # a process that started at another time, or under another boot
-  path <- renv_test_stale_lock(c("Boot: boot-2", "Started: 1000"))
-  expect_true(renv_lock_orphaned(path))
-
-  path <- renv_test_stale_lock(c("Boot: boot-1", "Started: 2000"))
-  expect_true(renv_lock_orphaned(path))
-
-  # a lock written by an older version of renv
-  path <- renv_test_stale_lock(character())
-  expect_false(renv_lock_orphaned(path))
-
-})
-
-test_that("a lock records what the platform reports about its owner", {
-
-  skip_on_cran()
-
-  path <- renv_lock_path(renv_scope_tempfile())
-  dir.create(path)
-  renv_lock_owner_write(path)
-
-  owner <- renv_lock_owner_read(path)
-  expect_equal(owner$pid, Sys.getpid())
-  expect_equal(owner$boot, renv_process_boot())
-  expect_equal(owner$started, renv_process_started(Sys.getpid()))
-  expect_equal(is.null(owner$started), !renv_platform_linux())
-
-})
-
-test_that("start times are read from the contents of /proc/<pid>/stat", {
-
-  # fields 3 to 22; the start time is the last of them
-  rest <- paste(c("S", 1:18, "85364621"), collapse = " ")
-
-  expect_equal(renv_process_stat_started(paste("7 (R)", rest, "0 0")), "85364621")
-  expect_equal(renv_process_stat_started(paste("7 (a b) c)", rest, "0 0")), "85364621")
-  expect_equal(renv_process_stat_started(paste("7 (\xff\xfe)", rest, "0 0")), "85364621")
-
-  expect_null(renv_process_stat_started("7 (R) S 1 2 3"))
-  expect_null(renv_process_stat_started(""))
 
 })
 
@@ -575,7 +601,6 @@ test_that("multiple renv processes successfully acquire, release locks", {
   skip_on_ci()
 
   renv_scope_options(renv.config.locking.enabled = TRUE)
-  renv_scope_envvars(RENV_WATCHDOG_ENABLED = "FALSE")
 
   # initialize server
   server <- tryCatch(renv_socket_server(), error = skip)

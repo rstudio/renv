@@ -54,8 +54,6 @@ renv_tests_setup_envvars <- function(scope = parent.frame()) {
     RENV_PATHS_LOCKFILE = NULL,
     RENV_PATHS_RENV = NULL,
     RENV_PATHS_SANDBOX = sandbox,
-    RENV_WATCHDOG_ENABLED = FALSE,
-    RENV_WATCHDOG_DEBUG = FALSE,
     scope = scope
   )
 

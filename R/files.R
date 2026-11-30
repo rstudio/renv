@@ -239,30 +239,17 @@ renv_file_rename <- function(source, target) {
   identical(status, TRUE) && renv_file_exists(target)
 }
 
-# write the lines 'contents' to 'path', such that a reader of 'path' doesn't
-# see a partly written file: they're written to a temporary file next to
-# 'path', which is renamed into place only if the write succeeded. returns
-# TRUE if 'path' now holds 'contents', and FALSE otherwise
-renv_file_write <- function(contents, path) {
+# whether a directory in 'source' can be renamed into the directory 'target';
+# it can't when the two are on different filesystems. the probe has to be a
+# directory: on Windows, renaming a file to another volume copies it instead
+renv_file_renameable <- function(source, target) {
 
-  tempfile <- tempfile(".renv-write-", tmpdir = dirname(path))
-  defer(unlink(tempfile))
+  from <- tempfile(".renv-probe-", tmpdir = source)
+  to <- tempfile(".renv-probe-", tmpdir = target)
+  defer(unlink(c(from, to), recursive = TRUE))
 
-  # a write that was cut short (for example, by a full disk) is reported
-  # as a warning when the file is closed, so warnings are failures here.
-  # 'path' is left alone then, as writing it in place would fail the same way
-  status <- catchall(writeLines(contents, con = tempfile))
-  if (inherits(status, "condition"))
-    return(FALSE)
-
-  if (renv_file_rename(tempfile, path))
-    return(TRUE)
-
-  # the rename can fail though the write succeeded; on Windows, a file that
-  # another program has open can't be renamed or replaced. write 'path' in
-  # place then: a reader might see part of it, but it isn't left stale
-  status <- catchall(writeLines(contents, con = path))
-  !inherits(status, "condition")
+  status <- catchall(dir.create(from))
+  identical(status, TRUE) && renv_file_rename(from, to)
 
 }
 

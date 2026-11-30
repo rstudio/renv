@@ -1,7 +1,7 @@
 
 the$lock_registry <- new.env(parent = emptyenv())
 
-renv_lock_acquire <- function(path, watchdog = TRUE) {
+renv_lock_acquire <- function(path) {
 
   # normalize path
   path <- renv_lock_path(path)
@@ -27,10 +27,8 @@ renv_lock_acquire <- function(path, watchdog = TRUE) {
   # wrapping this in tryCatch() would also swallow the error signalled by
   # setTimeLimit(), leaving callers with no way to bound the wait.
   # https://github.com/rstudio/renv/issues/2358
-  failures <- 0L
-  blocked <- 0L
-  probefailures <- 0L
-  probeafter <- 3L
+  attempts <- 0L
+  hopeless <- 0L
   repeat {
 
     status <- renv_lock_acquire_impl(path)
@@ -38,24 +36,22 @@ renv_lock_acquire <- function(path, watchdog = TRUE) {
       break
 
     # ordinary contention and a lock path we simply cannot write to are
-    # reported identically -- dir.create() just returns FALSE -- so occasionally
-    # probe the parent directory to determine whether retrying could succeed.
-    failures <- failures + 1L
-    blocked <- if (status$blocked) blocked + 1L else 0L
-    if (failures >= probeafter) {
-      if (renv_lock_writable(path)) {
-        if (blocked >= 3L)
-          renv_lock_acquire_abort(path, status$reason)
-        probefailures <- 0L
-        probeafter <- if (renv_file_exists(path)) 25L else 3L
-      } else {
-        probefailures <- probefailures + 1L
-        if (probefailures >= 3L)
-          renv_lock_acquire_abort(path, status$reason)
-        probeafter <- probeafter * 2L
-      }
-      failures <- 0L
+    # reported identically -- dir.create() just returns FALSE -- so check once
+    # a second whether retrying could succeed, and give up once several
+    # checks in a row say it couldn't
+    attempts <- attempts + 1L
+    if (attempts %% 5L == 0L) {
+      stuck <- status$blocked || !renv_lock_writable(path)
+      hopeless <- if (stuck) hopeless + 1L else 0L
+      if (hopeless >= 3L)
+        renv_lock_acquire_abort(path, status$reason)
     }
+
+    # most locks are held for milliseconds, so after five seconds say what
+    # we're waiting for: a lock left by a session that was killed can be
+    # waited on for as long as an hour
+    if (attempts == 25L)
+      renv_lock_acquire_waiting(path)
 
     Sys.sleep(0.2)
 
@@ -63,11 +59,6 @@ renv_lock_acquire <- function(path, watchdog = TRUE) {
 
   # mark this path as locked by us
   the$lock_registry[[path]] <- 1L
-
-  # notify the watchdog; 'watchdog = FALSE' only declines to start one, so
-  # a watchdog that's already running still learns of this lock
-  if (watchdog || renv_watchdog_running())
-    renv_watchdog_notify("LockAcquired", list(path = path))
 
   # TRUE to mark successful lock
   dlog("lock", "%s [lock acquired]", renv_path_pretty(path))
@@ -89,6 +80,30 @@ renv_lock_writable <- function(path) {
   unlink(probe, recursive = TRUE, force = TRUE)
 
   created
+
+}
+
+# written straight to stderr, not with writef() or caution(): renv turns both
+# off in places where it takes a lock (when a project is loaded quietly, or
+# while it checks at startup whether the project is synchronized), and a
+# session would then give no sign of why it has stopped.
+#
+# the process named took the lock, and needn't hold it still: the lock might
+# have been left behind by a session that was killed
+renv_lock_acquire_waiting <- function(path) {
+
+  owner <- renv_lock_owner_read(path)
+  local <- identical(owner$host, renv_platform_nodename())
+
+  taker <- if (is.null(owner))
+    ""
+  else if (local)
+    sprintf(", taken by process %i", owner$pid)
+  else
+    sprintf(", taken by process %i on %s", owner$pid, owner$host)
+
+  fmt <- "- Waiting for the lock at %s%s."
+  writeLines(sprintf(fmt, renv_path_pretty(path), taker), con = stderr())
 
 }
 
@@ -125,8 +140,10 @@ renv_lock_acquire_impl <- function(path) {
 
   # if we created the lock, record its owner so that other processes can
   # tell whether the lock is still held by a live process on this machine
-  if (created)
+  if (created) {
+    renv_lock_share(path)
     renv_lock_owner_write(path)
+  }
 
   # a stale lock we could not remove, or a non-directory entry at the lock
   # path, cannot be resolved by retrying even when the parent is writable
@@ -167,24 +184,44 @@ renv_lock_reclaim <- function(path) {
 
 }
 
+# let whoever can write to the directory a lock is in write to the lock too.
+# a lock left by a session that was killed is removed by the next session to
+# want it, which might run as another user (a shared cache or index): they can
+# only remove the lock once they've removed the owner record inside it, and
+# for that they need write access to the lock itself.
+#
+# this is done before the owner record is written, so that a session killed in
+# between leaves an empty lock, which needs no such access to remove
+renv_lock_share <- function(path) {
+
+  # on Windows, a directory inherits its parent's permissions already
+  if (renv_platform_windows())
+    return(FALSE)
+
+  mode <- file.mode(dirname(path))
+  Sys.chmod(path, mode = mode, use_umask = FALSE)
+
+}
+
 # record the host + process that owns a lock, so that renv_lock_orphaned()
 # can check whether the owning process is still alive rather than relying
-# solely on the lock's timestamp being kept fresh by the watchdog. process ids
-# are reused, so where we can (on Linux), also record what tells this process
-# apart from a later one given the same id; see renv_lock_owner_matches()
+# solely on the lock's timestamp
 renv_lock_owner_write <- function(path) {
 
-  pid <- Sys.getpid()
   contents <- c(
     sprintf("Host: %s", renv_platform_nodename()),
-    sprintf("Pid: %i", pid),
-    sprintf("Boot: %s", renv_process_boot()),
-    sprintf("Started: %s", renv_process_started(pid))
+    sprintf("Pid: %i", Sys.getpid())
   )
 
-  # a record cut short could hold part of a start time, which would then
-  # never match the owner's, so publish only a whole record
-  renv_file_write(contents, file.path(path, "owner"))
+  owner <- file.path(path, "owner")
+  catchall(writeLines(contents, con = owner))
+
+  # whoever can read the lock has to be able to read this record: a session
+  # that can't would take the lock for abandoned while its owner is still
+  # running. the umask alone decides that otherwise (077 hides it from
+  # every other user)
+  mode <- file.mode(path) & as.octmode("644")
+  catchall(Sys.chmod(owner, mode = mode, use_umask = FALSE))
 
 }
 
@@ -203,31 +240,7 @@ renv_lock_owner_read <- function(path) {
   if (is.null(host) || is.na(pid))
     return(NULL)
 
-  list(
-    host    = host,
-    pid     = pid,
-    boot    = props[["Boot"]],
-    started = props[["Started"]]
-  )
-
-}
-
-# whether the live process with the owner's id can be the owner. one that
-# started at another time, or under another boot of the machine, is a later
-# process that was given the same id (#2479). when either side has nothing to
-# compare (a lock written by an older renv, a platform other than Linux, a
-# process we can't inspect), the id is all we have, so trust it
-renv_lock_owner_matches <- function(owner) {
-
-  boot <- renv_process_boot()
-  if (!is.null(owner$boot) && !is.null(boot) && !identical(owner$boot, boot))
-    return(FALSE)
-
-  started <- renv_process_started(owner$pid)
-  if (!is.null(owner$started) && !is.null(started) && !identical(owner$started, started))
-    return(FALSE)
-
-  TRUE
+  list(host = host, pid = pid)
 
 }
 
@@ -248,14 +261,27 @@ renv_lock_release <- function(path) {
 }
 
 renv_lock_release_impl <- function(path) {
-  unlink(path, recursive = TRUE, force = TRUE)
+  renv_lock_remove(path)
   remaining <- intersect(path, ls(envir = the$lock_registry, all.names = TRUE))
   rm(list = remaining, envir = the$lock_registry)
+}
 
-  # a watchdog that isn't running holds no record of this lock, so don't
-  # launch one just to report its release
-  if (renv_watchdog_running())
-    renv_watchdog_notify("LockReleased", list(path = path))
+# remove locks this process took, unless they've changed hands: a lock held
+# for longer than its timeout can be taken over by another session, and
+# removing the path then would remove that session's lock
+renv_lock_remove <- function(paths) {
+
+  for (path in paths) {
+    owner <- renv_lock_owner_read(path)
+    ours <- is.null(owner) || (
+      identical(owner$host, renv_platform_nodename()) &&
+      identical(owner$pid, Sys.getpid())
+    )
+
+    if (ours)
+      unlink(path, recursive = TRUE, force = TRUE)
+  }
+
 }
 
 renv_lock_orphaned <- function(path) {
@@ -268,40 +294,32 @@ renv_lock_orphaned <- function(path) {
   if (is.na(info$isdir))
     return(FALSE)
 
-  # if the lock records an owner on this host and that process is still alive,
-  # the lock is not orphaned -- even if its timestamp is stale. this keeps a
-  # live but slow lock holder (for example, a large package copy onto a shared
-  # network cache) from having its lock stolen when the watchdog isn't
-  # refreshing the lock's timestamp.
+  # a lock whose owner is still running on this host is given much longer, so
+  # that a slow holder (for example, a long restore holding the project lock)
+  # doesn't have its lock taken. it isn't given forever: process ids are
+  # reused, so a running process with the owner's id needn't be the owner
+  # (#2479). this process is the plainest case of that; had it taken the lock,
+  # it wouldn't be waiting for it.
   #
   # NOTE: we only trust a *positive* liveness result. renv_process_exists() can
   # report FALSE for a live process we don't have permission to inspect (for
-  # example, another user's process on a shared machine), and treating that as
-  # orphaned would let us steal a live holder's lock -- the very race that
-  # corrupts a shared cache. so anything other than a definite "alive" falls
-  # through to the timeout below, which is no worse than the previous behavior.
+  # example, another user's process on a shared machine), so a lock is never
+  # treated as orphaned sooner because its owner looks dead.
   owner <- renv_lock_owner_read(path)
   if (!is.null(owner) && identical(owner$host, renv_platform_nodename())) {
     alive <- catch(renv_process_exists(owner$pid))
-    if (isTRUE(alive) && renv_lock_owner_matches(owner))
-      return(FALSE)
+    if (isTRUE(alive) && owner$pid != Sys.getpid())
+      timeout <- timeout * 60
   }
 
-  # otherwise (no owner recorded, a lock held on another host, an owner we
-  # can't confirm is alive, an owner whose id now belongs to another process)
-  # fall back to treating the lock as orphaned once its timestamp becomes stale
   diff <- difftime(Sys.time(), info$mtime, units = "secs")
   diff >= timeout
 
 }
 
-renv_lock_refresh <- function(lock) {
-  Sys.setFileTime(lock, Sys.time())
-}
-
 renv_lock_unload <- function() {
   locks <- ls(envir = the$lock_registry, all.names = TRUE)
-  unlink(locks, recursive = TRUE, force = TRUE)
+  renv_lock_remove(locks)
 }
 
 renv_lock_path <- function(path) {

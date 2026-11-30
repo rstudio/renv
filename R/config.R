@@ -75,29 +75,28 @@
 #' attempt to copy a directory could leave a half-copied directory behind
 #' in the final location.
 #'
-#' @section The watchdog:
+#' @section Locks:
 #'
 #' When renv updates state that is shared between \R sessions, such as the
 #' package cache, it holds a lock so that other sessions wait until it's done.
 #' A session that wants a lock treats it as abandoned once the lock is older
-#' than the `renv.lock.timeout` option (60 seconds by default), unless the
-#' session holding it is still running on the same machine.
+#' than the `renv.lock.timeout` option (60 seconds by default), or 60 times
+#' that if the session holding it is still running on the same machine.
 #'
-#' A session on another machine sharing the same cache or project can
-#' therefore take over a lock that is still in use, if the session holding it
-#' takes longer than that. If that could happen in your setup, raise the
-#' `renv.lock.timeout` option, or turn on renv's watchdog.
+#' Most of these locks are held only briefly. Two are held for longer:
 #'
-#' The watchdog is a separate \R process that marks a session's locks as still
-#' in use, and removes them if the session exits unexpectedly (for example, if
-#' it crashes). It is off by default. To turn it on, set the environment
-#' variable `RENV_WATCHDOG_ENABLED = TRUE` before renv is loaded; for example,
-#' in a startup `.Renviron` file. renv then starts a watchdog the first time a
-#' session needs it (the brief lock taken when a project is loaded doesn't
-#' start one), and the watchdog exits when its \R session does. Each \R
-#' process that takes a lock runs its own watchdog, including processes
-#' started by callr or as workers of a parallel cluster. The watchdog requires
-#' \R 4.0 or newer.
+#' - The lock a session holds while it queries package repositories. Other
+#'   sessions that want the same answer wait for it, so that sessions started
+#'   together don't each make the same queries. If this lock is taken over
+#'   while it is still in use, the only cost is that the queries are made
+#'   twice.
+#'
+#' - The lock taken when the `locking.enabled` configuration option is set,
+#'   which is held for as long as a function such as `renv::restore()` runs.
+#'   Another session can take over that lock while it is still in use: after
+#'   an hour if it is on the same machine, and after a minute if it is on
+#'   another machine sharing the project. If that could happen in your setup,
+#'   raise the `renv.lock.timeout` option.
 #'
 #' @section Project-local settings:
 #'

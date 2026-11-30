@@ -8,11 +8,6 @@ renv_sandbox_init <- function() {
     options(renv.sandbox.locking_enabled = enabled)
   }
 
-  # don't use sandbox in watchdog process
-  type <- Sys.getenv("RENV_PROCESS_TYPE")
-  if (type == "watchdog-server")
-    return()
-
   # if renv was launched with a sandbox path on the library paths,
   # then immediately try to activate the sandbox
   # https://github.com/rstudio/renv/issues/1565
@@ -73,11 +68,7 @@ renv_sandbox_activate_impl <- function(project = NULL, sandbox = NULL) {
     sandbox <- sandbox %||% renv_sandbox_path(project = project)
     lockfile <- paste(sandbox, "lock", sep = ".")
     ensure_parent_directory(lockfile)
-
-    # every session takes this lock when it loads a project, and holds it only
-    # briefly; launching a watchdog process for it would leave one running
-    # beside every R session (#2139)
-    renv_scope_lock(lockfile, watchdog = FALSE)
+    renv_scope_lock(lockfile)
     ensure_directory(sandbox)
   }
 
