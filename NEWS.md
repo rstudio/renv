@@ -1,5 +1,10 @@
 # renv (development version)
 
+* The error from `renv::install()` now says why each package could not be
+  installed; for example, the error reported by `R CMD INSTALL`, or the
+  dependency that failed. Previously, it gave a reason only for packages
+  that could not be found.
+
 * Fixed an issue on macOS and Windows where installing a package could fail
   with "worker failed to start" after a minute's wait, and downloads could
   pause for 30 seconds. renv talks to the R processes it starts over a port

@@ -1984,7 +1984,8 @@ renv_graph_install <- function(descriptions) {
       unlink(installpath, recursive = TRUE)
       renv_install_step_error(entry$record)
       if (verbose) writeLines(result$output)
-      errors$push(list(package = pkg, message = "install failed", output = result$output))
+      reason <- renv_graph_install_reason(result)
+      errors$push(list(package = pkg, message = reason, output = result$output))
       failed$push(pkg)
     }
   }
@@ -2600,6 +2601,11 @@ renv_graph_install <- function(descriptions) {
   if (length(blocked))
     attr(all, "blocked") <- blocked
 
+  # and why each package failed, so callers can say so in their own errors
+  reasons <- renv_graph_install_reasons(errors$data(), failed$data(), descriptions, external)
+  if (length(reasons))
+    attr(all, "reasons") <- reasons
+
   # report errors
   renv_graph_install_errors(errors$data(), failed$data(), descriptions, external)
 
@@ -2644,30 +2650,60 @@ renv_graph_install_failed <- function(records, packages) {
 
 }
 
+# describe, on one line, why the install that gave 'result' failed; the
+# worker's whole output is reported by renv_graph_install_errors()
+renv_graph_install_reason <- function(result) {
+
+  if (result$success)
+    return("install succeeded, but the package is not in the library")
+
+  # R CMD INSTALL says what went wrong on lines starting with 'ERROR:'; a
+  # worker that failed some other way (e.g. by exiting) has only one line
+  output <- result$output
+  reason <- sub("^ERROR:\\s*", "", grep("^ERROR:", output, value = TRUE))
+  if (length(reason) == 0L && length(output) == 1L)
+    reason <- output
+
+  if (length(reason))
+    return(paste("install failed:", paste(reason, collapse = "; ")))
+
+  status <- attr(output, "status", exact = TRUE)
+  if (is.null(status))
+    return("install failed")
+
+  sprintf("install failed [exit status %s]", format(status))
+
+}
+
+# the reason each failed package wasn't installed, as a list named by package
+renv_graph_install_reasons <- function(errors, failed, descriptions, external = NULL) {
+
+  # packages that failed directly
+  reasons <- lapply(errors, `[[`, "message")
+  names(reasons) <- map_chr(errors, `[[`, "package")
+
+  # find packages skipped due to failed dependencies (not in errors themselves);
+  # a package may have been waiting on a dependency it only reaches through
+  # the packages in 'external', as in renv_graph_adjacency()
+  skipped <- setdiff(failed, names(reasons))
+  for (pkg in skipped) {
+    deps <- renv_graph_deps(descriptions[[pkg]])
+    deps <- renv_graph_deps_expand(deps, external)
+    deps_failed <- intersect(deps, failed)
+    reasons[[pkg]] <- sprintf("dependency failed (%s)", paste(deps_failed, collapse = ", "))
+  }
+
+  reasons
+
+}
+
 renv_graph_install_errors <- function(errors, failed, descriptions, external = NULL) {
 
   if (length(errors) == 0L && length(failed) == 0L)
     return(invisible())
 
-  # build summary lines for packages that failed directly
-  messages <- map_chr(errors, function(item) {
-    sprintf("[%s]: %s", item$package, item$message)
-  })
-
-  # find packages skipped due to failed dependencies (not in errors themselves);
-  # a package may have been waiting on a dependency it only reaches through
-  # the packages in 'external', as in renv_graph_adjacency()
-  errpkgs <- map_chr(errors, `[[`, "package")
-  skipped <- setdiff(failed, errpkgs)
-  if (length(skipped) > 0L) {
-    skipmsgs <- map_chr(skipped, function(pkg) {
-      deps <- renv_graph_deps(descriptions[[pkg]])
-      deps <- renv_graph_deps_expand(deps, external)
-      deps_failed <- intersect(deps, failed)
-      sprintf("[%s]: dependency failed (%s)", pkg, paste(deps_failed, collapse = ", "))
-    })
-    messages <- c(messages, skipmsgs)
-  }
+  reasons <- renv_graph_install_reasons(errors, failed, descriptions, external)
+  messages <- sprintf("[%s]: %s", names(reasons), as.character(reasons))
 
   writef("")
   bulletin(
