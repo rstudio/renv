@@ -313,3 +313,33 @@ test_that("an entry indexed while its value was being computed is replaced", {
   expect_length(files, 1L)
 
 })
+
+test_that("an entry replaced by another session is read again", {
+
+  path <- renv_scope_tempfile("renv-index-")
+  ensure_directory(path)
+  renv_scope_envvars(RENV_PATHS_INDEX = path)
+
+  # index a value, and look it up, so that this session holds it in memory
+  key <- renv_id_generate()
+  index(scope = scope, key = key, value = "ours")
+  expect_equal(index(scope = scope, key = key, value = "unused"), "ours")
+
+  # another session replaces that entry; its data file has a longer name,
+  # so the index file changes size and is seen to have changed
+  root <- renv_paths_index(scope)
+  json <- file.path(root, "index.json")
+  id <- renv_index_encode(key)
+
+  entries <- renv_json_read(json)
+  old <- entries[[id]]$data
+  new <- paste("peer", old, sep = "-")
+  saveRDS("theirs", file = file.path(root, new))
+  unlink(file.path(root, old))
+
+  entries[[id]]$data <- new
+  renv_json_write(entries, file = json)
+
+  expect_equal(index(scope = scope, key = key, value = "unused"), "theirs")
+
+})
