@@ -90,7 +90,7 @@ test_that("renv_socket_server passes over a port that is taken", {
 test_that("renv_socket_port_taken finds a listener on 127.0.0.1", {
 
   skip_on_cran()
-  skip_if_not(renv_platform_macos())
+  skip_if_not(renv_platform_macos() || renv_platform_windows())
 
   port <- renv_tests_loopback_listener()
   expect_true(renv_socket_port_taken(port))
@@ -103,10 +103,10 @@ test_that("renv_socket_port_taken finds a listener on 127.0.0.1", {
 
 })
 
-test_that("only macOS opens a port whose connections go to another listener", {
+test_that("only macOS and Windows open a port whose connections go to another listener", {
 
   skip_on_cran()
-  skip_if(renv_platform_macos())
+  skip_if(renv_platform_macos() || renv_platform_windows())
   skip_if(getRversion() < "4.0")
 
   port <- renv_tests_loopback_listener()

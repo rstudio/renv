@@ -37,14 +37,14 @@ renv_socket_server <- function(min = 49152, max = 65535) {
 
 # check whether another process is listening on 'port' at 127.0.0.1.
 #
-# serverSocket() listens on every address, and asks to share the port. on
-# macOS that succeeds even when another process is already listening on the
-# port at 127.0.0.1 alone, as local proxies and IDEs do; connections to
-# 127.0.0.1 then go to that process, and our clients never reach us
+# serverSocket() listens on every address. on macOS and Windows that succeeds
+# even when another process is already listening on the port at 127.0.0.1
+# alone, as local proxies and IDEs do; connections to 127.0.0.1 then go to
+# that process, and our clients never reach us
 renv_socket_port_taken <- function(port) {
 
-  # only macOS is known to let serverSocket() open such a port
-  if (!renv_platform_macos())
+  # only macOS and Windows are known to let serverSocket() open such a port
+  if (!renv_platform_macos() && !renv_platform_windows())
     return(FALSE)
 
   client <- catch(
