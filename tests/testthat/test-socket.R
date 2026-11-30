@@ -1,4 +1,54 @@
 
+# start an R process whose help server listens on a port at 127.0.0.1 alone,
+# and return that port. the process exits when the calling test ends.
+#
+# the help server runs in another process because starting and stopping it in
+# this one leaves later tests in this file waiting forever for connections
+renv_tests_loopback_listener <- function(scope = parent.frame()) {
+
+  portfile <- renv_scope_tempfile("renv-port-", scope = scope)
+
+  script <- renv_test_code({
+
+    port <- suppressMessages(tools::startDynamicHelp(TRUE))
+    tempfile <- paste(portfile, "tmp", sep = ".")
+    writeLines(as.character(port), con = tempfile)
+    file.rename(tempfile, portfile)
+
+    # the caller removes this file when it's done with us
+    for (i in 1:600) {
+      Sys.sleep(0.1)
+      if (!file.exists(portfile))
+        break
+    }
+
+  }, list(portfile = portfile), scope = scope)
+
+  system2(
+    command = R(),
+    args    = c("--vanilla", "-s", "-f", renv_shell_path(script)),
+    stdout  = FALSE,
+    stderr  = FALSE,
+    wait    = FALSE
+  )
+
+  for (i in 1:300) {
+    if (file.exists(portfile))
+      break
+    Sys.sleep(0.1)
+  }
+
+  if (!file.exists(portfile))
+    skip("couldn't start a listener on 127.0.0.1")
+
+  port <- as.integer(readLines(portfile))
+  if (is.na(port) || port <= 0L)
+    skip("couldn't start a listener on 127.0.0.1")
+
+  port
+
+}
+
 test_that("renv_socket_accept times out when no client connects", {
 
   skip_on_cran()
@@ -42,16 +92,36 @@ test_that("renv_socket_port_taken finds a listener on 127.0.0.1", {
   skip_on_cran()
   skip_if_not(renv_platform_macos())
 
-  server <- tryCatch(renv_socket_server(), error = skip)
-  defer(close(server$socket))
-
-  expect_true(renv_socket_port_taken(server$port))
+  port <- renv_tests_loopback_listener()
+  expect_true(renv_socket_port_taken(port))
 
   # a port nobody is listening on
   other <- tryCatch(renv_socket_server(), error = skip)
   close(other$socket)
 
   expect_false(renv_socket_port_taken(other$port))
+
+})
+
+test_that("only macOS opens a port whose connections go to another listener", {
+
+  skip_on_cran()
+  skip_if(renv_platform_macos())
+  skip_if(getRversion() < "4.0")
+
+  port <- renv_tests_loopback_listener()
+
+  # renv_socket_port_taken() checks nothing here, which is sound only while
+  # serverSocket() refuses such a port, or receives the connections made to it
+  socket <- catch(serverSocket(port))
+  if (inherits(socket, "error")) {
+    succeed()
+  } else {
+    defer(close(socket))
+    client <- renv_socket_connect(port, open = "wb", timeout = 5)
+    defer(close(client))
+    expect_true(socketSelect(list(socket), write = FALSE, timeout = 5))
+  }
 
 })
 
