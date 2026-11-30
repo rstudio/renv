@@ -2,6 +2,11 @@
 
 ## renv (development version)
 
+- Fixed an issue where a long-running R session could keep using the
+  copy of an index entry it had in memory, e.g. the available packages
+  it had read earlier, after another R session had updated that entry.
+  ([\#2491](https://github.com/rstudio/renv/issues/2491))
+
 - renv no longer runs a watchdog: a separate R process that kept an R
   session’s locks marked as in use, and removed them if the session
   exited unexpectedly. On macOS and Linux, one usually ran beside each R
