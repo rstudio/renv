@@ -70,8 +70,12 @@ renv_tests_socket_greet <- function(server, token) {
 
 test_that("a server's secrets are unpredictable strings of a fixed length", {
 
-  secrets <- c(renv_socket_secret(), renv_socket_secret())
+  skip_on_cran()
+
+  # they come from the operating system, on every platform we test on
+  secrets <- c(renv_socket_secret_system(), renv_socket_secret_system())
   expect_match(secrets, "^[0-9a-f]{32}$")
+  expect_length(secrets, 2L)
   expect_false(secrets[[1L]] == secrets[[2L]])
 
   server <- tryCatch(renv_socket_server(), error = skip)

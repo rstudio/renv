@@ -62,6 +62,21 @@ renv_socket_secrets_derive <- function(purpose) {
 # number generator won't do: it may have been seeded by the user
 renv_socket_secret <- function() {
 
+  secret <- renv_socket_secret_system()
+  if (!is.null(secret))
+    return(secret)
+
+  # failing that, something which at least differs between sessions
+  seed <- sample.int(.Machine$integer.max, size = 1L)
+  text <- paste(Sys.time(), Sys.getpid(), tempfile(), seed)
+  unname(renv_hash_text(text))
+
+}
+
+# as renv_socket_secret(), from the operating system's source of random
+# numbers; NULL if it couldn't be read
+renv_socket_secret_system <- function() {
+
   if (file.exists("/dev/urandom")) {
     bytes <- catch(renv_socket_secret_urandom())
     if (is.raw(bytes) && length(bytes) == 16L)
@@ -82,9 +97,7 @@ renv_socket_secret <- function() {
     }
   }
 
-  # failing that, something which at least differs between sessions
-  seed <- sample.int(.Machine$integer.max, size = 1L)
-  renv_hash_text(paste(Sys.time(), Sys.getpid(), tempfile(), seed))
+  NULL
 
 }
 
