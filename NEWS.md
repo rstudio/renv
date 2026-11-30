@@ -8,6 +8,22 @@
   starts the workers again with another port, rather than failing the
   install with "worker failed to start" after a minute.
 
+* The error from `renv::install()` now says why each package could not be
+  installed; for example, the error reported by `R CMD INSTALL`, or the
+  dependency that failed. Previously, it gave a reason only for packages
+  that could not be found.
+
+* Fixed an issue on macOS and Windows where installing a package could fail
+  with "worker failed to start" after a minute's wait, and downloads could
+  pause for 30 seconds. renv talks to the R processes it starts over a port
+  chosen at random, and could choose one that another program was already
+  listening on at `127.0.0.1`, such as a local proxy or an IDE; those
+  processes then connected to that program instead of to renv.
+
+* Fixed an issue where a time limit set with `setTimeLimit()` could be lost
+  while renv waited for a lock held by another R session, so that the wait
+  went on past the limit. (#2486)
+
 * Fixed an issue where a long-running R session could keep using the copy
   of an index entry it had in memory, e.g. the available packages it had
   read earlier, after another R session had updated that entry. (#2491)

@@ -1334,6 +1334,37 @@ test_that("renv_graph_install_errors names dependencies reached through external
 
 })
 
+test_that("renv_graph_install_reason describes how an install failed", {
+
+  # R CMD INSTALL reports its own errors
+  output <- c(
+    "* installing *source* package 'bread' ...",
+    "ERROR: lazy loading failed for package 'bread'",
+    "* removing '/library/bread'"
+  )
+  result <- list(success = FALSE, output = structure(output, status = 1L))
+  expect_equal(
+    renv_graph_install_reason(result),
+    "install failed: lazy loading failed for package 'bread'"
+  )
+
+  # without one, all we know is how it exited
+  result <- list(success = FALSE, output = structure(output[-2L], status = 137L))
+  expect_equal(renv_graph_install_reason(result), "install failed [exit status 137]")
+
+  # a worker which failed some other way describes the failure itself
+  result <- renv_graph_install_parse_result(NULL, elapsed = 0)
+  expect_equal(
+    renv_graph_install_reason(result),
+    "install failed: worker process exited unexpectedly"
+  )
+
+  # the install can also succeed without leaving a package behind
+  result <- list(success = TRUE, output = "* DONE (bread)")
+  expect_match(renv_graph_install_reason(result), "not in the library")
+
+})
+
 test_that("renv_graph_install_errors is silent with no errors", {
 
   output <- capture.output(

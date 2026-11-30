@@ -311,8 +311,9 @@ install <- function(packages = NULL,
 
   failed <- renv_graph_install_failed(records, expected)
   if (length(failed)) {
+    recorded <- attr(records, "reasons", exact = TRUE)
     reasons <- vapply(failed, function(pkg) {
-      attr(descriptions[[pkg]], "resolution_error") %||% ""
+      attr(descriptions[[pkg]], "resolution_error") %||% recorded[[pkg]] %||% ""
     }, character(1L))
     lines <- ifelse(
       nzchar(reasons),
