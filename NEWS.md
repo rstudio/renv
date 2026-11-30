@@ -1,5 +1,10 @@
 # renv (development version)
 
+* The error from `renv::install()` now says why each package could not be
+  installed; for example, the error reported by `R CMD INSTALL`, or the
+  dependency that failed. Previously, it gave a reason only for packages
+  that could not be found.
+
 * Fixed an issue where a long-running R session could keep using the copy
   of an index entry it had in memory, e.g. the available packages it had
   read earlier, after another R session had updated that entry. (#2491)

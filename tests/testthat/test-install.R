@@ -1373,6 +1373,30 @@ test_that("install() reports failures when an older version remains installed", 
 
 })
 
+test_that("install() says why each package failed to install", {
+
+  renv_tests_scope()
+
+  # use a fresh cache so that bread is actually built (and fails)
+  # rather than being copied from the cache
+  renv_scope_envvars(RENV_PATHS_CACHE = renv_scope_tempfile())
+
+  # R CMD INSTALL fails, and says why
+  renv_scope_options(install.opts = list(bread = "--libs-only"))
+  error <- expect_error(install("bread"))
+  expect_match(conditionMessage(error), "- bread: install failed: ", fixed = TRUE)
+
+  # toast was never attempted, as it depends on bread
+  error <- expect_error(install("toast"))
+  expect_match(conditionMessage(error), "- toast: dependency failed (bread)", fixed = TRUE)
+
+  # R CMD INSTALL exits successfully, without installing anything
+  renv_scope_options(install.opts = list(bread = "--version"))
+  error <- expect_error(install("bread"))
+  expect_match(conditionMessage(error), "- bread: install succeeded, but", fixed = TRUE)
+
+})
+
 test_that("install() doesn't report up-to-date packages as failures after a rollback", {
 
   renv_tests_scope(c("bread", "oatmeal", "breakfast"))
