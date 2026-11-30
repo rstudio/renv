@@ -175,31 +175,32 @@ renv_lock_reclaim <- function(path) {
 
   defer(unlink(guard, recursive = TRUE, force = TRUE))
 
+  # look at the owner before the last check, not after it: the less that
+  # happens between that check and the removal, the less chance that the
+  # lock removed is one that was released and taken again in between
+  owner <- renv_lock_owner_read(path)
+  running <- renv_lock_owner_running(owner)
+
   if (!renv_lock_orphaned(path))
     return(FALSE)
 
-  renv_lock_reclaim_report(path)
-
   dlog("lock", "%s: removing orphaned lock", path)
   unlink(path, recursive = TRUE, force = TRUE)
+
+  if (running)
+    renv_lock_reclaim_report(path, owner)
+
   TRUE
 
 }
 
-# say so when the lock about to be removed was taken by a process that is
-# still running: it might be using the lock still, and nothing else tells
-# either session that the lock has changed hands (#2492). written straight to
+# say so when the lock just removed was taken by a process that is still
+# running: it might be using the lock still, and nothing else tells either
+# session that the lock has changed hands (#2492). written straight to
 # stderr, for the reason given at renv_lock_acquire_waiting()
-renv_lock_reclaim_report <- function(path) {
-
-  owner <- renv_lock_owner_read(path)
-  if (!renv_lock_owner_running(owner))
-    return(FALSE)
-
+renv_lock_reclaim_report <- function(path, owner) {
   fmt <- "- Taking over the lock at %s from process %i, which is still running."
   writeLines(sprintf(fmt, renv_path_pretty(path), owner$pid), con = stderr())
-  TRUE
-
 }
 
 # let whoever can write to the directory a lock is in write to the lock too.

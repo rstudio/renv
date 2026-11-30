@@ -208,7 +208,8 @@ twice.
 which is held for as long as a function such as \code{renv::restore()} runs.
 While renv installs packages, it keeps marking the locks it holds as in
 use, so they aren't treated as abandoned. It doesn't do that during other
-work, such as downloading packages or taking a snapshot. If that work
+work, such as downloading packages or taking a snapshot, or while pak
+installs packages (the \code{pak.enabled} configuration option). If that work
 takes long enough, another session can take over the lock while it is
 still in use: after an hour if it is on the same machine, and after a
 minute if it is on another machine sharing the project. A session that
