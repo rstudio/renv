@@ -410,6 +410,36 @@ test_that("a lock held by a running process is given longer, but not forever", {
 
 })
 
+test_that("a session waiting for a lock says who holds it", {
+
+  skip_on_cran()
+
+  renv_scope_caution(TRUE)
+
+  pid <- Sys.getpid() + 1L
+  path <- renv_test_owned_lock(pid, age = 0)
+
+  output <- capture.output(renv_lock_acquire_waiting(path), type = "message")
+  expect_match(output, basename(path), fixed = TRUE)
+  expect_match(output, sprintf("held by process %i.", pid), fixed = TRUE)
+
+  # a lock taken on another machine names that machine
+  owner <- c("Host: elsewhere", sprintf("Pid: %i", pid))
+  writeLines(owner, con = file.path(path, "owner"))
+
+  output <- capture.output(renv_lock_acquire_waiting(path), type = "message")
+  expected <- sprintf("held by process %i on elsewhere.", pid)
+  expect_match(output, expected, fixed = TRUE)
+
+  # and a lock without an owner record is still reported
+  unlink(file.path(path, "owner"))
+
+  output <- capture.output(renv_lock_acquire_waiting(path), type = "message")
+  expect_match(output, basename(path), fixed = TRUE)
+  expect_no_match(output, "held by")
+
+})
+
 test_that("releasing a lock that another session took over leaves it alone", {
 
   skip_on_cran()

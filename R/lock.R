@@ -47,6 +47,12 @@ renv_lock_acquire <- function(path) {
         renv_lock_acquire_abort(path, status$reason)
     }
 
+    # most locks are held for milliseconds, so after five seconds say what
+    # we're waiting for: a lock left by a session that was killed can be
+    # waited on for as long as an hour
+    if (attempts == 25L)
+      renv_lock_acquire_waiting(path)
+
     Sys.sleep(0.2)
 
   }
@@ -74,6 +80,25 @@ renv_lock_writable <- function(path) {
   unlink(probe, recursive = TRUE, force = TRUE)
 
   created
+
+}
+
+# written to stderr, and not subject to 'renv.verbose': a session that loads
+# a project quietly would otherwise give no sign of why it has stopped
+renv_lock_acquire_waiting <- function(path) {
+
+  owner <- renv_lock_owner_read(path)
+  local <- identical(owner$host, renv_platform_nodename())
+
+  holder <- if (is.null(owner))
+    ""
+  else if (local)
+    sprintf(", held by process %i", owner$pid)
+  else
+    sprintf(", held by process %i on %s", owner$pid, owner$host)
+
+  fmt <- "- Waiting for the lock at %s%s."
+  caution(fmt, renv_path_pretty(path), holder, con = stderr())
 
 }
 
