@@ -427,6 +427,7 @@ test_that("a time limit that passes while a lock's owner is checked isn't lost",
   skip_on_cran()
   skip_if(getRversion() < "3.5.0", "suspendInterrupts() is not available")
 
+  renv_scope_options(renv.lock.timeout = 60L)
   path <- renv_test_owned_lock(Sys.getpid() + 1L, age = 0)
   defer(setTimeLimit())
 
@@ -442,13 +443,13 @@ test_that("a time limit that passes while a lock's owner is checked isn't lost",
       envir       = asNamespace("renv"),
       symbol      = "renv_properties_read",
       replacement = function(...) {
+        setTimeLimit(elapsed = 0.1)
         renv_test_spin(0.3)
         list()
       }
     )
 
     expect_error({
-      setTimeLimit(elapsed = 0.1)
       renv_lock_orphaned(path)
       renv_test_spin(0.3)
     })
@@ -462,13 +463,13 @@ test_that("a time limit that passes while a lock's owner is checked isn't lost",
       envir       = asNamespace("renv"),
       symbol      = "renv_process_exists",
       replacement = function(pid) {
+        setTimeLimit(elapsed = 0.1)
         renv_test_spin(0.3)
         TRUE
       }
     )
 
     expect_error({
-      setTimeLimit(elapsed = 0.1)
       renv_lock_orphaned(path)
       renv_test_spin(0.3)
     })
