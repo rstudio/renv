@@ -41,6 +41,14 @@ if (is.null(.BaseNamespaceEnv$suspendInterrupts)) {
 
 }
 
+if (is.null(.BaseNamespaceEnv$allowInterrupts)) {
+
+  allowInterrupts <- function(expr) {
+    expr
+  }
+
+}
+
 if (is.null(.BaseNamespaceEnv$endsWith)) {
 
   endsWith <- function(x, suffix) {

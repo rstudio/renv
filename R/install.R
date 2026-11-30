@@ -677,8 +677,10 @@ renv_install_package_impl <- function(record, quiet = TRUE) {
   before <- options$before.install %||% identity
   after  <- options$after.install %||% identity
 
+  # handlers run with interrupts suspended, and 'after' is the user's code,
+  # not cleanup that is known to finish: it has to stay interruptible
   before(package)
-  defer(after(package))
+  defer(allowInterrupts(after(package)))
 
   # backup an existing installation of the package if it exists
   library <- renv_libpaths_active()
