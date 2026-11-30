@@ -1945,6 +1945,9 @@ renv_graph_install <- function(descriptions) {
     # finalization throws
     on.exit(callbacks[[pkg]](), add = TRUE)
 
+    # a finished package is progress: keep our locks from being taken over
+    renv_lock_refresh()
+
     entry <- entries[[pkg]]
     installpath <- file.path(installdir, pkg)
     isbinary <- identical(entry$type, "binary")
@@ -2081,6 +2084,10 @@ renv_graph_install <- function(descriptions) {
     }
 
     repeat {
+
+      # this loop wakes every few seconds while packages are installed, so a
+      # single long build doesn't leave our locks looking abandoned
+      renv_lock_refresh()
 
       # fill worker slots from the ready queue. source builds and binary
       # installs have separate pools of 'jobs' slots, so that ready binaries

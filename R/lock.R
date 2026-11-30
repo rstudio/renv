@@ -175,13 +175,32 @@ renv_lock_reclaim <- function(path) {
 
   defer(unlink(guard, recursive = TRUE, force = TRUE))
 
+  # look at the owner before the last check, not after it: the less that
+  # happens between that check and the removal, the less chance that the
+  # lock removed is one that was released and taken again in between
+  owner <- renv_lock_owner_read(path)
+  running <- renv_lock_owner_running(owner)
+
   if (!renv_lock_orphaned(path))
     return(FALSE)
 
   dlog("lock", "%s: removing orphaned lock", path)
   unlink(path, recursive = TRUE, force = TRUE)
+
+  if (running)
+    renv_lock_reclaim_report(path, owner)
+
   TRUE
 
+}
+
+# say so when the lock just removed was taken by a process that is still
+# running: it might be using the lock still, and nothing else tells either
+# session that the lock has changed hands (#2492). written straight to
+# stderr, for the reason given at renv_lock_acquire_waiting()
+renv_lock_reclaim_report <- function(path, owner) {
+  fmt <- "- Taking over the lock at %s from process %i, which is still running."
+  writeLines(sprintf(fmt, renv_path_pretty(path), owner$pid), con = stderr())
 }
 
 # let whoever can write to the directory a lock is in write to the lock too.
@@ -237,7 +256,7 @@ renv_lock_owner_read <- function(path) {
 
   host <- props[["Host"]]
   pid <- suppressWarnings(as.integer(props[["Pid"]]))
-  if (is.null(host) || is.na(pid))
+  if (is.null(host) || length(pid) != 1L || is.na(pid))
     return(NULL)
 
   list(host = host, pid = pid)
@@ -272,14 +291,35 @@ renv_lock_release_impl <- function(path) {
 renv_lock_remove <- function(paths) {
 
   for (path in paths) {
-    owner <- renv_lock_owner_read(path)
-    ours <- is.null(owner) || (
-      identical(owner$host, renv_platform_nodename()) &&
-      identical(owner$pid, Sys.getpid())
-    )
-
-    if (ours)
+    if (renv_lock_mine(path))
       unlink(path, recursive = TRUE, force = TRUE)
+  }
+
+}
+
+# whether a lock this process took is still its own. a lock with no owner
+# record counts: the record is only written on a best-effort basis
+renv_lock_mine <- function(path) {
+
+  owner <- renv_lock_owner_read(path)
+  is.null(owner) || (
+    identical(owner$host, renv_platform_nodename()) &&
+    identical(owner$pid, Sys.getpid())
+  )
+
+}
+
+# mark the locks this process holds as still in use, by updating their times.
+# a lock's age is what tells other sessions that it was abandoned (see
+# renv_lock_orphaned()), and it is otherwise measured from when the lock was
+# taken. so work that can hold a lock for a long time calls this as it goes,
+# and only a holder that has stopped making progress loses its lock (#2492)
+renv_lock_refresh <- function() {
+
+  locks <- ls(envir = the$lock_registry, all.names = TRUE)
+  for (lock in locks) {
+    if (renv_lock_mine(lock))
+      Sys.setFileTime(lock, Sys.time())
   }
 
 }
@@ -295,25 +335,37 @@ renv_lock_orphaned <- function(path) {
     return(FALSE)
 
   # a lock whose owner is still running on this host is given much longer, so
-  # that a slow holder (for example, a long restore holding the project lock)
-  # doesn't have its lock taken. it isn't given forever: process ids are
+  # that a slow holder doesn't have its lock taken between one call to
+  # renv_lock_refresh() and the next. it isn't given forever: process ids are
   # reused, so a running process with the owner's id needn't be the owner
-  # (#2479). this process is the plainest case of that; had it taken the lock,
-  # it wouldn't be waiting for it.
-  #
-  # NOTE: we only trust a *positive* liveness result. renv_process_exists() can
-  # report FALSE for a live process we don't have permission to inspect (for
-  # example, another user's process on a shared machine), so a lock is never
-  # treated as orphaned sooner because its owner looks dead.
+  # (#2479).
   owner <- renv_lock_owner_read(path)
-  if (!is.null(owner) && identical(owner$host, renv_platform_nodename())) {
-    alive <- catch(renv_process_exists(owner$pid))
-    if (isTRUE(alive) && owner$pid != Sys.getpid())
-      timeout <- timeout * 60
-  }
+  if (renv_lock_owner_running(owner))
+    timeout <- timeout * 60
 
   diff <- difftime(Sys.time(), info$mtime, units = "secs")
   diff >= timeout
+
+}
+
+# whether a lock's owner record names another process that is running on this
+# machine. this process doesn't count: had it taken the lock, it wouldn't be
+# waiting for it, so its id in the record is one that was reused.
+#
+# NOTE: only a *positive* liveness result is trusted. renv_process_exists() can
+# report FALSE for a live process we don't have permission to inspect (for
+# example, another user's process on a shared machine), so a lock is never
+# treated as orphaned sooner because its owner looks dead.
+renv_lock_owner_running <- function(owner) {
+
+  if (is.null(owner) || !identical(owner$host, renv_platform_nodename()))
+    return(FALSE)
+
+  if (owner$pid == Sys.getpid())
+    return(FALSE)
+
+  alive <- catch(renv_process_exists(owner$pid))
+  isTRUE(alive)
 
 }
 
