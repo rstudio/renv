@@ -31,6 +31,14 @@
   the wait went on past the limit.
   ([\#2486](https://github.com/rstudio/renv/issues/2486))
 
+- Fixed an issue where a time limit set with
+  [`setTimeLimit()`](https://rdrr.io/r/base/setTimeLimit.html) could be
+  lost if it passed while renv was cleaning up after an operation
+  (restoring options, removing temporary files, releasing locks), with
+  that cleanup left unfinished. renv now finishes its cleanup before the
+  time limit’s error, or an interrupt, is acted on.
+  ([\#2497](https://github.com/rstudio/renv/issues/2497))
+
 - Fixed an issue where a long-running R session could keep using the
   copy of an index entry it had in memory, e.g. the available packages
   it had read earlier, after another R session had updated that entry.
