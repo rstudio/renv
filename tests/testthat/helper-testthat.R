@@ -87,3 +87,11 @@ renv_test_state <- function(cran) {
   )
 
 }
+
+# run R code for the given number of seconds; R checks its time limits as it
+# evaluates code
+renv_test_spin <- function(seconds) {
+  start <- Sys.time()
+  while (difftime(Sys.time(), start, units = "secs") < seconds)
+    NULL
+}

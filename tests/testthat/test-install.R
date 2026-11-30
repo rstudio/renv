@@ -96,6 +96,56 @@ test_that("installation failure is well-reported", {
 
 })
 
+# https://github.com/rstudio/renv/issues/2497
+test_that("an after.install hook can be interrupted", {
+
+  skip_on_cran()
+  skip_on_os("windows")
+  skip_if(getRversion() < "3.5.0", "allowInterrupts() is not available")
+
+  renv_scope_tempdir()
+
+  library <- renv_scope_tempfile("renv-library-")
+  ensure_directory(library)
+  renv_scope_libpaths(library)
+
+  envir <- new.env(parent = emptyenv())
+  envir[["hello"]] <- function() {}
+
+  package <- "renv.hook.package"
+  suppressMessages(utils::package.skeleton(package, environment = envir))
+  unlink(file.path(package, "Read-and-delete-me"))
+  unlink(file.path(package, "man"), recursive = TRUE)
+
+  # the hook stands in for one that never returns, and the signal for the
+  # user pressing Ctrl-C while it runs
+  finished <- FALSE
+  hook <- function(package) {
+    tools::pskill(Sys.getpid(), tools::SIGINT)
+    renv_test_spin(0.3)
+    finished <<- TRUE
+  }
+
+  hooks <- list(after.install = hook)
+  renv_scope_options(renv.install.package.options = list(renv.hook.package = hooks))
+
+  # an interrupt that didn't reach the hook is still pending after the
+  # install; give R the chance to signal it in here, where it is caught
+  record <- list(Package = package, Path = package)
+  interrupted <- tryCatch(
+    {
+      renv_install_package_impl(record)
+      renv_test_spin(0.1)
+      FALSE
+    },
+    interrupt = function(cnd) TRUE
+  )
+
+  expect_true(interrupted)
+  expect_false(finished)
+
+})
+
 test_that("install forces update of dependencies as needed", {
 
   # TODO: this fails on CRAN presumedly because the wrong

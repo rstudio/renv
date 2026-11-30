@@ -413,14 +413,6 @@ test_that("a lock held by a running process is given longer, but not forever", {
 
 })
 
-# run R code for the given number of seconds; R checks its time limits as it
-# evaluates code
-renv_test_spin <- function(seconds) {
-  start <- Sys.time()
-  while (difftime(Sys.time(), start, units = "secs") < seconds)
-    NULL
-}
-
 # https://github.com/rstudio/renv/issues/2486
 test_that("a time limit that passes while a lock's owner is checked isn't lost", {
 
