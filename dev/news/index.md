@@ -2,6 +2,14 @@
 
 ## renv (development version)
 
+- The R processes renv starts to install packages, and to download them
+  in parallel, now do nothing until the R session that started them has
+  answered, and that session only listens to the processes it started.
+  If no install worker reaches the session within about ten seconds, as
+  happens when another program is using the port they were given, renv
+  now starts the workers again with another port, rather than failing
+  the install with “worker failed to start” after a minute.
+
 - The error from
   [`renv::install()`](https://rstudio.github.io/renv/dev/reference/install.md)
   now says why each package could not be installed; for example, the
