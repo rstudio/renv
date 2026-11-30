@@ -96,9 +96,10 @@ renv_socket_secret <- function() {
   if (!is.null(secret))
     return(secret)
 
-  # failing that, something which at least differs between sessions
-  seed <- sample.int(.Machine$integer.max, size = 1L)
-  text <- paste(Sys.time(), Sys.getpid(), tempfile(), seed)
+  # failing that, something which at least differs between sessions. no
+  # random number is drawn, as that would change the numbers the user's
+  # session produces next
+  text <- paste(as.numeric(Sys.time()), Sys.getpid(), tempfile())
   unname(renv_hash_text(text))
 
 }

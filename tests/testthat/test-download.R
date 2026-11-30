@@ -341,6 +341,52 @@ test_that("renv_download_parallel works with curl backend", {
 
 })
 
+test_that("renv_download_parallel downloads in this session when its helper isn't recognized", {
+
+  skip_on_cran()
+  skip_if(getRversion() < "4.0")
+  skip_if_not_installed("webfakes")
+  skip_if_not(nzchar(Sys.which("curl")))
+
+  version <- catch(renv_curl_version())
+  skip_if(inherits(version, "error") || version < "7.66.0",
+          "curl >= 7.66.0 required for --parallel")
+
+  app <- webfakes::new_app_process(webfakes::httpbin_app())
+
+  urls <- paste0(app$url(), "/bytes/", c(100, 200, 300))
+  names(urls) <- c("a", "b", "c")
+  destfiles <- vapply(names(urls), function(nm) {
+    tempfile(paste0("renv-parallel-fallback-", nm, "-"))
+  }, character(1L))
+  types <- rep("unknown", 3L)
+
+  # as when something other than the helper process answers the port
+  renv_scope_binding(
+    envir       = asNamespace("renv"),
+    symbol      = "renv_socket_hello",
+    replacement = function(...) NULL
+  )
+
+  finished <- character()
+  callback <- function(destfile, ...) {
+    finished <<- c(finished, destfile)
+  }
+
+  renv_scope_envvars(RENV_DOWNLOAD_METHOD = "curl")
+  ok <- renv_download_parallel(urls, destfiles, types, callback = callback)
+
+  expect_true(all(ok))
+  expect_equal(unname(file.size(destfiles)), c(100, 200, 300))
+
+  # each download was reported, by the command this session ran itself
+  expect_setequal(basename(finished), basename(destfiles))
+  expect_length(finished, 3L)
+
+  unlink(destfiles)
+
+})
+
 test_that("renv_download_parallel works with libcurl backend", {
 
   skip_on_cran()

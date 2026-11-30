@@ -2007,10 +2007,10 @@ renv_graph_install <- function(descriptions) {
     defer(close(server$socket))
     active <- list()
 
-    # whether a worker has reached 'server', and how many times it has been
-    # replaced by a server on another port because none had
+    # whether a worker has reached 'server', and whether 'server' has already
+    # replaced one on another port because none had
     reached <- FALSE
-    moves <- 0L
+    moved <- FALSE
 
     # worker scripts and data live in one directory, removed once installation
     # completes: on Windows, an exiting worker still holds its script open for
@@ -2254,10 +2254,12 @@ renv_graph_install <- function(descriptions) {
         # answering its port: listen on another port, and start those workers
         # again. the ones started before never hear from us, so they do
         # nothing (see renv_socket_client()); that includes a worker which
-        # was only slow to start, so being wrong about the port costs little
-        if (!reached && moves < 2L && any(waits > 10)) {
+        # was only slow to start, so being wrong about the port costs little.
+        # only once: two such ports in a row is far less likely than workers
+        # which are slow to start, and those gain nothing from starting again
+        if (!reached && !moved && any(waits > 10)) {
 
-          moves <- moves + 1L
+          moved <- TRUE
           dlog("graph", "no worker has connected on port %i; trying another", server$port)
 
           replacement <- renv_socket_server()

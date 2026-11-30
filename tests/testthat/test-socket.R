@@ -93,6 +93,23 @@ test_that("a server's secrets are unpredictable strings of a fixed length", {
 
 })
 
+test_that("a secret made without the system leaves the session's random numbers alone", {
+
+  renv_scope_binding(
+    envir       = asNamespace("renv"),
+    symbol      = "renv_socket_secret_system",
+    replacement = function() NULL
+  )
+
+  before <- get0(".Random.seed", envir = globalenv())
+  secrets <- c(renv_socket_secret(), renv_socket_secret())
+  expect_identical(get0(".Random.seed", envir = globalenv()), before)
+
+  expect_match(secrets, "^[0-9a-f]{32}$")
+  expect_false(secrets[[1L]] == secrets[[2L]])
+
+})
+
 test_that("a client does nothing until the server which started it answers", {
 
   skip_on_cran()
