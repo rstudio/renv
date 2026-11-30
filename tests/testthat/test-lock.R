@@ -410,6 +410,91 @@ test_that("a lock held by a running process is given longer, but not forever", {
 
 })
 
+# https://github.com/rstudio/renv/issues/2492
+test_that("a session can mark the locks it holds as still in use", {
+
+  skip_on_cran()
+
+  path <- renv_lock_path(renv_scope_tempfile("renv-lock-"))
+  renv_lock_acquire(path)
+  defer(renv_lock_release(path))
+
+  Sys.setFileTime(path, Sys.time() - 7200)
+  renv_lock_refresh()
+
+  age <- difftime(Sys.time(), file.mtime(path), units = "secs")
+  expect_lt(as.numeric(age), 60)
+
+  # another session decides that our lock was abandoned, and takes it; that
+  # lock isn't ours to keep alive
+  contents <- c(
+    sprintf("Host: %s", renv_platform_nodename()),
+    sprintf("Pid: %i", Sys.getpid() + 1L)
+  )
+  writeLines(contents, con = file.path(path, "owner"))
+
+  Sys.setFileTime(path, Sys.time() - 7200)
+  renv_lock_refresh()
+
+  age <- difftime(Sys.time(), file.mtime(path), units = "secs")
+  expect_gt(as.numeric(age), 3600)
+
+})
+
+# https://github.com/rstudio/renv/issues/2492
+test_that("installing packages keeps this session's locks from being taken over", {
+
+  skip_on_cran()
+
+  renv_tests_scope()
+
+  path <- renv_lock_path(renv_scope_tempfile("renv-lock-"))
+  renv_lock_acquire(path)
+  defer(renv_lock_release(path))
+
+  Sys.setFileTime(path, Sys.time() - 7200)
+  install("bread")
+
+  age <- difftime(Sys.time(), file.mtime(path), units = "secs")
+  expect_lt(as.numeric(age), 60)
+
+})
+
+# https://github.com/rstudio/renv/issues/2492
+test_that("a session that takes a lock from a running process says so", {
+
+  skip_on_cran()
+
+  renv_scope_options(renv.lock.timeout = 60L)
+
+  # the message is needed most where renv's other output is turned off
+  renv_scope_options(renv.verbose = FALSE)
+  renv_scope_caution(FALSE)
+
+  # stand in for another running process
+  pid <- Sys.getpid() + 1L
+  renv_scope_binding(
+    envir       = asNamespace("renv"),
+    symbol      = "renv_process_exists",
+    replacement = function(pid) TRUE
+  )
+
+  path <- renv_test_owned_lock(pid, age = 2 * 3600)
+  output <- capture.output(invisible(renv_lock_acquire(path)), type = "message")
+  renv_lock_release(path)
+
+  expect_match(output, basename(path), fixed = TRUE)
+  expect_match(output, sprintf("from process %i, which is still running.", pid), fixed = TRUE)
+
+  # a lock that was left behind is taken without comment
+  path <- renv_test_orphaned_lock()
+  output <- capture.output(invisible(renv_lock_acquire(path)), type = "message")
+  renv_lock_release(path)
+
+  expect_length(output, 0L)
+
+})
+
 test_that("a session waiting for a lock says who took it", {
 
   skip_on_cran()
