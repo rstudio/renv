@@ -14,6 +14,30 @@ test_that("renv_socket_accept times out when no client connects", {
 
 })
 
+test_that("renv_socket_server checks that connections to its port reach it", {
+
+  skip_on_cran()
+
+  server <- tryCatch(renv_socket_server(), error = skip)
+  defer(close(server$socket))
+
+  other <- tryCatch(renv_socket_server(), error = skip)
+  defer(close(other$socket))
+
+  expect_true(renv_socket_server_reachable(server$socket, server$port))
+
+  # a connection which another listener received, as happens when that
+  # listener has the same port at 127.0.0.1, doesn't count
+  expect_false(renv_socket_server_reachable(server$socket, other$port))
+
+  # and the check leaves nothing behind for the server's real clients
+  expect_error(
+    renv_socket_accept(server$socket, open = "rb", timeout = 1),
+    "timed out"
+  )
+
+})
+
 test_that("persistent socket connections detect results and worker death", {
 
   skip_on_cran()
