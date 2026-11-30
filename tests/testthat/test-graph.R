@@ -326,6 +326,50 @@ test_that("renv_graph_install installs cached packages while workers are busy", 
 
 })
 
+test_that("renv_graph_install moves to another port when no worker reaches it", {
+
+  skip_on_cran()
+  skip_if(getRversion() < "4.0")
+  renv_tests_scope()
+  renv_scope_options(renv.config.cache.enabled = FALSE)
+
+  # a listener which answers a port but isn't the install's server, as a
+  # program listening on that port at 127.0.0.1 alone would be
+  decoy <- tryCatch(renv_socket_server(), error = skip)
+  defer(close(decoy$socket))
+
+  # start the first worker with that port
+  servers <- list()
+  launch <- get("renv_graph_install_launch_socket", envir = asNamespace("renv"))
+  renv_scope_binding(
+    envir       = asNamespace("renv"),
+    symbol      = "renv_graph_install_launch_socket",
+    replacement = function(prepared, server, ...) {
+      servers[[length(servers) + 1L]] <<- server
+      if (length(servers) == 1L)
+        server$port <- decoy$port
+      launch(prepared, server, ...)
+    }
+  )
+
+  install("bread")
+  expect_true(renv_package_installed("bread"))
+
+  # the install's server was replaced by one on another port
+  expect_length(servers, 2L)
+  expect_false(servers[[1L]]$port == servers[[2L]]$port)
+
+  # the first worker announced itself to the listener it reached, and has
+  # done nothing since
+  conn <- renv_socket_accept(decoy$socket, open = "r+b", timeout = 5)
+  defer(close(conn))
+
+  hello <- renv_socket_hello(conn, servers[[1L]])
+  expect_identical(hello$package, "bread")
+  expect_false(socketSelect(list(conn), write = FALSE, timeout = 1))
+
+})
+
 test_that("renv_graph_install prepares a package once while it waits for a worker", {
 
   skip_on_cran()

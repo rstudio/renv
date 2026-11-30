@@ -519,14 +519,16 @@ test_that("binary workers preserve custom copy method closures and are reused", 
   ensure_directory(workdir)
   server <- renv_socket_server()
   defer(close(server$socket))
-  worker <- renv_graph_install_pool_launch("1", server$port, workdir)
+  worker <- renv_graph_install_pool_launch("1", server, workdir)
   defer(renv_graph_install_pool_close(worker))
   worker$conn <- renv_socket_accept(server$socket, open = "r+b", timeout = 30)
 
-  # the worker announces its id, and its pid so it can be terminated on timeout
-  hello <- unserialize(worker$conn)
+  # the worker announces its id, and its pid so it can be terminated on
+  # timeout, then waits to be welcomed
+  hello <- renv_socket_hello(worker$conn, server)
   expect_identical(hello$worker, "1")
   expect_true(is.integer(hello$pid) && hello$pid > 0L)
+  renv_socket_welcome(worker$conn, server)
 
   # the same worker serves successive requests; the fixture has nothing to
   # load, so don't load-test it yet
