@@ -338,6 +338,36 @@ test_that("a package copied into the cache stays in the library", {
 
 })
 
+test_that("a package already in the cache isn't copied there again", {
+
+  skip_on_cran()
+  renv_tests_scope()
+
+  cachepath <- renv_scope_tempfile("renv-cache-")
+  renv_scope_envvars(RENV_PATHS_CACHE = cachepath)
+  renv_scope_options(renv.config.cache.symlinks = FALSE)
+
+  init()
+  install("bread")
+
+  record <- renv_snapshot_description(package = "bread")
+  cache <- renv_cache_find(record)
+  file.create(file.path(cache, "sentinel"))
+
+  # another session that installed the same package finds it cached already
+  renv_scope_binding(
+    envir       = asNamespace("renv"),
+    symbol      = "renv_file_copy_dir_impl",
+    replacement = function(source, target) {
+      stop("unexpected copy into the cache")
+    }
+  )
+
+  expect_true(renv_cache_synchronize(record, linkable = FALSE))
+  expect_true(file.exists(file.path(cache, "sentinel")))
+
+})
+
 test_that("packages can be cached when the cache really is on another filesystem", {
 
   skip_on_cran()
