@@ -95,9 +95,12 @@ test_that("lock acquisition backs off, and remains interruptible", {
     "system2() lacks the timeout argument"
   )
 
-  # simulate a lock held by another process, which we'll never manage to acquire
+  # a lock held by this process, which the child will never manage to acquire.
+  # it has an owner record, as every lock a session meets in practice does;
+  # checking the owner is where the limit used to be lost (#2486)
   path <- renv_lock_path(renv_scope_tempfile())
   dir.create(path)
+  renv_lock_owner_write(path)
 
   result <- renv_scope_tempfile(fileext = ".rds")
   limit <- 2
@@ -407,6 +410,71 @@ test_that("a lock held by a running process is given longer, but not forever", {
   # old enough that the process with the owner's id needn't be the owner (#2479)
   path <- renv_test_owned_lock(pid, age = 2 * 3600)
   expect_true(renv_lock_orphaned(path))
+
+})
+
+# run R code for the given number of seconds; R checks its time limits as it
+# evaluates code
+renv_test_spin <- function(seconds) {
+  start <- Sys.time()
+  while (difftime(Sys.time(), start, units = "secs") < seconds)
+    NULL
+}
+
+# https://github.com/rstudio/renv/issues/2486
+test_that("a time limit that passes while a lock's owner is checked isn't lost", {
+
+  skip_on_cran()
+  skip_if(getRversion() < "3.5.0", "suspendInterrupts() is not available")
+
+  renv_scope_options(renv.lock.timeout = 60L)
+  path <- renv_test_owned_lock(Sys.getpid() + 1L, age = 0)
+  defer(setTimeLimit())
+
+  # R's JIT compiler discards an error raised while it compiles a function, so
+  # a limit that passes just then is lost whatever renv does
+  jit <- compiler::enableJIT(0L)
+  defer(compiler::enableJIT(jit))
+
+  # the limit passes while the owner record is read
+  local({
+
+    renv_scope_binding(
+      envir       = asNamespace("renv"),
+      symbol      = "renv_properties_read",
+      replacement = function(...) {
+        setTimeLimit(elapsed = 0.1)
+        renv_test_spin(0.3)
+        list()
+      }
+    )
+
+    expect_error({
+      renv_lock_orphaned(path)
+      renv_test_spin(0.3)
+    })
+
+  })
+
+  # and while the process that owns the lock is looked up
+  local({
+
+    renv_scope_binding(
+      envir       = asNamespace("renv"),
+      symbol      = "renv_process_exists",
+      replacement = function(pid) {
+        setTimeLimit(elapsed = 0.1)
+        renv_test_spin(0.3)
+        TRUE
+      }
+    )
+
+    expect_error({
+      renv_lock_orphaned(path)
+      renv_test_spin(0.3)
+    })
+
+  })
 
 })
 
