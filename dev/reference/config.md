@@ -526,10 +526,16 @@ Most of these locks are held only briefly. Two are held for longer:
 - The lock taken when the `locking.enabled` configuration option is set,
   which is held for as long as a function such as
   [`renv::restore()`](https://rstudio.github.io/renv/dev/reference/restore.md)
-  runs. Another session can take over that lock while it is still in
-  use: after an hour if it is on the same machine, and after a minute if
-  it is on another machine sharing the project. If that could happen in
-  your setup, raise the `renv.lock.timeout` option.
+  runs. While renv installs packages, it keeps marking the locks it
+  holds as in use, so they aren't treated as abandoned. It doesn't do
+  that during other work, such as downloading packages or taking a
+  snapshot, or while pak installs packages (the `pak.enabled`
+  configuration option). If that work takes long enough, another session
+  can take over the lock while it is still in use: after an hour if it
+  is on the same machine, and after a minute if it is on another machine
+  sharing the project. A session that takes a lock from a process still
+  running on the same machine prints a message saying so. If this could
+  happen in your setup, raise the `renv.lock.timeout` option.
 
 ## Project-local settings
 

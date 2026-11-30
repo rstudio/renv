@@ -38,8 +38,15 @@
   running process on the same machine was never treated as abandoned.
   Such a lock is now treated as abandoned once it is an hour old (60
   times the `renv.lock.timeout` option), and a lock that records the
-  waiting session’s own process id is given no extra time.
-  ([\#2479](https://github.com/rstudio/renv/issues/2479))
+  waiting session’s own process id is given no extra time. While renv
+  installs packages (but not while pak does, with the `pak.enabled`
+  option), it keeps marking the locks it holds as in use, so that a long
+  [`renv::restore()`](https://rstudio.github.io/renv/dev/reference/restore.md)
+  doesn’t lose the project lock (the `locking.enabled` option). A
+  session that takes a lock from a process that is still running prints
+  a message saying so.
+  ([\#2479](https://github.com/rstudio/renv/issues/2479),
+  [\#2492](https://github.com/rstudio/renv/issues/2492))
 
 - Fixed an issue where two R sessions waiting on the same abandoned lock
   could both take it over. One could remove the lock the other had just
