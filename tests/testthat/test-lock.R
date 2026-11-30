@@ -452,8 +452,9 @@ test_that("installing packages keeps this session's locks from being taken over"
   renv_lock_acquire(path)
   defer(renv_lock_release(path))
 
+  # rebuild, so that the package is installed by a worker whatever the cache has
   Sys.setFileTime(path, Sys.time() - 7200)
-  install("bread")
+  install("bread", rebuild = TRUE)
 
   age <- difftime(Sys.time(), file.mtime(path), units = "secs")
   expect_lt(as.numeric(age), 60)
@@ -488,6 +489,16 @@ test_that("a session that takes a lock from a running process says so", {
 
   # a lock that was left behind is taken without comment
   path <- renv_test_orphaned_lock()
+  output <- capture.output(invisible(renv_lock_acquire(path)), type = "message")
+  renv_lock_release(path)
+
+  expect_length(output, 0L)
+
+  # as is one whose owner record was only partly written
+  path <- renv_test_orphaned_lock()
+  writeLines(sprintf("Host: %s", renv_platform_nodename()), con = file.path(path, "owner"))
+  Sys.setFileTime(path, Sys.time() - 3600)
+
   output <- capture.output(invisible(renv_lock_acquire(path)), type = "message")
   renv_lock_release(path)
 

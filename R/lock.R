@@ -256,7 +256,7 @@ renv_lock_owner_read <- function(path) {
 
   host <- props[["Host"]]
   pid <- suppressWarnings(as.integer(props[["Pid"]]))
-  if (is.null(host) || is.na(pid))
+  if (is.null(host) || length(pid) != 1L || is.na(pid))
     return(NULL)
 
   list(host = host, pid = pid)
