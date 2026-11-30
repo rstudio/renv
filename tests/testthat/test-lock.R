@@ -495,6 +495,36 @@ test_that("a lock can be written to by whoever can write to its directory", {
 
 })
 
+test_that("a lock's owner can be read by whoever can read its directory", {
+
+  skip_on_cran()
+  skip_on_os("windows")
+
+  # with this umask, a file is created readable only by its owner; another
+  # user couldn't then tell that the lock's owner is still running
+  renv_scope_umask("077")
+
+  shared <- renv_scope_tempfile("renv-shared-")
+  dir.create(shared)
+  Sys.chmod(shared, mode = "0777", use_umask = FALSE)
+
+  path <- renv_lock_path(file.path(shared, "lock"))
+  renv_lock_acquire(path)
+  expect_equal(format(file.mode(file.path(path, "owner"))), "644")
+  renv_lock_release(path)
+
+  # and the owner of a lock in a directory that isn't shared stays private
+  private <- renv_scope_tempfile("renv-private-")
+  dir.create(private)
+  Sys.chmod(private, mode = "0700", use_umask = FALSE)
+
+  path <- renv_lock_path(file.path(private, "lock"))
+  renv_lock_acquire(path)
+  expect_equal(format(file.mode(file.path(path, "owner"))), "600")
+  renv_lock_release(path)
+
+})
+
 test_that("a lock recording this process as its owner falls back to the timeout", {
 
   skip_on_cran()

@@ -216,6 +216,13 @@ renv_lock_owner_write <- function(path) {
   owner <- file.path(path, "owner")
   catchall(writeLines(contents, con = owner))
 
+  # whoever can read the lock has to be able to read this record: a session
+  # that can't would take the lock for abandoned while its owner is still
+  # running. the umask alone decides that otherwise (077 hides it from
+  # every other user)
+  mode <- file.mode(path) & as.octmode("644")
+  catchall(Sys.chmod(owner, mode = mode, use_umask = FALSE))
+
 }
 
 renv_lock_owner_read <- function(path) {
