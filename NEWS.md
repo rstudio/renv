@@ -4,6 +4,10 @@
   while renv waited for a lock held by another R session, so that the wait
   went on past the limit. (#2486)
 
+* Fixed an issue where a long-running R session could keep using the copy
+  of an index entry it had in memory, e.g. the available packages it had
+  read earlier, after another R session had updated that entry. (#2491)
+
 * renv no longer runs a watchdog: a separate R process that kept an R
   session's locks marked as in use, and removed them if the session exited
   unexpectedly. On macOS and Linux, one usually ran beside each R session
@@ -31,7 +35,11 @@
   same machine was never treated as abandoned. Such a lock is now treated as
   abandoned once it is an hour old (60 times the `renv.lock.timeout` option),
   and a lock that records the waiting session's own process id is given no
-  extra time. (#2479)
+  extra time. While renv installs packages (but not while pak does, with the
+  `pak.enabled` option), it keeps marking the locks it holds as in use, so
+  that a long `renv::restore()` doesn't lose the project lock (the
+  `locking.enabled` option). A session that takes a lock from a process that
+  is still running prints a message saying so. (#2479, #2492)
 
 * Fixed an issue where two R sessions waiting on the same abandoned lock could
   both take it over. One could remove the lock the other had just created, so

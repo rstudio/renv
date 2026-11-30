@@ -125,10 +125,11 @@ renv_index_get <- function(root, scope, index, key, now, limit) {
   if (renv_index_expired(entry, now, limit))
     return(NULL)
 
-  # check for in-memory cached value
-  value <- the$index[[scope]][[key]]
-  if (!is.null(value))
-    return(value)
+  # check for in-memory cached value; it stands for the data file it was
+  # read from, and another session may have replaced the entry since (#2491)
+  cached <- the$index[[scope]][[key]]
+  if (identical(cached$data, entry$data))
+    return(cached$value)
 
   # otherwise, try to read from disk
   data <- file.path(root, entry$data)
@@ -143,7 +144,7 @@ renv_index_get <- function(root, scope, index, key, now, limit) {
     the$index[[scope]] %||%
     new.env(parent = emptyenv())
 
-  the$index[[scope]][[key]] <- value
+  the$index[[scope]][[key]] <- list(data = entry$data, value = value)
 
   # return value
   value
