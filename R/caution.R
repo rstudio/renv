@@ -1,8 +1,15 @@
 
 caution <- function(fmt = "", ..., con = stdout()) {
+  if (is.null(fmt))
+    return(invisible())
+
+  # as with writef(), output that is turned off goes to the debug log
   enabled <- getOption("renv.caution.verbose", default = TRUE)
-  if (!is.null(fmt) && enabled)
-    writeLines(sprintf(fmt, ...), con = con)
+  if (!enabled)
+    return(invisible(dlog("output", fmt, ...)))
+
+  writeLines(sprintf(fmt, ...), con = con)
+
 }
 
 bulletin <- function(preamble = NULL,
