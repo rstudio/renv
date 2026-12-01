@@ -1,5 +1,10 @@
 
-renv_graph_init <- function(remotes, records = list(), project = NULL, scope = parent.frame()) {
+renv_graph_init <- function(remotes,
+                            records = list(),
+                            project = NULL,
+                            excluded = NULL,
+                            scope = parent.frame())
+{
 
   # set up the repository environment (repos, PPM transform, user agent) before
   # resolving descriptions; otherwise resolution queries the un-transformed
@@ -51,12 +56,13 @@ renv_graph_init <- function(remotes, records = list(), project = NULL, scope = p
   queue <- list()
   for (remote in remotes) {
     deps <- renv_graph_resolve(
-      remote  = remote,
-      envir   = envir,
-      sources = sources,
-      records = records,
-      fields  = fields,
-      pinned  = fixed
+      remote   = remote,
+      envir    = envir,
+      sources  = sources,
+      records  = records,
+      fields   = fields,
+      pinned   = fixed,
+      excluded = excluded
     )
     queue <- c(queue, as.list(deps))
   }
@@ -79,7 +85,14 @@ renv_graph_init <- function(remotes, records = list(), project = NULL, scope = p
   while (idx <= length(queue)) {
     remote <- queue[[idx]]
     idx <- idx + 1L
-    deps <- renv_graph_resolve(remote, envir, sources, records = records, pinned = fixed)
+    deps <- renv_graph_resolve(
+      remote   = remote,
+      envir    = envir,
+      sources  = sources,
+      records  = records,
+      pinned   = fixed,
+      excluded = excluded
+    )
     queue <- c(queue, as.list(deps))
   }
 
@@ -144,7 +157,8 @@ renv_graph_resolve <- function(remote,
                                records = NULL,
                                fields = NULL,
                                override = FALSE,
-                               pinned = character())
+                               pinned = character(),
+                               excluded = NULL)
 {
   # a package's Remotes shouldn't replace a record pinned by the caller, e.g.
   # a lockfile record during restore(), a project-level Remotes entry, or an
@@ -279,7 +293,7 @@ renv_graph_resolve <- function(remote,
   assign(package, desc, envir = envir)
 
   # return dependencies for the caller to enqueue
-  deps <- renv_graph_deps(desc, fields = fields)
+  deps <- renv_graph_deps(desc, fields = fields, excluded = excluded)
 
   # Register Remotes as sources for later dependency lookups, including
   # indirect dependencies. Only packages already selected for installation
@@ -294,7 +308,8 @@ renv_graph_resolve <- function(remote,
         sources  = sources,
         records  = records,
         override = TRUE,
-        pinned   = pinned
+        pinned   = pinned,
+        excluded = excluded
       ))
       if (!inherits(rdeps, "error"))
         deps <- c(deps, rdeps)
@@ -896,14 +911,27 @@ renv_graph_deps_expand <- function(deps, external) {
 
 }
 
-renv_graph_deps <- function(desc, fields = NULL) {
+renv_graph_deps <- function(desc, fields = NULL, excluded = NULL) {
 
-  fields <- fields %||% c("Depends", "Imports", "LinkingTo")
+  strong <- c("Depends", "Imports", "LinkingTo")
+  fields <- fields %||% strong
 
   deps <- character()
   for (field in fields) {
     value <- renv_description_parse_field(desc[[field]])
     deps <- c(deps, value$Package)
+  }
+
+  # a package can't be installed without its strong dependencies, so only
+  # other dependencies can be left out on request (#1872). check the strong
+  # fields even when they weren't selected, as with dependencies = "Suggests"
+  if (length(excluded)) {
+    required <- character()
+    for (field in strong) {
+      value <- renv_description_parse_field(desc[[field]])
+      required <- c(required, value$Package)
+    }
+    deps <- setdiff(deps, setdiff(excluded, required))
   }
 
   # exclude base packages (R, utils, methods, etc.)

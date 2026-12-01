@@ -1119,7 +1119,6 @@ test_that("crandb is not used to check the release of Bioconductor packages", {
 
   local_mocked_bindings(
     renv_bioconductor_enabled = function(...) TRUE,
-    renv_bioconductor_manager = function() "BiocManager",
     renv_bioconductor_repos   = function(...) getOption("repos")
   )
 

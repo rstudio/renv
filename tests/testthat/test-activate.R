@@ -68,3 +68,72 @@ test_that("the generated activate.R has no trailing whitespace", {
   expect_false(any(grepl("[ \t]+$", contents)))
 
 })
+
+test_that("a disabled autoloader does not source the profile R is running", {
+
+  skip_on_cran()
+
+  project <- renv_tests_scope()
+  renv_infrastructure_write_activate(project, version = "1.0.0")
+
+  # R reads this file in place of the project profile, as it is named by
+  # R_PROFILE_USER; pre-commit activates the environment for R hooks this way
+  profile <- renv_test_code({
+    writeLines("profile sourced")
+    source("renv/activate.R")
+  })
+
+  renv_scope_envvars(
+    R_PROFILE_USER = profile,
+    RENV_CONFIG_AUTOLOADER_ENABLED = "FALSE",
+    RENV_CONFIG_USER_PROFILE = NULL
+  )
+
+  # skip environ files, as one can set R_PROFILE_USER and so replace the
+  # profile under test; the one callr writes for rcmdcheck does, and on
+  # Windows it is still in effect for sessions started from the tests
+  code <- renv_shell_quote("writeLines('session started')")
+  output <- renv_system_exec(
+    command = R(),
+    args    = c("--no-environ", "-s", "-e", code),
+    action  = "starting R with the autoloader disabled"
+  )
+
+  expect_equal(output, c("profile sourced", "session started"))
+
+})
+
+test_that("a disabled autoloader sources the user profile", {
+
+  skip_on_cran()
+  skip_on_os("windows")
+
+  project <- renv_tests_scope()
+  renv_infrastructure_write_activate(project, version = "1.0.0")
+  writeLines("source('renv/activate.R')", con = ".Rprofile")
+
+  home <- renv_scope_tempfile("renv-home-")
+  ensure_directory(home)
+  writeLines(
+    "writeLines('user profile sourced')",
+    con = file.path(home, ".Rprofile")
+  )
+
+  renv_scope_envvars(
+    HOME = home,
+    R_PROFILE_USER = NULL,
+    RENV_CONFIG_AUTOLOADER_ENABLED = "FALSE",
+    RENV_CONFIG_USER_PROFILE = NULL
+  )
+
+  # skip environ files, as one can set R_PROFILE_USER
+  code <- renv_shell_quote("writeLines('session started')")
+  output <- renv_system_exec(
+    command = R(),
+    args    = c("--no-environ", "-s", "-e", code),
+    action  = "starting R with the autoloader disabled"
+  )
+
+  expect_equal(output, c("user profile sourced", "session started"))
+
+})

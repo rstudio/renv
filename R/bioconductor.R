@@ -1,11 +1,4 @@
 
-renv_bioconductor_manager <- function() {
-  if (getRversion() >= "3.5.0")
-    "BiocManager"
-  else
-    "BiocInstaller"
-}
-
 # whether Bioconductor integration is enabled for this project; when disabled,
 # renv will not infer a Bioconductor source, activate Bioconductor repositories,
 # or write a Bioconductor entry into the lockfile
@@ -149,14 +142,6 @@ renv_bioconductor_validate <- function(version, prompt = interactive()) {
 renv_bioconductor_init <- function(library = NULL, lockfile = NULL) {
   renv_scope_options(renv.verbose = FALSE)
 
-  if (identical(renv_bioconductor_manager(), "BiocManager"))
-    renv_bioconductor_init_biocmanager(library, lockfile)
-  else
-    renv_bioconductor_init_biocinstaller(library)
-}
-
-renv_bioconductor_init_biocmanager <- function(library = NULL, lockfile = NULL) {
-
   library <- library %||% renv_libpaths_active()
   if (renv_package_installed("BiocManager", lib.loc = library))
     return(TRUE)
@@ -182,23 +167,6 @@ renv_bioconductor_init_biocmanager <- function(library = NULL, lockfile = NULL) 
 
 }
 
-renv_bioconductor_init_biocinstaller <- function(library = NULL) {
-
-  library <- library %||% renv_libpaths_active()
-  if (renv_package_installed("BiocInstaller", lib.loc = library))
-    return(TRUE)
-
-  url <- "https://bioconductor.org/biocLite.R"
-  destfile <- renv_scope_tempfile("renv-bioclite-", fileext = ".R")
-  download(url, destfile = destfile, quiet = TRUE)
-
-  ensure_directory(library)
-  renv_scope_libpaths(library)
-  source(destfile)
-  TRUE
-
-}
-
 renv_bioconductor_version <- function(project, refresh = FALSE) {
 
   # check and see if we have an override via option
@@ -218,23 +186,14 @@ renv_bioconductor_version <- function(project, refresh = FALSE) {
   if (renv_package_available("BiocVersion"))
     return(format(packageVersion("BiocVersion")[1, 1:2]))
 
-  # make sure the required bioc package is available
+  # make sure BiocManager is available
   renv_bioconductor_init()
 
-  # otherwise, infer the Bioconductor version from installed packages
-  case(
-
-    renv_package_available("BiocManager") ~ {
-      BiocManager <- renv_scope_biocmanager()
-      format(BiocManager$version())
-    },
-
-    renv_package_available("BiocVersion") ~ {
-      BiocInstaller <- renv_namespace_load("BiocInstaller")
-      format(BiocInstaller$biocVersion())
-    }
-
-  )
+  # otherwise, ask BiocManager
+  if (renv_package_available("BiocManager")) {
+    BiocManager <- renv_scope_biocmanager()
+    format(BiocManager$version())
+  }
 
 }
 
@@ -282,7 +241,7 @@ renv_bioconductor_repos <- function(project = NULL, version = NULL) {
   if (!is.null(repos))
     return(repos)
 
-  # make sure the required bioc package is available
+  # make sure BiocManager is available
   renv_bioconductor_init()
 
   # read Bioconductor version (normally set during restore)
@@ -291,11 +250,8 @@ renv_bioconductor_repos <- function(project = NULL, version = NULL) {
   # get current repositories
   repos <- getOption("repos")
 
-  # read Bioconductor repositories (prefer BiocInstaller for older R)
-  biocrepos <- if (identical(renv_bioconductor_manager(), "BiocManager"))
-    renv_bioconductor_repos_biocmanager(version)
-  else
-    renv_bioconductor_repos_biocinstaller(version)
+  # read Bioconductor repositories
+  biocrepos <- renv_bioconductor_repos_biocmanager(version)
 
   # overlay new repos on old repos (this helps preserve ordering)
   # https://github.com/rstudio/renv/issues/2128
@@ -316,12 +272,6 @@ renv_bioconductor_repos_biocmanager <- function(version) {
     }
   )
 
-}
-
-renv_bioconductor_repos_biocinstaller <- function(version) {
-  BiocInstaller <- asNamespace("BiocInstaller")
-  version <- version %||% BiocInstaller$biocVersion()
-  BiocInstaller$biocinstallRepos(version = version)
 }
 
 renv_bioconductor_required <- function(records) {
