@@ -1,5 +1,11 @@
 # renv (development version)
 
+* Fixed an issue where `renv::snapshot()` reported the packages suggested
+  by installed packages as "required packages [that] are not installed",
+  and checked the version requirements those packages put on their
+  suggested packages, in projects where the `package.dependency.fields`
+  setting includes `Suggests`. (#2096)
+
 * `renv::dependencies()` gains a `follow` argument. With `follow = TRUE`,
   renv also scans the files that the scanned files read with `source()` or
   import as modules with `box::use()`, and the files that those read in
