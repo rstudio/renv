@@ -239,6 +239,12 @@ test_that("init() uses PPM by default in Positron", {
   repos <- renv_init_repos()
   expect_equal(repos[["CRAN"]], "https://cran.example.org/")
 
+  # the same mirror set by the user has no attribute
+  renv_scope_options(repos = c(CRAN = "https://cran.rstudio.com/"))
+
+  repos <- renv_init_repos()
+  expect_equal(repos[["CRAN"]], "https://cran.rstudio.com/")
+
 })
 
 test_that("a project can be initialized without loading it", {

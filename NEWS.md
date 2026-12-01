@@ -1,9 +1,9 @@
 # renv (development version)
 
 * `renv::init()` now uses Posit Public Package Manager by default in
-  Positron, as it does in RStudio and in a plain R session, when no package
-  repository has been chosen. Repositories set in Positron's settings, or
-  with `options(repos = ...)`, are used as-is. (#1963)
+  Positron when the session has the CRAN mirror Positron sets by default,
+  as it already does in RStudio. Other repositories set in Positron's
+  settings, and any set with `options(repos = ...)`, are used as-is. (#1963)
 
 * The R processes renv starts to install packages, and to download them in
   parallel, now do nothing until the R session that started them has
