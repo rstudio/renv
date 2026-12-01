@@ -213,7 +213,7 @@ renv_pak_update <- function(project, library, prompt) {
   )
 
   renv_pak_cache_synchronize(result, project = project)
-  result
+  invisible(result)
 
 }
 
@@ -366,7 +366,7 @@ renv_pak_install <- function(packages,
   )
 
   renv_pak_cache_synchronize(result, project = project)
-  result
+  invisible(result)
 
 }
 
