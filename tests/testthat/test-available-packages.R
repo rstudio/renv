@@ -338,6 +338,78 @@ test_that("a crandb response that can't be parsed isn't memoized", {
 
 })
 
+# https://github.com/rstudio/renv/issues/2455
+test_that("crandb isn't queried again once it can't be reached", {
+
+  renv_scope_binding(the, "crandb_unreachable", FALSE)
+
+  # crandb answers one request, and then every request times out, as curl
+  # reports it
+  urls <- character()
+  local_mocked_bindings(download = function(url, destfile, ...) {
+
+    urls <<- c(urls, url)
+    if (length(urls) > 1L)
+      renv_download_error(url, "error code %i", 28L, method = "curl", status = 28L)
+
+    renv_json_write(list(versions = list("1.0.0" = list())), file = destfile)
+    invisible(destfile)
+
+  })
+
+  history <- renv_available_packages_crandb_query("renv.test.crandb.unreachable.cached")
+  expect_named(history$versions, "1.0.0")
+
+  expect_warning(
+    expect_null(renv_available_packages_crandb_query("renv.test.crandb.unreachable.a")),
+    "crandb.r-pkg.org could not be reached",
+    fixed = TRUE
+  )
+
+  # later lookups, for any package, make no request and say nothing more
+  expect_silent(
+    expect_null(renv_available_packages_crandb_query("renv.test.crandb.unreachable.b"))
+  )
+  expect_error(
+    renv_graph_description_crandb("renv.test.crandb.unreachable.c", "1.0.0"),
+    "could not retrieve crandb history"
+  )
+
+  # nor is crandb asked about a version missing from a history it did provide
+  expect_error(
+    renv_graph_description_crandb("renv.test.crandb.unreachable.cached", "2.0.0"),
+    "crandb could not be reached"
+  )
+
+  expect_identical(
+    urls,
+    sprintf("https://crandb.r-pkg.org/renv.test.crandb.unreachable.%s/all", c("cached", "a"))
+  )
+
+})
+
+test_that("crandb is still queried after it has no record of a package", {
+
+  renv_scope_binding(the, "crandb_unreachable", FALSE)
+
+  # crandb answers each request with an error, as it does for packages which
+  # aren't on CRAN; curl reports those with exit code 22, or 56 in curl 8.7.1
+  urls <- character()
+  codes <- c(22L, 56L, 22L)
+  local_mocked_bindings(download = function(url, destfile, ...) {
+    urls <<- c(urls, url)
+    code <- codes[[length(urls)]]
+    renv_download_error(url, "error code %i", code, method = "curl", status = code)
+  })
+
+  packages <- sprintf("renv.test.crandb.missing.%s", c("a", "b", "c"))
+  for (package in packages)
+    expect_silent(expect_null(renv_available_packages_crandb_query(package)))
+
+  expect_identical(urls, sprintf("https://crandb.r-pkg.org/%s/all", packages))
+
+})
+
 test_that("crandb returns newest compatible version", {
   skip_on_cran()
   skip_if_offline()
