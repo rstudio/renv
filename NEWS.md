@@ -1,5 +1,11 @@
 # renv (development version)
 
+* `renv::dependencies()` gains a `follow` argument. With `follow = TRUE`,
+  renv also scans the files that the scanned files read with `source()` or
+  import as modules with `box::use()`, and the files that those read in
+  turn. This is useful when scanning only some of a project's files; for
+  example, to find the packages needed to render a single document. (#2320)
+
 * `renv::init()` now uses Posit Public Package Manager by default in
   Positron when the session has the CRAN mirror Positron sets by default,
   as it already does in RStudio. Other repositories set in Positron's

@@ -1549,3 +1549,132 @@ test_that("an error while scanning a file is reported as a problem", {
   expect_no_warning(dependencies("script.R", errors = "ignored"))
 
 })
+
+# https://github.com/rstudio/renv/issues/2320
+test_that("dependencies(follow = TRUE) scans the files a document reads", {
+
+  renv_tests_scope()
+  dir.create("R")
+
+  document <- heredoc('
+    ```{r}
+    box::use(R/module[get_hi])
+    source("R/utils.R")
+    get_hi()
+    ```
+  ')
+  writeLines(document, con = "report.qmd")
+
+  module <- heredoc('
+    box::use(A[a], helper = ./helper)
+  ')
+  writeLines(module, con = "R/module.R")
+
+  # this module and the one above import each other
+  helper <- heredoc('
+    box::use(B)
+    box::use(../R/module)
+  ')
+  writeLines(helper, con = "R/helper.R")
+
+  writeLines("library(C)", con = "R/utils.R")
+  writeLines("library(D)", con = "R/unused.R")
+
+  deps <- dependencies("report.qmd")
+  expect_setequal(deps$Package, c("box", "rmarkdown"))
+
+  deps <- dependencies("report.qmd", follow = TRUE)
+  expect_setequal(deps$Package, c("A", "B", "C", "box", "rmarkdown"))
+
+  sources <- unique(basename(deps$Source[deps$Package %in% c("A", "B", "C")]))
+  expect_setequal(sources, c("module.R", "helper.R", "utils.R"))
+
+})
+
+# https://github.com/rstudio/renv/issues/2320
+test_that("followed files are looked for beside the file and in the project", {
+
+  renv_tests_scope()
+  dir.create("R")
+  dir.create("chapters")
+
+  chapter <- heredoc('
+    box::use(R/module)
+    source("local.inc")
+    source("R/utils.R")
+    source(here::here("R", "here.R"))
+  ')
+  writeLines(chapter, con = "chapters/chapter.R")
+
+  writeLines("library(A)", con = "R/module.R")
+  writeLines("library(B)", con = "chapters/local.inc")
+  writeLines("library(C)", con = "R/utils.R")
+  writeLines("library(D)", con = "R/here.R")
+
+  deps <- dependencies("chapters/chapter.R", follow = TRUE)
+  expect_setequal(deps$Package, c("A", "B", "C", "D", "box", "here"))
+
+  # 'local.inc' is listed when its directory is scanned, but only scanned
+  # because the chapter reads it
+  deps <- dependencies("chapters", follow = TRUE, quiet = TRUE)
+  expect_setequal(deps$Package, c("A", "B", "C", "D", "box", "here"))
+
+})
+
+# https://github.com/rstudio/renv/issues/2320
+test_that("followed box modules are looked for in the box search path", {
+
+  renv_tests_scope()
+  dir.create("modules/tools/plots", recursive = TRUE)
+
+  writeLines("box::use(tools/plots, tools/tables)", con = "script.R")
+  writeLines("library(A)", con = "modules/tools/plots/__init__.r")
+
+  # '.' is the module in the importing file's directory
+  writeLines(c("library(B)", "box::use(tools = .)"), con = "modules/tools/tables.R")
+  writeLines("library(C)", con = "modules/tools/__init__.R")
+
+  renv_scope_envvars(R_BOX_PATH = NULL)
+  renv_scope_options(box.path = file.path(getwd(), "modules"))
+  deps <- dependencies("script.R", follow = TRUE)
+  expect_setequal(deps$Package, c("A", "B", "C", "box"))
+
+  renv_scope_options(box.path = NULL)
+  renv_scope_envvars(R_BOX_PATH = file.path(getwd(), "modules"))
+  deps <- dependencies("script.R", follow = TRUE)
+  expect_setequal(deps$Package, c("A", "B", "C", "box"))
+
+})
+
+# https://github.com/rstudio/renv/issues/2320
+test_that("files that can't be followed are reported as problems", {
+
+  renv_tests_scope()
+  renv_scope_caution(FALSE)
+
+  code <- heredoc('
+    library(A)
+    source("missing.R")
+    box::use(./absent)
+    source(path)
+    source("https://example.com/script.R")
+  ')
+  writeLines(code, con = "script.R")
+
+  problems <- NULL
+  deps <- withCallingHandlers(
+    dependencies("script.R", follow = TRUE, errors = "reported"),
+    renv.dependencies.problems = function(cnd) problems <<- cnd$data
+  )
+
+  expect_setequal(deps$Package, c("A", "box"))
+  expect_length(problems, 2L)
+  expect_equal(unique(basename(map_chr(problems, `[[`, "file"))), "script.R")
+
+  messages <- map_chr(problems, function(problem) conditionMessage(problem$error))
+  expect_match(messages[[1L]], "missing.R", fixed = TRUE)
+  expect_match(messages[[2L]], "absent", fixed = TRUE)
+
+  expect_no_warning(dependencies("script.R", errors = "fatal"))
+
+})
