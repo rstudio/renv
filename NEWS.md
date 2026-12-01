@@ -3,6 +3,13 @@
 * renv no longer supports BiocInstaller, the package used to install
   Bioconductor packages with R versions older than 3.5.0. (#1492)
 
+* Fixed an issue where R failed to start with "evaluation nested too deeply"
+  when the renv autoloader was disabled and `R_PROFILE_USER` named a profile
+  that itself sources `renv/activate.R`, as the profile pre-commit uses for
+  R hooks does. With the autoloader disabled, `renv/activate.R` now sources
+  `~/.Rprofile` only when `R_PROFILE_USER` is unset, since R has otherwise
+  already read the profile it names. (#2522)
+
 * `renv::restore()` now reports when the lockfile was generated with a
   different version of R than the one in use, as `renv::load()` and
   `renv::status()` already did. The report is repeated when packages fail

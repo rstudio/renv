@@ -65,9 +65,12 @@ local({
   if (!enabled) {
 
     # if we're not enabled, we might still need to manually load
-    # the user profile here
-    profile <- Sys.getenv("R_PROFILE_USER", unset = "~/.Rprofile")
-    if (file.exists(profile)) {
+    # the user profile here, as R reads the project profile in its place.
+    # when R_PROFILE_USER is set, R reads that file and not the project
+    # profile, so sourcing it here would run it a second time
+    profile <- "~/.Rprofile"
+    override <- Sys.getenv("R_PROFILE_USER", unset = NA)
+    if (is.na(override) && file.exists(profile)) {
       cfg <- Sys.getenv("RENV_CONFIG_USER_PROFILE", unset = "TRUE")
       if (tolower(cfg) %in% c("true", "t", "1"))
         sys.source(profile, envir = globalenv())
