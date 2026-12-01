@@ -473,15 +473,15 @@ renv_pak_restore_cache <- function(records, packages, prompt, project) {
 
     caches[[package]] <- cache
 
-    # pak installs the dependencies of the packages it installs, but it isn't
-    # asked for this one, whose dependencies needn't be among 'packages'.
-    # a dependency the lockfile doesn't record is left to pak to find, if it
-    # isn't installed already
+    # pak isn't asked for this package, so it won't install the dependencies
+    # which aren't among 'packages'. as pak would, install those which are
+    # missing, and leave those which are installed alone. a dependency the
+    # lockfile doesn't record is left to pak to find
     deps <- renv_graph_deps(renv_description_read(cache))
-    queue <- c(queue, intersect(deps, names(records)))
-
-    unrecorded <- setdiff(deps, c(names(records), unknown))
-    unknown <- c(unknown, unrecorded[!map_lgl(unrecorded, renv_package_installed)])
+    deps <- setdiff(deps, c(packages, "renv", "pak"))
+    missing <- deps[!map_lgl(deps, renv_package_installed)]
+    queue <- c(queue, intersect(missing, names(records)))
+    unknown <- union(unknown, setdiff(missing, names(records)))
 
     # the library may have this cache entry already, as a link to it or
     # (without symlinks) as a copy, which shouldn't be made again each time

@@ -950,6 +950,21 @@ test_that("restore() installs the dependencies of a cached package with pak (#18
   quietly(restore(packages = c("renv", "pak", "bread")))
   expect_equal(list.files(library), "bread")
 
+  # a dependency which is installed, but wasn't asked for, is left alone
+  unlink(list.files(library, full.names = TRUE))
+  local({
+    renv_scope_options(
+      renv.config.pak.enabled    = FALSE,
+      renv.config.cache.enabled  = FALSE,
+      renv.config.auto.snapshot  = FALSE
+    )
+    quietly(install("bread@0.1.0"))
+  })
+
+  quietly(restore(exclude = "bread"))
+  expect_setequal(list.files(library), c("bread", "toast"))
+  expect_equal(renv_package_version("bread"), "0.1.0")
+
 })
 
 test_that("restore() asks pak for dependencies the lockfile doesn't record (#1846)", {
