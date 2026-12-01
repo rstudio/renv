@@ -89,8 +89,9 @@ the$sysreqs <- NULL
 #'   requested version, the latest CRAN release is used as a last resort.
 #'
 #'   When none of the sources can provide a record for a package, `sysreqs()`
-#'   gives a warning naming the package: its system requirements, and those
-#'   of its dependencies, are not part of the result.
+#'   gives a warning naming the package. Its system requirements are not part
+#'   of the result, and nor are those of any dependencies that are reached
+#'   only through that package.
 #'
 #' @param recursive Boolean; should the system requirements of the recursive
 #'   dependencies of `packages` be included as well? Only the dependencies
@@ -331,12 +332,20 @@ renv_sysreqs_records_check <- function(records, lockfile) {
       sprintf("%s [%s]", package, version)
   })
 
-  fmt <- paste(
-    "could not determine the system requirements of the following packages,",
-    "or of their dependencies: %s"
-  )
+  fmt <- "could not determine the system requirements of %s, or of their dependencies%s"
+  listed <- paste(":", paste(labels, collapse = ", "))
+  text <- sprintf(fmt, "the following packages", listed)
 
-  warningf(fmt, paste(labels, collapse = ", "))
+  # R cuts a printed warning off at the 'warning.length' option, which would
+  # hide the packages at the end of a long list, so print such a list instead
+  limit <- getOption("warning.length", default = 1000L)
+  if (nchar(text, type = "bytes") > limit) {
+    preamble <- "The system requirements of the following packages could not be determined:"
+    writeLines(c(preamble, paste("-", labels), ""), con = stderr())
+    text <- sprintf(fmt, paste(length(labels), "packages"), "; they are listed above")
+  }
+
+  warning(text, call. = FALSE)
 
 }
 

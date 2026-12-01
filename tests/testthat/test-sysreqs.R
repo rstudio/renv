@@ -296,7 +296,8 @@ test_that("sysreqs() warns about packages that no source can describe", {
         Version = "1.0.0",
         Source = "Repository",
         Repository = "CRAN",
-        Title = "A Test Package"
+        Title = "A Test Package",
+        Imports = "no.such.package"
       ),
       # a record as written by older versions of renv, which only gives
       # the version of the package
@@ -314,13 +315,13 @@ test_that("sysreqs() warns about packages that no source can describe", {
 
   expect_warning(
     sysdeps <- sysreqs(
-      packages = c("night", "legacy.package", "no.such.package"),
+      packages = c("night", "legacy.package"),
       source   = c("lockfile", "library"),
       report   = FALSE,
       distro   = "ubuntu:24.04",
       project  = project
     ),
-    "legacy.package [0.3.0], no.such.package",
+    "the following packages, or of their dependencies: legacy.package [0.3.0], no.such.package",
     fixed = TRUE
   )
 
@@ -329,13 +330,33 @@ test_that("sysreqs() warns about packages that no source can describe", {
   # a package whose record is complete isn't reported
   expect_no_warning(
     sysreqs(
-      packages = "night",
-      source   = c("lockfile", "library"),
-      report   = FALSE,
-      distro   = "ubuntu:24.04",
-      project  = project
+      packages  = "night",
+      source    = c("lockfile", "library"),
+      recursive = FALSE,
+      report    = FALSE,
+      distro    = "ubuntu:24.04",
+      project   = project
     )
   )
+
+  # a list too long for R to print in a warning is printed separately
+  packages <- sprintf("no.such.package.%03i", 1:100)
+  output <- capture.output(
+    type = "message",
+    expect_warning(
+      sysreqs(
+        packages = packages,
+        source   = c("lockfile", "library"),
+        report   = FALSE,
+        distro   = "ubuntu:24.04",
+        project  = project
+      ),
+      "of 100 packages",
+      fixed = TRUE
+    )
+  )
+
+  expect_true(all(paste("-", packages) %in% output))
 
 })
 
