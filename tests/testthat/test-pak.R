@@ -940,6 +940,50 @@ test_that("restore() installs the dependencies of a cached package with pak (#18
   quietly(restore(packages = "toast"))
   expect_setequal(list.files(library), c("bread", "toast"))
 
+  # excluding a package that another package needs is ignored
+  unlink(list.files(library, full.names = TRUE))
+  quietly(restore(exclude = "bread"))
+  expect_setequal(list.files(library), c("bread", "toast"))
+
+})
+
+test_that("restore() asks pak for dependencies the lockfile doesn't record (#1846)", {
+
+  skip_on_cran()
+  skip_on_windows()
+  skip_if_not_installed("pak")
+  pak <- renv_namespace_load("pak")
+
+  tempcache <- renv_scope_tempfile("renv-tempcache-")
+  ensure_directory(tempcache)
+  renv_scope_envvars(RENV_PATHS_CACHE = tempcache)
+
+  renv_tests_scope("toast")
+  init()
+  library <- renv_paths_library()
+  unlink(list.files(library, full.names = TRUE))
+
+  # drop 'bread', which 'toast' depends on, from the lockfile
+  path <- file.path(getwd(), "renv.lock")
+  lockfile <- renv_lockfile_read(path)
+  lockfile$Packages$bread <- NULL
+  quietly(renv_lockfile_write(lockfile, file = path))
+
+  renv_scope_options(renv.config.pak.enabled = TRUE)
+  requested <- NULL
+  install <- pak$pkg_install
+  local_mocked_bindings(
+    .package = "pak",
+    pkg_install = function(pkg, ...) {
+      requested <<- pkg
+      install(pkg, ...)
+    }
+  )
+
+  quietly(restore())
+  expect_equal(unname(requested), "bread")
+  expect_true(all(c("bread", "toast") %in% list.files(library)))
+
 })
 
 test_that("restore() caches a package as pak installed it (#1846)", {
