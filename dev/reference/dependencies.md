@@ -32,7 +32,8 @@ dependencies(
   quiet = NULL,
   progress = TRUE,
   errors = c("reported", "fatal", "ignored"),
-  dev = FALSE
+  dev = FALSE,
+  follow = FALSE
 )
 ```
 
@@ -89,6 +90,12 @@ dependencies(
   devtools if their use is implied by other project metadata. They also
   include packages used in `~/.Rprofile` if `config$user.profile()` is
   `TRUE`.
+
+- follow:
+
+  Boolean; also scan the files that the scanned files read with
+  [`source()`](https://rdrr.io/r/base/source.html) or import with
+  `box::use()`? See **Following files** for more details.
 
 ## Value
 
@@ -180,6 +187,40 @@ for more information on profiles.
 
 Note that the first section in a `.renvignore` file implicitly applies
 to all profiles.
+
+## Following files
+
+Each file is scanned on its own: renv doesn't look into the files that a
+file reads with [`source()`](https://rdrr.io/r/base/source.html), or
+imports as a [box](https://cran.r-project.org/package=box) module. That
+makes no difference when a whole project is scanned, since those files
+are normally part of the project and so are scanned as well. It does
+when only some files are scanned; for example, to find the packages
+needed to render one document. In that case, use `follow = TRUE` to also
+scan:
+
+- files read with [`source()`](https://rdrr.io/r/base/source.html), when
+  the path is written as a string, or is built from strings with
+  [`here::here()`](https://here.r-lib.org/reference/here.html);
+
+- modules imported with `box::use()`, as in `box::use(./module)` and
+  `box::use(path/to/module)`;
+
+and, in turn, the files that those files read.
+
+Because your code isn't run, renv can't know which directory a relative
+path will be read from, and so it looks in the places such files are
+normally found. A path given to
+[`source()`](https://rdrr.io/r/base/source.html) is looked for in the
+directory of the file that uses it, and then in the project root. A box
+module is looked for in the box search path (the `R_BOX_PATH`
+environment variable, or the `box.path` option), then in the directory
+of the file that imports it, and then in the project root; a module
+whose name starts with `./` or `../` is only looked for relative to the
+file that imports it. A file that can't be found is reported as a
+problem; see **Errors** below.
+
+A file found this way is scanned even if it would otherwise be ignored.
 
 ## Errors
 

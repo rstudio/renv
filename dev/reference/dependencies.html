@@ -104,7 +104,8 @@ required in order to scan dependencies in R Markdown files.</p>
 <span>  quiet <span class="op">=</span> <span class="cn">NULL</span>,</span>
 <span>  progress <span class="op">=</span> <span class="cn">TRUE</span>,</span>
 <span>  errors <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"reported"</span>, <span class="st">"fatal"</span>, <span class="st">"ignored"</span><span class="op">)</span>,</span>
-<span>  dev <span class="op">=</span> <span class="cn">FALSE</span></span>
+<span>  dev <span class="op">=</span> <span class="cn">FALSE</span>,</span>
+<span>  follow <span class="op">=</span> <span class="cn">FALSE</span></span>
 <span><span class="op">)</span></span></code></pre></div>
     </div>
 
@@ -159,6 +160,12 @@ not when computers are deploying it).</p>
 of a <code>DESCRIPTION</code> found in the project root, and roxygen2 or devtools if
 their use is implied by other project metadata. They also include packages
 used in <code>~/.Rprofile</code> if <code>config$user.profile()</code> is <code>TRUE</code>.</p></dd>
+
+
+<dt id="arg-follow">follow<a class="anchor" aria-label="anchor" href="#arg-follow"></a></dt>
+<dd><p>Boolean; also scan the files that the scanned files read with
+<code><a href="https://rdrr.io/r/base/source.html" class="external-link">source()</a></code> or import with <code>box::use()</code>? See <strong>Following files</strong> for more
+details.</p></dd>
 
 </dl></div>
     <div class="section level2">
@@ -238,6 +245,30 @@ See <code><a href="../articles/profiles.html">vignette("profiles", package = "re
 all profiles.</p>
 </div>
 
+    </div>
+    <div class="section level2">
+    <h2 id="following-files">Following files<a class="anchor" aria-label="anchor" href="#following-files"></a></h2>
+    <p>Each file is scanned on its own: renv doesn't look into the files that a
+file reads with <code><a href="https://rdrr.io/r/base/source.html" class="external-link">source()</a></code>, or imports as a
+<a href="https://cran.r-project.org/package=box" class="external-link">box</a> module. That makes no
+difference when a whole project is scanned, since those files are normally
+part of the project and so are scanned as well. It does when only some files
+are scanned; for example, to find the packages needed to render one
+document. In that case, use <code>follow = TRUE</code> to also scan:</p><ul><li><p>files read with <code><a href="https://rdrr.io/r/base/source.html" class="external-link">source()</a></code>, when the path is written as a string, or
+is built from strings with <code><a href="https://here.r-lib.org/reference/here.html" class="external-link">here::here()</a></code>;</p></li>
+<li><p>modules imported with <code>box::use()</code>, as in <code>box::use(./module)</code> and
+<code>box::use(path/to/module)</code>;</p></li>
+</ul><p>and, in turn, the files that those files read.</p>
+<p>Because your code isn't run, renv can't know which directory a relative path
+will be read from, and so it looks in the places such files are normally
+found. A path given to <code><a href="https://rdrr.io/r/base/source.html" class="external-link">source()</a></code> is looked for in the directory of the file
+that uses it, and then in the project root. A box module is looked for in
+the box search path (the <code>R_BOX_PATH</code> environment variable, or the
+<code>box.path</code> option), then in the directory of the file that imports it, and
+then in the project root; a module whose name starts with <code>./</code> or <code>../</code> is
+only looked for relative to the file that imports it. A file that can't be
+found is reported as a problem; see <strong>Errors</strong> below.</p>
+<p>A file found this way is scanned even if it would otherwise be ignored.</p>
     </div>
     <div class="section level2">
     <h2 id="errors">Errors<a class="anchor" aria-label="anchor" href="#errors"></a></h2>
