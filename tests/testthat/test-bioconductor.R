@@ -249,6 +249,24 @@ test_that("BiocManager is installed at the version recorded in the lockfile", {
 
 })
 
+# https://github.com/rstudio/renv/issues/1628
+test_that("BiocManager is not installed with pak when pak is enabled", {
+
+  skip_if(getRversion() < "3.5.0")
+  renv_tests_scope()
+  renv_scope_options(renv.config.pak.enabled = TRUE)
+
+  enabled <- NULL
+  local_mocked_bindings(
+    install = function(packages, ...) { enabled <<- config$pak.enabled(); invisible(NULL) }
+  )
+
+  library <- renv_scope_tempfile("renv-library-")
+  renv_bioconductor_init(library = library)
+  expect_false(enabled)
+
+})
+
 test_that("a recorded package can be installed from the cache without repositories", {
 
   skip_on_cran()

@@ -168,6 +168,13 @@ renv_bioconductor_init_biocmanager <- function(library = NULL, lockfile = NULL) 
   record <- lockfile$Packages[["BiocManager"]]
   packages <- if (is.null(record)) "BiocManager" else list(BiocManager = record)
 
+  # don't use pak here: this can run while a project is being loaded, before
+  # RENV_PROJECT is set, and pak's subprocess only skips the project profile
+  # when it is. the subprocess would then load the project too, and try to
+  # install BiocManager with a pak subprocess of its own
+  # https://github.com/rstudio/renv/issues/1628
+  renv_scope_options(renv.config.pak.enabled = FALSE)
+
   ensure_directory(library)
   install(packages, library = library, prompt = FALSE)
 
