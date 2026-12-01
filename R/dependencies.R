@@ -109,6 +109,37 @@
 #' all profiles.
 #'
 #'
+#' # Following files
+#'
+#' Each file is scanned on its own: renv doesn't look into the files that a
+#' file reads with `source()`, or imports as a
+#' [box](https://cran.r-project.org/package=box) module. That makes no
+#' difference when a whole project is scanned, since those files are normally
+#' part of the project and so are scanned as well. It does when only some files
+#' are scanned; for example, to find the packages needed to render one
+#' document. In that case, use `follow = TRUE` to also scan:
+#'
+#' * files read with `source()`, when the path is written as a string, or
+#'   is built from strings with `here::here()`;
+#'
+#' * modules imported with `box::use()`, as in `box::use(./module)` and
+#'   `box::use(path/to/module)`;
+#'
+#' and, in turn, the files that those files read.
+#'
+#' Because your code isn't run, renv can't know which directory a relative path
+#' will be read from, and so it looks in the places such files are normally
+#' found. A path given to `source()` is looked for in the directory of the file
+#' that uses it, and then in the project root. A box module is looked for in
+#' the box search path (the `R_BOX_PATH` environment variable, or the
+#' `box.path` option), then in the directory of the file that imports it, and
+#' then in the project root; a module whose name starts with `./` or `../` is
+#' only looked for relative to the file that imports it. A file that can't be
+#' found is reported as a problem; see **Errors** below.
+#'
+#' A file found this way is scanned even if it would otherwise be ignored.
+#'
+#'
 #' # Errors
 #'
 #' renv's attempts to enumerate package dependencies in your project can fail
@@ -180,6 +211,10 @@
 #'   their use is implied by other project metadata. They also include packages
 #'   used in `~/.Rprofile` if `config$user.profile()` is `TRUE`.
 #'
+#' @param follow Boolean; also scan the files that the scanned files read with
+#'   `source()` or import with `box::use()`? See **Following files** for more
+#'   details.
+#'
 #' @return An \R `data.frame` of discovered dependencies, mapping inferred
 #'   package names to the files in which they were discovered. Note that the
 #'   `Package` field might name a package remote, rather than just a plain
@@ -201,7 +236,8 @@ dependencies <- function(
   quiet = NULL,
   progress = TRUE,
   errors = c("reported", "fatal", "ignored"),
-  dev = FALSE)
+  dev = FALSE,
+  follow = FALSE)
 {
   renv_scope_error_handler()
 
@@ -216,6 +252,7 @@ dependencies <- function(
     progress = progress,
     errors   = errors,
     dev      = dev,
+    follow   = follow,
     ...
   )
 }
@@ -228,7 +265,8 @@ renv_dependencies_impl <- function(
   quiet = NULL,
   progress = FALSE,
   errors = c("reported", "fatal", "ignored"),
-  dev = FALSE)
+  dev = FALSE,
+  follow = FALSE)
 {
   renv_dots_check(...)
 
@@ -259,7 +297,7 @@ renv_dependencies_impl <- function(
   before <- Sys.time()
   renv_dependencies_scope(root = root)
   files <- renv_dependencies_find(path, root)
-  deps <- renv_dependencies_discover(files, progress, errors)
+  deps <- renv_dependencies_discover(files, progress, errors, follow)
   after <- Sys.time()
   elapsed <- difftime(after, before, units = "secs")
 
@@ -492,14 +530,18 @@ renv_dependencies_find_dir_children_overload <- function(path, count) {
 
 }
 
-renv_dependencies_discover <- function(paths, progress, errors) {
+renv_dependencies_discover <- function(paths, progress, errors, follow = FALSE) {
 
   if (!renv_dependencies_discover_preflight(paths, errors))
     return(invisible(list()))
 
   # short path if we're not showing progress
-  if (identical(progress, FALSE))
-    return(bapply(paths, renv_dependencies_discover_impl))
+  if (identical(progress, FALSE)) {
+    deps <- lapply(paths, renv_dependencies_discover_impl)
+    if (follow)
+      deps <- c(deps, renv_dependencies_discover_follow(paths))
+    return(bind(deps))
+  }
 
   # otherwise, run with progress reporting
 
@@ -507,10 +549,94 @@ renv_dependencies_discover <- function(paths, progress, errors) {
   printf("Finding R package dependencies ... ")
   callback <- renv_progress_callback(renv_dependencies_discover_impl, length(paths))
   deps <- lapply(paths, callback)
+  if (follow)
+    deps <- c(deps, renv_dependencies_discover_follow(paths))
   writef("Done!")
 
   bind(deps)
   # nocov end
+
+}
+
+# scan the files that the files in 'paths' read, and the files those read
+renv_dependencies_discover_follow <- function(paths) {
+
+  state <- renv_dependencies_state()
+  deps <- stack()
+
+  repeat {
+
+    references <- state$unfollowed$data()
+    state$unfollowed$clear()
+
+    targets <- unique(uapply(references, renv_dependencies_reference_resolve))
+    targets <- setdiff(targets, paths)
+    if (empty(targets))
+      break
+
+    paths <- c(paths, targets)
+    for (target in targets)
+      deps$push(renv_dependencies_discover_impl(target))
+
+  }
+
+  deps$data()
+
+}
+
+# find the file that a scanned file reads; a file that can't be found is
+# reported as a problem in the scanned file
+renv_dependencies_reference_resolve <- function(reference) {
+
+  root <- renv_dependencies_state("root")
+  beside <- dirname(reference$file)
+  target <- reference$target
+
+  candidates <- switch(
+    reference$type,
+    box    = renv_dependencies_reference_resolve_box(target, beside, root),
+    here   = file.path(root, target),
+    source = if (renv_path_absolute(target))
+      target
+    else
+      file.path(c(beside, root), target)
+  )
+
+  found <- candidates[utils::file_test("-f", candidates)]
+  if (length(found))
+    return(renv_path_normalize(found[[1L]]))
+
+  fmt <- if (reference$type == "box")
+    "could not find the module '%s' imported with box::use()"
+  else
+    "could not find the file '%s' read with source()"
+
+  error <- simpleError(sprintf(fmt, target))
+  renv_dependencies_error_push(reference$file, error)
+  NULL
+
+}
+
+# the files that could hold a box module, in the order box looks for them; see
+# the "Search path" section of ?box::use
+renv_dependencies_reference_resolve_box <- function(target, beside, root) {
+
+  # an import starting with './' or '../' is only looked for beside the
+  # importing file. the root isn't part of box's search path: it stands in
+  # for a search path that is set while the project's code runs
+  dirs <- beside
+  if (!grepl("^[.]{1,2}/", target)) {
+    path <- Sys.getenv("R_BOX_PATH")
+    path <- if (nzchar(path))
+      strsplit(path, .Platform$path.sep, fixed = TRUE)[[1L]]
+    else
+      getOption("box.path")
+    dirs <- c(path, beside, root)
+  }
+
+  suffixes <- c(".r", ".R", "/__init__.r", "/__init__.R")
+  bases <- rep(file.path(dirs, target), each = length(suffixes))
+  paste0(bases, suffixes)
 
 }
 
@@ -535,8 +661,11 @@ renv_dependencies_discover_impl <- function(path) {
   #
   # https://github.com/rstudio/renv/issues/2430
   state <- renv_dependencies_state()
-  if (!is.null(state))
+  if (!is.null(state)) {
     do.call(state$problems$push, status$problems)
+    for (reference in status$references)
+      state$unfollowed$push(c(reference, file = path))
+  }
 
   status$dependencies
 
@@ -548,6 +677,12 @@ renv_dependencies_discover_cached <- function(path, callback) {
   # pick out the ones added while scanning this file
   state <- renv_dependencies_state()
   before <- if (is.null(state)) 0L else length(state$problems$data())
+
+  # collect the files that this file reads, so that they're cached with it;
+  # the binding is scoped so that a failed scan leaves nothing behind
+  references <- stack()
+  if (!is.null(state))
+    renv_scope_binding(state, "references", references)
 
   dependencies <- callback(path)
 
@@ -561,8 +696,21 @@ renv_dependencies_discover_cached <- function(path, callback) {
       state$problems$pop()
   }
 
-  list(dependencies = dependencies, problems = problems)
+  list(
+    dependencies = dependencies,
+    problems     = problems,
+    references   = references$data()
+  )
 
+}
+
+# record a file that the code being scanned reads, to be scanned as well by
+# dependencies(follow = TRUE). 'type' says how 'target' is turned into a path;
+# see renv_dependencies_reference_resolve()
+renv_dependencies_reference_push <- function(type, target) {
+  references <- renv_dependencies_state("references")
+  if (!is.null(references))
+    references$push(list(type = type, target = target))
 }
 
 renv_dependencies_discover_preflight <- function(paths, errors) {
@@ -1387,6 +1535,7 @@ renv_dependencies_discover_r_dispatch <- function() {
     list(renv_dependencies_discover_r_modules,           c("import", "module")),
     list(renv_dependencies_discover_r_import,            c("from", "here", "into")),
     list(renv_dependencies_discover_r_use,               "use"),
+    list(renv_dependencies_discover_r_source,            "source"),
     list(renv_dependencies_discover_r_targets,           "tar_option_set"),
     list(renv_dependencies_discover_r_glue,              "glue"),
     list(renv_dependencies_discover_r_ggplot2,           "ggsave"),
@@ -1819,9 +1968,13 @@ renv_dependencies_discover_r_use_base <- function(node, envir) {
 
 renv_dependencies_discover_r_use_box <- function(node, envir) {
 
-  # if the call uses /, it's a path, not a package
-  if (renv_call_matches(node, "/"))
+  # if the call uses /, it's the path to a module, not a package
+  if (renv_call_matches(node, "/")) {
+    module <- renv_dependencies_discover_r_use_box_module(node)
+    if (!is.null(module))
+      renv_dependencies_reference_push("box", module)
     return(FALSE)
+  }
 
   # if the node is just a symbol, then it's the name of a package
   # otherwise, if it's a call to `[`, the first argument is the package name
@@ -1839,6 +1992,65 @@ renv_dependencies_discover_r_use_box <- function(node, envir) {
     return(FALSE)
 
   renv_dependencies_discover_r_add(envir, name)
+  TRUE
+
+}
+
+# the path of a box module as written in the import, such as 'a/b' for
+# `a/b[f]`; NULL if the import isn't made of names
+renv_dependencies_discover_r_use_box_module <- function(node) {
+
+  # an attach list, as in `a/b[f]`, belongs to the last part of the path
+  if (renv_call_matches(node, "[") && length(node) > 1L)
+    return(renv_dependencies_discover_r_use_box_module(node[[2L]]))
+
+  if (renv_call_matches(node, "/", nargs = 2L)) {
+    lhs <- renv_dependencies_discover_r_use_box_module(node[[2L]])
+    rhs <- renv_dependencies_discover_r_use_box_module(node[[3L]])
+    if (is.null(lhs) || is.null(rhs))
+      return(NULL)
+    return(paste(lhs, rhs, sep = "/"))
+  }
+
+  if (is.symbol(node) && !identical(node, quote(expr = )))
+    as.character(node)
+
+}
+
+renv_dependencies_discover_r_source <- function(node, envir) {
+
+  node <- renv_call_expect(node, "base", "source")
+  if (is.null(node))
+    return(FALSE)
+
+  matched <- catch(match.call(function(file, ...) NULL, node))
+  if (inherits(matched, "error"))
+    return(FALSE)
+
+  renv_dependencies_discover_r_source_file(matched[["file"]])
+
+}
+
+# 'file' is the argument given to source(): only a path written out as a
+# string can be followed, or one built from strings with here::here()
+renv_dependencies_discover_r_source_file <- function(file) {
+
+  type <- "source"
+
+  here <- if (is.call(file))
+    renv_call_expect(file, "here", "here")
+
+  if (!is.null(here)) {
+    type <- "here"
+    parts <- as.list(here)[-1L]
+    file <- if (length(parts) && all(map_lgl(parts, is.character)))
+      paste(unlist(parts), collapse = "/")
+  }
+
+  if (!is.character(file) || length(file) != 1L)
+    return(FALSE)
+
+  renv_dependencies_reference_push(type, file)
   TRUE
 
 }
@@ -2362,7 +2574,7 @@ renv_dependencies_state <- function(key = NULL) {
 }
 
 renv_dependencies_scope <- function(root = NULL, scope = parent.frame()) {
-  state <- env(root = root, scanned = env(), problems = stack())
+  state <- env(root = root, scanned = env(), problems = stack(), unfollowed = stack())
   the$dependencies_state <- state
   defer(the$dependencies_state <- NULL, scope = scope)
 }

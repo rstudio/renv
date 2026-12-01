@@ -1,5 +1,11 @@
 # renv (development version)
 
+* `renv::dependencies()` gains a `follow` argument. With `follow = TRUE`,
+  renv also scans the files that the scanned files read with `source()` or
+  import as modules with `box::use()`, and the files that those read in
+  turn. This is useful when scanning only some of a project's files; for
+  example, to find the packages needed to render a single document. (#2320)
+
 * The R processes renv starts to install packages, and to download them in
   parallel, now do nothing until the R session that started them has
   answered, and that session only listens to the processes it started.
