@@ -62,6 +62,11 @@ renv_pipe_readline <- function(conn) {
   if (n > 0L && bytes[[n]] == as.raw(0x0d))
     bytes <- bytes[-n]
 
+  # readLines() ends a line at an embedded nul, where rawToChar() fails
+  nul <- which(bytes == as.raw(0x00))
+  if (length(nul))
+    bytes <- bytes[seq_len(nul[[1L]] - 1L)]
+
   rawToChar(bytes)
 
 }

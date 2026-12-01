@@ -68,6 +68,19 @@ test_that("a pipe opened in binary mode is read the same way", {
 
 })
 
+test_that("renv_pipe_readline() ends a line at an embedded nul", {
+
+  # "a<nul>b", then "c"
+  bytes <- as.raw(c(0x61, 0x00, 0x62, 0x0d, 0x0a, 0x63, 0x0a))
+  conn <- rawConnection(bytes)
+  defer(close(conn))
+
+  expect_identical(renv_pipe_readline(conn), "a")
+  expect_identical(renv_pipe_readline(conn), "c")
+  expect_identical(renv_pipe_readline(conn), character())
+
+})
+
 test_that("a pipe is read correctly after a UTF-16LE file was open", {
 
   skip_on_cran()
