@@ -1614,6 +1614,11 @@ test_that("followed files are looked for beside the file and in the project", {
   deps <- dependencies("chapters/chapter.R", follow = TRUE)
   expect_setequal(deps$Package, c("A", "B", "C", "D", "box", "here"))
 
+  # 'local.inc' is listed when its directory is scanned, but only scanned
+  # because the chapter reads it
+  deps <- dependencies("chapters", follow = TRUE, quiet = TRUE)
+  expect_setequal(deps$Package, c("A", "B", "C", "D", "box", "here"))
+
 })
 
 # https://github.com/rstudio/renv/issues/2320

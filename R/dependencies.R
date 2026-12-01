@@ -564,6 +564,11 @@ renv_dependencies_discover_follow <- function(paths) {
   state <- renv_dependencies_state()
   deps <- stack()
 
+  # a file that was listed but not scanned, as its name doesn't say that it
+  # holds R code, still needs to be scanned if another file reads it
+  scanned <- map_lgl(paths, function(path) !is.null(renv_dependencies_callback(path)))
+  paths <- paths[scanned]
+
   repeat {
 
     references <- state$unfollowed$data()
