@@ -621,7 +621,7 @@ renv_graph_description_crandb <- function(package, version) {
   if (!is.list(json)) {
     url <- sprintf("https://crandb.r-pkg.org/%s/%s", package, version)
     destfile <- renv_scope_tempfile("renv-crandb-")
-    download(url, destfile = destfile, quiet = TRUE)
+    renv_available_packages_crandb_download(url, destfile)
     json <- renv_json_read(file = destfile)
   }
 

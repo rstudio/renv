@@ -343,12 +343,22 @@ test_that("crandb isn't queried again once it can't be reached", {
 
   renv_scope_binding(the, "crandb_unreachable", FALSE)
 
-  # every request times out, as curl reports it
+  # crandb answers one request, and then every request times out, as curl
+  # reports it
   urls <- character()
   local_mocked_bindings(download = function(url, destfile, ...) {
+
     urls <<- c(urls, url)
-    renv_download_error(url, "error code %i", 28L, method = "curl", status = 28L)
+    if (length(urls) > 1L)
+      renv_download_error(url, "error code %i", 28L, method = "curl", status = 28L)
+
+    renv_json_write(list(versions = list("1.0.0" = list())), file = destfile)
+    invisible(destfile)
+
   })
+
+  history <- renv_available_packages_crandb_query("renv.test.crandb.unreachable.cached")
+  expect_named(history$versions, "1.0.0")
 
   expect_warning(
     expect_null(renv_available_packages_crandb_query("renv.test.crandb.unreachable.a")),
@@ -364,7 +374,17 @@ test_that("crandb isn't queried again once it can't be reached", {
     renv_graph_description_crandb("renv.test.crandb.unreachable.c", "1.0.0"),
     "could not retrieve crandb history"
   )
-  expect_identical(urls, "https://crandb.r-pkg.org/renv.test.crandb.unreachable.a/all")
+
+  # nor is crandb asked about a version missing from a history it did provide
+  expect_error(
+    renv_graph_description_crandb("renv.test.crandb.unreachable.cached", "2.0.0"),
+    "crandb could not be reached"
+  )
+
+  expect_identical(
+    urls,
+    sprintf("https://crandb.r-pkg.org/renv.test.crandb.unreachable.%s/all", c("cached", "a"))
+  )
 
 })
 

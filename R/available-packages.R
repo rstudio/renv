@@ -688,25 +688,12 @@ renv_available_packages_crandb_query <- function(package) {
 
 renv_available_packages_crandb_query_impl <- function(package) {
 
-  # on some networks, each request to crandb hangs until it times out, so
-  # stop asking after the first one that couldn't reach it (#2455)
-  if (the$crandb_unreachable)
-    return(NULL)
-
   url <- sprintf("https://crandb.r-pkg.org/%s/all", URLencode(package, reserved = TRUE))
   destfile <- tempfile("renv-crandb-", fileext = ".json")
 
-  status <- catch(download(url, destfile = destfile, quiet = TRUE))
-  if (inherits(status, "error")) {
-
-    # crandb answers with an error for packages it has no record of, which
-    # says nothing about the next package; only give up if it didn't answer
-    if (renv_download_error_unreachable(status))
-      renv_available_packages_crandb_unreachable()
-
+  status <- catch(renv_available_packages_crandb_download(url, destfile))
+  if (inherits(status, "error"))
     return(NULL)
-
-  }
 
   # a response we can't parse is a failure like any other; return NULL so
   # that it isn't memoized, and the next lookup tries again
@@ -718,7 +705,22 @@ renv_available_packages_crandb_query_impl <- function(package) {
 
 }
 
-renv_available_packages_crandb_unreachable <- function() {
+# make every request to crandb through this function: on some networks each
+# one hangs until it times out, so all of them have to stop after the first
+# request that couldn't reach crandb (#2455)
+renv_available_packages_crandb_download <- function(url, destfile) {
+
+  if (the$crandb_unreachable)
+    stopf("crandb could not be reached earlier in this R session")
+
+  status <- catch(download(url, destfile = destfile, quiet = TRUE))
+  if (!inherits(status, "error"))
+    return(status)
+
+  # crandb answers with an error for packages it has no record of, which
+  # says nothing about the next package; only give up if it didn't answer
+  if (!renv_download_error_unreachable(status))
+    stop(status)
 
   # set this before warning, as the warning is an error with options(warn = 2)
   the$crandb_unreachable <- TRUE
@@ -731,6 +733,7 @@ renv_available_packages_crandb_unreachable <- function() {
   )
 
   warning(paste(parts, collapse = "\n"), call. = FALSE)
+  stop(status)
 
 }
 
