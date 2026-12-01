@@ -60,7 +60,12 @@ the$install_step_width <- 40L
 #'
 #' @param exclude Packages which should not be installed. `exclude` is useful
 #'   when using `renv::install()` to install all dependencies in a project,
-#'   except for a specific set of packages.
+#'   except for a specific set of packages. An excluded package is also left
+#'   out when it is an optional dependency of a package being installed, e.g.
+#'   a package in `Suggests` that the `dependencies` argument would otherwise
+#'   install. A package which is required by a package being installed (in
+#'   its `Depends`, `Imports` or `LinkingTo`) is installed even when it is
+#'   excluded.
 #'
 #' @param verbose Boolean; report output from `R CMD build` and `R CMD INSTALL`
 #'   during installation? When `NULL` (the default), the value of `config$install.verbose()`
@@ -257,7 +262,12 @@ install <- function(packages = NULL,
 
   # build dependency graph; this resolves transitive dependencies
   # and fetches DESCRIPTION metadata without downloading tarballs
-  descriptions <- renv_graph_init(packages, records = records, project = project)
+  descriptions <- renv_graph_init(
+    packages,
+    records  = records,
+    project  = project,
+    excluded = exclude
+  )
   if (empty(descriptions)) {
     writef("- There are no packages to install.")
     return(invisible(list()))

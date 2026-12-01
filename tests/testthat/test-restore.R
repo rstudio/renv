@@ -631,18 +631,21 @@ test_that("restore(packages = ...) installs missing transitive dependencies", {
   expect_true(renv_package_installed("toast"))
 })
 
-test_that("restore(packages = ..., exclude = ...) excludes transitive deps", {
+test_that("restore(exclude = ...) skips a package unless a restored package needs it", {
   skip_on_cran()
   renv_tests_scope("breakfast")
   init()
 
+  # toast is already installed, so nothing being restored needs bread
   remove("bread")
-  expect_false(renv_package_installed("bread"))
-
   restore(packages = "toast", exclude = "bread")
-
-  # bread should still be missing because it was excluded
   expect_false(renv_package_installed("bread"))
+
+  # toast depends on bread, so restoring toast installs bread regardless
+  remove("toast")
+  restore(packages = "toast", exclude = "bread")
+  expect_true(renv_package_installed("toast"))
+  expect_true(renv_package_installed("bread"))
 })
 
 test_that("restore(packages = ...) is a no-op for already-installed transitive deps", {

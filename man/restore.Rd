@@ -41,8 +41,8 @@ will be restored as well.}
 \item{exclude}{A subset of packages to be excluded during restore. This can
 be useful for when you'd like to restore all but a subset of packages from
 a lockfile. Note that if you attempt to exclude a package which is required
-as the recursive dependency of another package, your request will be
-ignored.}
+as the recursive dependency of another package being restored, your
+request will be ignored.}
 
 \item{rebuild}{Force packages to be rebuilt, thereby bypassing any installed
 versions of the package available in the cache? This can either be a
