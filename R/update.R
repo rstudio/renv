@@ -194,12 +194,16 @@ renv_update_find_cellar <- function(records) {
 
 renv_update_find_cellar_impl <- function(record, packages, versions) {
 
+  # versions are read from file names, which need not hold a valid version;
+  # e.g. 'pkg_1.0.0 (1).tar.gz', as a browser names a repeated download
   candidates <- versions[packages == record$Package]
-  if (empty(candidates) || empty(record$Version))
+  parsed <- numeric_version(candidates, strict = FALSE)
+  valid <- !is.na(parsed)
+  if (!any(valid) || empty(record$Version))
     return(NULL)
 
-  ordered <- order(numeric_version(candidates), decreasing = TRUE)
-  latest <- candidates[[ordered[[1L]]]]
+  ordered <- order(parsed[valid], decreasing = TRUE)
+  latest <- candidates[valid][[ordered[[1L]]]]
   if (renv_version_compare(latest, record$Version) != 1L)
     return(NULL)
 

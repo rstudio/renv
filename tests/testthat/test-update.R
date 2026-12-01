@@ -195,8 +195,10 @@ test_that("update() finds newer versions of packages in the cellar", {
   update()
   expect_equal(renv_package_version("skeleton"), "1.0.0")
 
-  # a newer version is then added to the cellar
+  # a newer version is then added to the cellar, along with a
+  # file whose name does not hold a valid version
   file.copy(renv_tests_path("local/skeleton/skeleton_1.0.1.tar.gz"), cellar)
+  file.create(file.path(cellar, "skeleton_1.0.1 (1).tar.gz"))
   updates <- update(check = TRUE)
   expect_equal(updates$new$skeleton$Version, "1.0.1")
 
