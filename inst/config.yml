@@ -287,7 +287,9 @@
   description: >
     Use the [pak](https://pak.r-lib.org/) package to install packages?
     If `pak` is itself recorded in the lockfile, `restore()` will install
-    and use that version of `pak` when possible.
+    and use that version of `pak` when possible. The renv cache is still
+    used: `restore()` installs the packages it finds in the cache without
+    `pak`, and the packages `pak` installs are added to the cache.
 
 - name: "ppm.enabled"
   type: "logical[1]"
