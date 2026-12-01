@@ -843,14 +843,19 @@ renv_graph_deps <- function(desc, fields = NULL, excluded = NULL) {
   deps <- character()
   for (field in fields) {
     value <- renv_description_parse_field(desc[[field]])
-    packages <- value$Package
+    deps <- c(deps, value$Package)
+  }
 
-    # a package can't be installed without its strong dependencies, so only
-    # dependencies from the other fields can be left out on request (#1872)
-    if (!field %in% strong)
-      packages <- setdiff(packages, excluded)
-
-    deps <- c(deps, packages)
+  # a package can't be installed without its strong dependencies, so only
+  # other dependencies can be left out on request (#1872). check the strong
+  # fields even when they weren't selected, as with dependencies = "Suggests"
+  if (length(excluded)) {
+    required <- character()
+    for (field in strong) {
+      value <- renv_description_parse_field(desc[[field]])
+      required <- c(required, value$Package)
+    }
+    deps <- setdiff(deps, setdiff(excluded, required))
   }
 
   # exclude base packages (R, utils, methods, etc.)

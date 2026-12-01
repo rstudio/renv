@@ -646,8 +646,13 @@ test_that("install(exclude = ...) keeps a Suggests dependency another field need
     Suggests = "bread, egg, toast"
   )
 
-  fields <- c("Imports", "Suggests")
-  deps <- renv_graph_deps(desc, fields = fields, excluded = c("bread", "egg"))
+  excluded <- c("bread", "egg")
+
+  deps <- renv_graph_deps(desc, fields = c("Imports", "Suggests"), excluded = excluded)
+  expect_setequal(deps, c("bread", "toast"))
+
+  # bread is kept even when Imports wasn't selected
+  deps <- renv_graph_deps(desc, fields = "Suggests", excluded = excluded)
   expect_setequal(deps, c("bread", "toast"))
 
 })
