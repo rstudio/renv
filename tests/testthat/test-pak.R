@@ -913,3 +913,95 @@ test_that("update() caches the dependencies pak installs for a package (#1846)",
   expect_setequal(basename(renv_cache_list()), c("bread", "toast"))
 
 })
+
+test_that("restore() installs the dependencies of a cached package with pak (#1846)", {
+
+  skip_on_cran()
+  skip_on_windows()
+  skip_if_not_installed("pak")
+  pak <- renv_namespace_load("pak")
+
+  tempcache <- renv_scope_tempfile("renv-tempcache-")
+  ensure_directory(tempcache)
+  renv_scope_envvars(RENV_PATHS_CACHE = tempcache)
+
+  renv_tests_scope("toast")
+  init()
+  library <- renv_paths_library()
+  unlink(list.files(library, full.names = TRUE))
+
+  renv_scope_options(renv.config.pak.enabled = TRUE)
+  local_mocked_bindings(
+    .package = "pak",
+    pkg_install = function(...) stop("unexpected call to pkg_install()")
+  )
+
+  # 'toast' depends on 'bread', which pak would have installed along with it
+  quietly(restore(packages = "toast"))
+  expect_setequal(list.files(library), c("bread", "toast"))
+
+})
+
+test_that("restore() caches a package as pak installed it (#1846)", {
+
+  skip_on_cran()
+  skip_on_windows()
+  skip_if_not_installed("pak")
+  pak <- renv_namespace_load("pak")
+
+  tempcache <- renv_scope_tempfile("renv-tempcache-")
+  ensure_directory(tempcache)
+  renv_scope_envvars(RENV_PATHS_CACHE = tempcache)
+
+  renv_tests_scope("bread")
+  init()
+  library <- renv_paths_library()
+  unlink(list.files(library, full.names = TRUE))
+  unlink(renv_cache_list(), recursive = TRUE)
+
+  # the lockfile has bread 1.0.0; have pak install another version, as it
+  # can when a record's remote doesn't pin what the lockfile recorded
+  renv_scope_options(renv.config.pak.enabled = TRUE)
+  install <- pak$pkg_install
+  local_mocked_bindings(
+    .package = "pak",
+    pkg_install = function(pkg, ...) install("bread@0.1.0", ...)
+  )
+
+  quietly(restore())
+  cache <- renv_cache_list(packages = "bread")
+  expect_equal(renv_cache_path_components(cache)$Version, "0.1.0")
+
+})
+
+test_that("a rebuilt package replaces its cache entry with pak (#1846)", {
+
+  skip_on_cran()
+  skip_on_windows()
+  skip_if_not_installed("pak")
+  pak <- renv_namespace_load("pak")
+
+  tempcache <- renv_scope_tempfile("renv-tempcache-")
+  ensure_directory(tempcache)
+  renv_scope_envvars(RENV_PATHS_CACHE = tempcache)
+
+  renv_scope_options(renv.config.pak.enabled = TRUE)
+  renv_tests_scope("bread")
+  init()
+
+  # mark the cache entry, to tell it from a newly installed package
+  bread <- file.path(renv_paths_library(), "bread")
+  marker <- file.path(renv_cache_list(packages = "bread"), "marker")
+
+  file.create(marker)
+  quietly(install("bread", rebuild = TRUE))
+  expect_false(file.exists(marker))
+  expect_equal(renv_file_type(bread), "symlink")
+
+  file.create(marker)
+  unlink(bread)
+  quietly(restore(rebuild = TRUE))
+  expect_false(file.exists(marker))
+  expect_equal(renv_file_type(bread), "symlink")
+
+})
