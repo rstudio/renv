@@ -627,7 +627,7 @@ renv_load_python_condaenv <- function(project, fields) {
 
 renv_load_bioconductor <- function(project, bioconductor, lockfile = NULL) {
 
-  # BiocManager requires R 3.5.0
+  # older versions of R used BiocInstaller, which renv no longer supports
   if (getRversion() < "3.5")
     return()
 
