@@ -97,6 +97,13 @@ you add these to an appropriate <span style="R">R</span> startup file. For examp
 set in: a project-local <code>.Renviron</code>, the user-level <code>.Renviron</code>, or a
 site-wide file at <code>file.path(R.home("etc"), "Renviron.site")</code>. See
 <a href="https://rdrr.io/r/base/Startup.html" class="external-link">Startup</a> for more details).</p>
+<p>The variables that set the location of the project library, such as
+<code>RENV_PATHS_LIBRARY</code> and <code>RENV_PATHS_LIBRARY_ROOT</code>, must be set before the
+project is loaded, which normally happens when <span style="R">R</span> starts. renv chooses the
+project library at that point, and changing these variables later in the
+session does not change the library that packages are installed into, which
+is the first entry of <code><a href="https://rdrr.io/r/base/libPaths.html" class="external-link">.libPaths()</a></code>. <code>renv::paths$library()</code>, and functions
+that use it such as <code><a href="status.html">renv::status()</a></code>, would then refer to a different path.</p>
 <p>Staged package installations use a temporary directory within the project
 library root by default. When installing into a different library, or without
 an active project, staging takes place within the destination library instead.
