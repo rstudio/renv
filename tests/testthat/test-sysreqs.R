@@ -280,6 +280,87 @@ test_that("recursive resolution tolerates cycles and unresolved packages", {
 
 })
 
+# https://github.com/rstudio/renv/issues/2456
+test_that("sysreqs() warns about packages that no source can describe", {
+
+  skip_on_cran()
+
+  project <- renv_tests_scope()
+
+  lockfile <- list(
+    R = list(Version = "4.5.0", Repositories = list(CRAN = "https://cloud.r-project.org")),
+    Packages = list(
+      # a complete record, for a package with no system requirements
+      night = list(
+        Package = "night",
+        Version = "1.0.0",
+        Source = "Repository",
+        Repository = "CRAN",
+        Title = "A Test Package",
+        Imports = "no.such.package"
+      ),
+      # a record as written by older versions of renv, which only gives
+      # the version of the package
+      legacy.package = list(
+        Package = "legacy.package",
+        Version = "0.3.0",
+        Source = "Repository",
+        Repository = "CRAN",
+        Hash = "0123456789abcdef"
+      )
+    )
+  )
+
+  renv_json_write(lockfile, file = "renv.lock")
+
+  expect_warning(
+    sysdeps <- sysreqs(
+      packages = c("night", "legacy.package"),
+      source   = c("lockfile", "library"),
+      report   = FALSE,
+      distro   = "ubuntu:24.04",
+      project  = project
+    ),
+    "the following packages: legacy.package [0.3.0], no.such.package",
+    fixed = TRUE
+  )
+
+  expect_equal(names(sysdeps), c("night", "legacy.package", "no.such.package"))
+
+  # a package whose record is complete isn't reported
+  expect_no_warning(
+    sysreqs(
+      packages  = "night",
+      source    = c("lockfile", "library"),
+      recursive = FALSE,
+      report    = FALSE,
+      distro    = "ubuntu:24.04",
+      project   = project
+    )
+  )
+
+  # R cuts a warning off at the 'warning.length' option when it's the one to
+  # print it, which testthat's own handlers prevent here; so check that the
+  # limit is raised while the warning is signaled
+  limit <- NULL
+  withCallingHandlers(
+    sysreqs(
+      packages = sprintf("no.such.package.%03i", 1:100),
+      source   = c("lockfile", "library"),
+      report   = FALSE,
+      distro   = "ubuntu:24.04",
+      project  = project
+    ),
+    warning = function(cnd) {
+      limit <<- getOption("warning.length")
+      invokeRestart("muffleWarning")
+    }
+  )
+
+  expect_equal(limit, 8170L)
+
+})
+
 test_that("crandb lookups use the version available from the repositories", {
 
   renv_tests_scope()

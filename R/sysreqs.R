@@ -88,6 +88,11 @@ the$sysreqs <- NULL
 #'   crandb only has records of CRAN releases; when it has no record of the
 #'   requested version, the latest CRAN release is used as a last resort.
 #'
+#'   When none of the sources can provide a record for a package, `sysreqs()`
+#'   gives a warning naming the package. Its system requirements are not part
+#'   of the result and, when `recursive = TRUE`, nor are those of any
+#'   dependencies that are reached only through that package.
+#'
 #' @param recursive Boolean; should the system requirements of the recursive
 #'   dependencies of `packages` be included as well? Only the dependencies
 #'   required to install a package (`Depends`, `Imports`, and `LinkingTo`) are
@@ -202,6 +207,7 @@ sysreqs <- function(packages = NULL,
 
   # compute package records
   records <- renv_sysreqs_records(packages, source, lockfile, recursive)
+  renv_sysreqs_records_check(records, lockfile)
 
   # extract and resolve the system requirements
   sysreqs <- map(records, `[[`, "SystemRequirements")
@@ -305,6 +311,34 @@ renv_sysreqs_records <- function(packages, sources, lockfile, recursive) {
   }
 
   records
+
+}
+
+# A package that no source could describe has the same entry in the result
+# as one which declares no system requirements, so say which ones those are.
+renv_sysreqs_records_check <- function(records, lockfile) {
+
+  unresolved <- names(records)[map_lgl(records, is.null)]
+  if (empty(unresolved))
+    return(invisible())
+
+  # the lockfile can know a package's version without describing it;
+  # see renv_sysreqs_record_authoritative()
+  labels <- map_chr(unresolved, function(package) {
+    version <- lockfile[[package]][["Version"]]
+    if (is.null(version))
+      package
+    else
+      sprintf("%s [%s]", package, version)
+  })
+
+  # R cuts a warning off at the 'warning.length' option (1000 bytes by
+  # default), which would hide the packages at the end of a long list;
+  # 8170 is the most that R allows
+  renv_scope_options(warning.length = 8170L)
+
+  fmt <- "could not determine the system requirements of the following packages: %s"
+  warningf(fmt, paste(labels, collapse = ", "))
 
 }
 
