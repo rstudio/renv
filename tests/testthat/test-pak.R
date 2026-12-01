@@ -891,6 +891,48 @@ test_that("install() caches the packages installed by pak (#1846)", {
 
 })
 
+test_that("install() doesn't cache packages pak installs from a local path (#1846)", {
+
+  skip_on_cran()
+  skip_on_windows()
+  skip_if_not_installed("pak")
+  pak <- renv_namespace_load("pak")
+
+  tempcache <- renv_scope_tempfile("renv-tempcache-")
+  ensure_directory(tempcache)
+  renv_scope_envvars(RENV_PATHS_CACHE = tempcache)
+
+  renv_scope_options(renv.config.pak.enabled = TRUE)
+  renv_tests_scope()
+  init()
+
+  source <- renv_scope_tempfile("renv-pakcachelocal-")
+  ensure_directory(file.path(source, "R"))
+
+  description <- heredoc('
+    Package: pakcachelocal
+    Version: 1.0.0
+    Title: A Local Package
+    Description: A local package.
+    License: MIT
+  ')
+
+  writeLines(description, con = file.path(source, "DESCRIPTION"))
+  writeLines("export(value)", con = file.path(source, "NAMESPACE"))
+
+  # its sources change, but its version doesn't
+  for (value in 1:2) {
+    code <- sprintf("value <- function() %i", value)
+    writeLines(code, con = file.path(source, "R/value.R"))
+    quietly(install(source))
+  }
+
+  path <- file.path(renv_paths_library(), "pakcachelocal")
+  expect_equal(renv_file_type(path), "directory")
+  expect_length(renv_cache_list(packages = "pakcachelocal"), 0L)
+
+})
+
 test_that("update() caches the dependencies pak installs for a package (#1846)", {
 
   skip_on_cran()

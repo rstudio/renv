@@ -527,16 +527,17 @@ renv_pak_cache_synchronize <- function(result, records = NULL, project = NULL) {
   library <- renv_libpaths_active()
   linkable <- renv_cache_linkable(project = project, library = library)
 
-  # pak also reports on the packages it found in the library and left alone
-  packages <- result$package[!result$type %in% "installed"]
+  # skip the packages pak found in the library and left alone ('installed'),
+  # and the '<package>-deps' entry it reports for a package project ('deps').
+  # as with renv's own installer, packages installed from a local directory
+  # or archive ('local') aren't cached: their sources can change without
+  # their version changing
+  skip <- c("installed", "deps", "local")
+  packages <- result$package[!result$type %in% skip]
 
   for (package in packages) {
 
-    # for a package project, pak reports on '<package>-deps', which stands
-    # for the project's dependencies and isn't installed
     path <- file.path(library, package)
-    if (!file.exists(path))
-      next
 
     # a package goes under the hash in its lockfile record, which is where
     # the next restore looks for it -- but only if pak installed what the
