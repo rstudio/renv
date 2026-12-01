@@ -2,6 +2,20 @@
 
 ## renv (development version)
 
+- Fixed an issue where
+  [`renv::install()`](https://rstudio.github.io/renv/dev/reference/install.md)
+  and
+  [`renv::restore()`](https://rstudio.github.io/renv/dev/reference/restore.md)
+  installed the newest version of a package in the package cellar, and
+  not the version that was requested, when the cellar held more than one
+  version. ([\#2513](https://github.com/rstudio/renv/issues/2513))
+
+- Fixed an issue where
+  [`renv::install()`](https://rstudio.github.io/renv/dev/reference/install.md)
+  did not find a package in the package cellar that was available there
+  only as a binary, or used an older source version of it.
+  ([\#2513](https://github.com/rstudio/renv/issues/2513))
+
 - `renv::install(exclude = <...>)` now also leaves out an excluded
   package when it is an optional dependency of a package being
   installed; for example, a package in `Suggests` with
