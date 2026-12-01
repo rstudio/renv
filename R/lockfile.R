@@ -102,9 +102,8 @@ renv_lockfile_fini_bioconductor <- function(lockfile, project) {
   if (empty(records))
     return(NULL)
 
-  for (package in c("BiocManager", "BiocInstaller"))
-    if (!is.null(records[[package]]))
-      return(list(Version = renv_bioconductor_version(project = project)))
+  if (!is.null(records[["BiocManager"]]))
+    return(list(Version = renv_bioconductor_version(project = project)))
 
   sources <- extract_chr(records, "Source")
   if ("Bioconductor" %in% sources)

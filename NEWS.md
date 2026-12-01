@@ -1,5 +1,8 @@
 # renv (development version)
 
+* renv no longer supports BiocInstaller, the package used to install
+  Bioconductor packages with R versions older than 3.5.0. (#1492)
+
 * Fixed an issue where R failed to start with "evaluation nested too deeply"
   when the renv autoloader was disabled and `R_PROFILE_USER` named a profile
   that itself sources `renv/activate.R`, as the profile pre-commit uses for
