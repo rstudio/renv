@@ -1,5 +1,11 @@
 # renv (development version)
 
+* `renv::restore()` and `renv::install()` now read the dependencies of a
+  package that will be installed from the cache from the cached copy, when
+  the package's version is no longer the one offered by its repository.
+  Previously, renv asked crandb for them, or downloaded the package's
+  archived sources, before installing the package from the cache. (#2457)
+
 * `renv::sysreqs()` now gives a warning naming the packages that none of its
   sources could describe, e.g. a package that is neither recorded in the
   lockfile nor installed when `source = c("lockfile", "library")`. Previously,
