@@ -43,14 +43,8 @@ jobs:
           # defaults to r-universe as its CRAN mirror; use CRAN itself so that
           # pak accepts the cached library (it only trusts installed source
           # packages whose DESCRIPTION says 'Repository: CRAN') rather than
-          # rebuilding every package on every run.
-          #
-          # pak itself is never cached by setup-r-dependencies, so it would be
-          # built from source on every run, and that build downloads a file
-          # from GitHub, which often fails with a 503 (r-lib/zip#161). Leave pak
-          # out of the dependencies here; the prebuilt copy the action uses
-          # is copied into the user library below
-          - {os: windows-11-arm, r: 'release', cran: 'https://cloud.r-project.org', extra-packages: 'pak=?ignore'}
+          # rebuilding every package on every run
+          - {os: windows-11-arm, r: 'release', cran: 'https://cloud.r-project.org'}
 
           - {os: ubuntu-latest,   r: 'devel', http-user-agent: 'release'}
           - {os: ubuntu-latest,   r: 'release'}
@@ -75,21 +69,38 @@ jobs:
           cran: ${{ matrix.config.cran }}
           use-public-rspm: true
 
-      - uses: r-lib/actions/setup-r-dependencies@v2
-        with:
-          extra-packages: any::rcmdcheck ${{ matrix.config.extra-packages }}
-          needs: check
-
-      # renv's tests don't see the site library, where the action keeps the
-      # copy of pak that it uses
-      - name: Copy pak into the user library
+      # setup-r-dependencies never caches pak, and CRAN has no Windows ARM
+      # binaries, so pak (one of renv's Suggests) would be built from source
+      # on every run. That build downloads a file from GitHub, which often
+      # fails with a 503 (r-lib/zip#161). Install the prebuilt pak that the
+      # action uses for itself instead; it is the same release as CRAN's.
+      # pak only keeps an installed package in place of one from CRAN's
+      # sources if its DESCRIPTION says 'Repository: CRAN' (see above), and
+      # the prebuilt one doesn't, so say so. If any of this fails, pak is
+      # built from source as before
+      - name: Install prebuilt pak (Windows ARM)
         if: matrix.config.os == 'windows-11-arm'
         run: |
-          pak <- file.path(Sys.getenv("R_LIB_FOR_PAK"), "pak")
           library <- Sys.getenv("R_LIBS_USER")
-          stopifnot(file.copy(pak, library, recursive = TRUE))
-          packageVersion("pak", lib.loc = library)
+          dir.create(library, recursive = TRUE, showWarnings = FALSE)
+
+          repos <- sprintf(
+            "https://r-lib.github.io/p/pak/stable/%s/%s/%s",
+            .Platform$pkgType,
+            R.Version()$os,
+            R.Version()$arch
+          )
+          install.packages("pak", lib = library, repos = repos)
+
+          description <- file.path(library, "pak", "DESCRIPTION")
+          if (file.exists(description))
+            cat("Repository: CRAN\n", file = description, append = TRUE)
         shell: Rscript {0}
+
+      - uses: r-lib/actions/setup-r-dependencies@v2
+        with:
+          extra-packages: any::rcmdcheck
+          needs: check
 
       - uses: r-lib/actions/check-r-package@v2
         with:
