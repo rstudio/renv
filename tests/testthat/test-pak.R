@@ -945,6 +945,11 @@ test_that("restore() installs the dependencies of a cached package with pak (#18
   quietly(restore(exclude = "bread"))
   expect_setequal(list.files(library), c("bread", "toast"))
 
+  # renv and pak aren't restored by pak, even when asked for
+  unlink(list.files(library, full.names = TRUE))
+  quietly(restore(packages = c("renv", "pak", "bread")))
+  expect_equal(list.files(library), "bread")
+
 })
 
 test_that("restore() asks pak for dependencies the lockfile doesn't record (#1846)", {

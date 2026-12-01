@@ -394,9 +394,10 @@ renv_pak_restore <- function(lockfile,
   # get records to install
   # 'exclude' applies to the packages asked for: an excluded package is
   # still restored when another package depends on it
+  ignored <- c("pak", "renv")
   records <- renv_lockfile_records(lockfile)
-  records <- records[setdiff(names(records), c("pak", "renv"))]
-  packages <- setdiff(packages %||% names(records), exclude)
+  records <- records[setdiff(names(records), ignored)]
+  packages <- setdiff(packages %||% names(records), c(exclude, ignored))
 
   # a package which is to be rebuilt isn't installed from the cache, and
   # replaces its cache entry once pak has installed it
