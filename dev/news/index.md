@@ -2,6 +2,13 @@
 
 ## renv (development version)
 
+- [`renv::init()`](https://rstudio.github.io/renv/dev/reference/init.md)
+  now uses Posit Public Package Manager by default in Positron when the
+  session has the CRAN mirror Positron sets by default, as it already
+  does in RStudio. Other repositories set in Positron’s settings, and
+  any set with `options(repos = ...)`, are used as-is.
+  ([\#1963](https://github.com/rstudio/renv/issues/1963))
+
 - renv now stops querying <https://crandb.r-pkg.org> for the rest of the
   R session, with a warning, once a request to it fails because the host
   could not be reached or the request timed out. Previously, on networks
