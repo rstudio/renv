@@ -73,8 +73,8 @@ test_that("a disabled autoloader does not source the profile R is running", {
 
   skip_on_cran()
 
-  renv_tests_scope()
-  renv_infrastructure_write_activate(version = "1.0.0")
+  project <- renv_tests_scope()
+  renv_infrastructure_write_activate(project, version = "1.0.0")
 
   # R reads this file in place of the project profile, as it is named by
   # R_PROFILE_USER; pre-commit activates the environment for R hooks this way
@@ -104,8 +104,8 @@ test_that("a disabled autoloader sources the user profile", {
   skip_on_cran()
   skip_on_os("windows")
 
-  renv_tests_scope()
-  renv_infrastructure_write_activate(version = "1.0.0")
+  project <- renv_tests_scope()
+  renv_infrastructure_write_activate(project, version = "1.0.0")
   writeLines("source('renv/activate.R')", con = ".Rprofile")
 
   home <- renv_scope_tempfile("renv-home-")
