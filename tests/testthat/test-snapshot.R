@@ -1143,3 +1143,35 @@ test_that("crandb is not used to check the release of Bioconductor packages", {
   expect_match(problems, "nonexistent.package", fixed = TRUE)
 
 })
+
+test_that("snapshot does not require the Suggests of installed packages", {
+
+  renv_tests_scope("breakfast")
+  init()
+
+  # breakfast suggests egg, which the project does not use
+  fields <- c("Imports", "Depends", "LinkingTo", "Suggests")
+  settings$package.dependency.fields(fields)
+
+  lockfile <- snapshot()
+  expect_false("egg" %in% names(renv_lockfile_records(lockfile)))
+
+})
+
+test_that("snapshot ignores constraints on the Suggests of installed packages", {
+
+  renv_tests_scope(c("breakfast", "egg"))
+  init(settings = list(use.cache = FALSE))
+
+  descpath <- system.file("DESCRIPTION", package = "breakfast")
+  breakfast <- renv_description_read(descpath)
+  breakfast$Suggests <- "egg (>= 2.0.0)"
+  renv_dcf_write(breakfast, file = descpath)
+
+  fields <- c("Imports", "Depends", "LinkingTo", "Suggests")
+  settings$package.dependency.fields(fields)
+
+  lockfile <- snapshot()
+  expect_true("egg" %in% names(renv_lockfile_records(lockfile)))
+
+})
