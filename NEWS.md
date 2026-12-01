@@ -1,5 +1,11 @@
 # renv (development version)
 
+* `renv::sysreqs()` now gives a warning naming the packages that none of its
+  sources could describe, e.g. a package that is neither recorded in the
+  lockfile nor installed when `source = c("lockfile", "library")`. Previously,
+  such a package was reported in the same way as a package that declares no
+  system requirements. (#2456)
+
 * The R processes renv starts to install packages, and to download them in
   parallel, now do nothing until the R session that started them has
   answered, and that session only listens to the processes it started.
