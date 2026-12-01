@@ -2,6 +2,13 @@
 
 ## renv (development version)
 
+- [`renv::update()`](https://rstudio.github.io/renv/dev/reference/update.md)
+  now finds newer versions of packages that were installed from the
+  package cellar. Previously, these packages were skipped, and
+  [`renv::install()`](https://rstudio.github.io/renv/dev/reference/install.md)
+  had to be called to update them.
+  ([\#2204](https://github.com/rstudio/renv/issues/2204))
+
 - Fixed an issue where, with pak enabled, loading a project that uses
   Bioconductor failed with “Subprocess is busy or cannot start” when
   BiocManager was not yet installed, and left R processes running in the

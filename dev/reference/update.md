@@ -1,8 +1,8 @@
 # Update packages
 
 Update packages which are currently out-of-date. Currently supports
-CRAN, Bioconductor, other CRAN-like repositories, GitHub, GitLab, Git,
-and BitBucket.
+CRAN, Bioconductor, other CRAN-like repositories, the package cellar,
+GitHub, GitLab, Git, and BitBucket.
 
 Updates will only be checked from the same source – for example, if a
 package was installed from GitHub, but a newer version is available on
