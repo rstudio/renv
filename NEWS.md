@@ -1,5 +1,10 @@
 # renv (development version)
 
+* Fixed an issue where, with pak enabled, loading a project that uses
+  Bioconductor failed with "Subprocess is busy or cannot start" when
+  BiocManager was not yet installed, and left R processes running in the
+  background. renv no longer uses pak to install BiocManager. (#1628)
+
 * Fixed an issue where `renv::snapshot()` reported the packages suggested
   by installed packages as "required packages [that] are not installed",
   and checked the version requirements those packages put on their
