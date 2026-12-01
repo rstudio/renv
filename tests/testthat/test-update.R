@@ -174,3 +174,35 @@ test_that("update() ignores packages in other libraries by default", {
   expect_equal(renv_package_version("bread"), "1.0.0")
 
 })
+
+# https://github.com/rstudio/renv/issues/2204
+test_that("update() finds newer versions of packages in the cellar", {
+
+  skip_on_cran()
+  renv_tests_scope()
+
+  cellar <- renv_scope_tempfile("renv-cellar-")
+  ensure_directory(cellar)
+  renv_scope_envvars(RENV_PATHS_CELLAR = cellar)
+  renv_scope_options(renv.config.cache.enabled = FALSE)
+
+  # install a package that is only available from the cellar
+  file.copy(renv_tests_path("local/skeleton/skeleton_1.0.0.tar.gz"), cellar)
+  install("skeleton")
+  expect_equal(renv_package_version("skeleton"), "1.0.0")
+
+  # nothing newer is in the cellar yet
+  update()
+  expect_equal(renv_package_version("skeleton"), "1.0.0")
+
+  # a newer version is then added to the cellar, along with a
+  # file whose name does not hold a valid version
+  file.copy(renv_tests_path("local/skeleton/skeleton_1.0.1.tar.gz"), cellar)
+  file.create(file.path(cellar, "skeleton_1.0.1 (1).tar.gz"))
+  updates <- update(check = TRUE)
+  expect_equal(updates$new$skeleton$Version, "1.0.1")
+
+  update()
+  expect_equal(renv_package_version("skeleton"), "1.0.1")
+
+})

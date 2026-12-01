@@ -176,6 +176,43 @@ renv_update_find_github_impl <- function(record) {
 }
 
 
+renv_update_find_cellar <- function(records) {
+
+  # the cellar may hold a package as a source archive, a binary, or both
+  dbs <- lapply(renv_package_pkgtypes(), renv_available_packages_cellar)
+  packages <- unlist(lapply(dbs, `[[`, "Package"))
+  versions <- unlist(lapply(dbs, `[[`, "Version"))
+
+  lapply(
+    records,
+    renv_update_find_cellar_impl,
+    packages = packages,
+    versions = versions
+  )
+
+}
+
+renv_update_find_cellar_impl <- function(record, packages, versions) {
+
+  # versions are read from file names, which need not hold a valid version;
+  # e.g. 'pkg_1.0.0 (1).tar.gz', as a browser names a repeated download
+  candidates <- versions[packages == record$Package]
+  parsed <- numeric_version(candidates, strict = FALSE)
+  valid <- !is.na(parsed)
+  if (!any(valid) || empty(record$Version))
+    return(NULL)
+
+  ordered <- order(parsed[valid], decreasing = TRUE)
+  latest <- candidates[valid][[ordered[[1L]]]]
+  if (renv_version_compare(latest, record$Version) != 1L)
+    return(NULL)
+
+  # only the cellar is searched, so that a package kept there is never
+  # replaced by a package of the same name from a package repository
+  list(Package = record$Package, Version = latest, Source = "Cellar")
+
+}
+
 renv_update_find_remote <- function(records, type) {
 
   update <- switch(type,
@@ -225,6 +262,7 @@ renv_update_find <- function(records) {
     case(
       source == "bioconductor" ~ renv_update_find_repos(records),
       source == "repository"   ~ renv_update_find_repos(records),
+      source == "cellar"       ~ renv_update_find_cellar(records),
       source == "github"       ~ renv_update_find_github(records),
       source == "git"          ~ renv_update_find_git(records),
       source == "gitlab"       ~ renv_update_find_remote(records, "gitlab"),
@@ -253,8 +291,8 @@ renv_update_find <- function(records) {
 #'
 #' @description
 #' Update packages which are currently out-of-date. Currently supports CRAN,
-#' Bioconductor, other CRAN-like repositories, GitHub, GitLab, Git, and
-#' BitBucket.
+#' Bioconductor, other CRAN-like repositories, the package cellar, GitHub,
+#' GitLab, Git, and BitBucket.
 #'
 #' Updates will only be checked from the same source -- for example,
 #' if a package was installed from GitHub, but a newer version is
