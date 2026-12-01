@@ -416,10 +416,7 @@ renv_pak_restore <- function(lockfile,
   records <- records[c(restored$cached, restored$pak)]
 
   # convert into specs compatible with pak, and install
-  remotes <- c(
-    map_chr(requests, renv_record_format_remote, pak = TRUE),
-    restored$unknown
-  )
+  remotes <- map_chr(requests, renv_record_format_remote, pak = TRUE)
 
   # TODO: We previously tried converting version-ed remotes into "plain" remotes
   # if the package version happened to be current, but then 'pak' would choose
@@ -446,8 +443,7 @@ renv_pak_restore <- function(lockfile,
 
 # install those of 'packages' which are available in the cache, using the
 # lockfile's 'records'. returns the names of the packages installed from the
-# cache ('cached'), of those left for pak to install ('pak'), and of missing
-# dependencies of cached packages which the lockfile doesn't record ('unknown')
+# cache ('cached'), and of those left for pak to install ('pak')
 renv_pak_restore_cache <- function(records, packages, prompt, project) {
 
   library <- renv_libpaths_active()
@@ -455,7 +451,6 @@ renv_pak_restore_cache <- function(records, packages, prompt, project) {
   caches <- list()
   pending <- character()
   remaining <- character()
-  unknown <- character()
 
   queue <- packages
   while (length(queue)) {
@@ -471,17 +466,23 @@ renv_pak_restore_cache <- function(records, packages, prompt, project) {
       next
     }
 
-    caches[[package]] <- cache
-
-    # pak isn't asked for this package, so it won't install the dependencies
-    # which aren't among 'packages'. as pak would, install those which are
-    # missing, and leave those which are installed alone. a dependency the
-    # lockfile doesn't record is left to pak to find
+    # pak isn't asked for a cached package, so it won't install the
+    # dependencies which aren't among 'packages'. as pak would, install those
+    # which are missing, and leave those which are installed alone
     deps <- renv_graph_deps(renv_description_read(cache))
     deps <- setdiff(deps, c(packages, "renv", "pak"))
     missing <- deps[!map_lgl(deps, renv_package_installed)]
     queue <- c(queue, intersect(missing, names(records)))
-    unknown <- union(unknown, setdiff(missing, names(records)))
+
+    # only pak can find a dependency the lockfile doesn't record, and it needs
+    # the package's own remotes and version requirements to do so; leave the
+    # package to pak as well
+    if (!all(missing %in% names(records))) {
+      remaining <- c(remaining, package)
+      next
+    }
+
+    caches[[package]] <- cache
 
     # the library may have this cache entry already, as a link to it or
     # (without symlinks) as a copy, which shouldn't be made again each time
@@ -496,7 +497,7 @@ renv_pak_restore_cache <- function(records, packages, prompt, project) {
 
   }
 
-  restored <- list(cached = names(caches), pak = remaining, unknown = unknown)
+  restored <- list(cached = names(caches), pak = remaining)
   if (empty(pending))
     return(restored)
 

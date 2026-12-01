@@ -303,6 +303,11 @@ test_that("renv::update() works in projects using pak", {
   skip_on_windows()
   skip_if_not_installed("pak")
   pak <- renv_namespace_load("pak")
+
+  tempcache <- renv_scope_tempfile("renv-tempcache-")
+  ensure_directory(tempcache)
+  renv_scope_envvars(RENV_PATHS_CACHE = tempcache)
+
   renv_scope_options(renv.config.pak.enabled = TRUE)
   project <- renv_tests_scope()
 
@@ -315,6 +320,10 @@ test_that("renv::update() works in projects using pak", {
   quietly(update())
   expect_true(renv_package_installed("breakfast"))
   expect_equal(renv_package_version("breakfast"), "1.0.0")
+
+  # the updated package is cached (#1846)
+  cache <- renv_cache_list(packages = "breakfast")
+  expect_true("1.0.0" %in% renv_cache_path_components(cache)$Version)
 
 })
 
@@ -1009,7 +1018,7 @@ test_that("restore() installs the dependencies of a cached package with pak (#18
 
 })
 
-test_that("restore() asks pak for dependencies the lockfile doesn't record (#1846)", {
+test_that("restore() leaves a package to pak when the lockfile doesn't record a dependency (#1846)", {
 
   skip_on_cran()
   skip_on_windows()
@@ -1042,8 +1051,9 @@ test_that("restore() asks pak for dependencies the lockfile doesn't record (#184
     }
   )
 
+  # 'toast' is in the cache, but pak has to resolve its dependencies
   quietly(restore())
-  expect_equal(unname(requested), "bread")
+  expect_equal(unname(requested), "toast@1.0.0")
   expect_true(all(c("bread", "toast") %in% list.files(library)))
 
 })

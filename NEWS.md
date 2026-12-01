@@ -4,8 +4,8 @@
   configuration option). `renv::restore()` installs the packages it finds in
   the cache from there, and asks pak only for the rest; and the packages pak
   installs during `renv::install()`, `renv::restore()` and `renv::update()`
-  are added to the cache. Previously, pak downloaded and installed every
-  package, and nothing it installed was cached. (#1846)
+  are added to the cache. Previously, the cache was not used when pak was
+  enabled. (#1846)
 
 * `renv::restore()` now reports when the lockfile was generated with a
   different version of R than the one in use, as `renv::load()` and
