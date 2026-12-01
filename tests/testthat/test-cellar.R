@@ -258,3 +258,81 @@ test_that("the project cellar takes precedence over the global cellar", {
   expect_equal(renv_url_local_path(attr(latest, "url")), local)
 
 })
+
+# https://github.com/rstudio/renv/issues/2513
+test_that("the requested version is installed when the cellar has a newer one", {
+
+  skip_on_cran()
+  renv_tests_scope("skeleton")
+
+  cellar <- renv_scope_tempfile("renv-cellar-")
+  ensure_directory(cellar)
+  renv_scope_envvars(RENV_PATHS_CELLAR = cellar)
+  renv_scope_options(renv.config.cache.enabled = FALSE)
+
+  file.copy(renv_tests_path("local/skeleton/skeleton_1.0.0.tar.gz"), cellar)
+  file.copy(renv_tests_path("local/skeleton/skeleton_1.0.1.tar.gz"), cellar)
+
+  install("skeleton@1.0.0")
+  expect_equal(renv_package_version("skeleton"), "1.0.0")
+
+  # the same holds for a version recorded in a lockfile
+  lockfile <- snapshot(lockfile = NULL)
+  expect_equal(renv_lockfile_records(lockfile)$skeleton$Version, "1.0.0")
+
+  remove("skeleton")
+  restore(lockfile = lockfile)
+  expect_equal(renv_package_version("skeleton"), "1.0.0")
+
+  # a version that is not in the cellar is an error, not another version
+  remove("skeleton")
+  expect_error(install("skeleton@1.0.2"))
+  expect_false(renv_package_installed("skeleton"))
+
+})
+
+# https://github.com/rstudio/renv/issues/2513
+test_that("binary packages in the cellar are found by install()", {
+
+  skip_on_cran()
+  skip_if(identical(.Platform$pkgType, "source"), "binary packages are not used on this platform")
+  renv_tests_scope()
+
+  cellar <- renv_scope_tempfile("renv-cellar-")
+  ensure_directory(cellar)
+  renv_scope_envvars(RENV_PATHS_CELLAR = cellar)
+  renv_scope_options(renv.config.cache.enabled = FALSE, pkgType = "both")
+
+  # the cellar holds the newest version only as a binary. building one
+  # installs the package first; have that go to a temporary library
+  local({
+    renv_scope_wd(cellar)
+    library <- renv_scope_tempfile("renv-library-")
+    ensure_directory(library)
+    srcpath <- renv_tests_path("local/skeleton/skeleton_1.0.1.tar.gz")
+    args <- c("CMD", "INSTALL", "--build", "-l", renv_shell_path(library), renv_shell_path(srcpath))
+    renv_system_exec(R(), args)
+  })
+
+  install("skeleton")
+  expect_equal(renv_package_version("skeleton"), "1.0.1")
+
+  # an older version, as a source archive, changes nothing
+  file.copy(renv_tests_path("local/skeleton/skeleton_1.0.0.tar.gz"), cellar)
+
+  remove("skeleton")
+  install("skeleton")
+  expect_equal(renv_package_version("skeleton"), "1.0.1")
+
+  install("skeleton@1.0.0")
+  expect_equal(renv_package_version("skeleton"), "1.0.0")
+
+  install("skeleton@1.0.1")
+  expect_equal(renv_package_version("skeleton"), "1.0.1")
+
+  # update() installs the binary it finds
+  install("skeleton@1.0.0")
+  update()
+  expect_equal(renv_package_version("skeleton"), "1.0.1")
+
+})

@@ -1,5 +1,13 @@
 # renv (development version)
 
+* Fixed an issue where `renv::install()` and `renv::restore()` installed the
+  newest version of a package in the package cellar, and not the version
+  that was requested, when the cellar held more than one version. (#2513)
+
+* Fixed an issue where `renv::install()` did not find a package in the
+  package cellar that was available there only as a binary, or used an
+  older source version of it. (#2513)
+
 * `renv::restore()` now reports when the lockfile was generated with a
   different version of R than the one in use, as `renv::load()` and
   `renv::status()` already did. The report is repeated when packages fail

@@ -355,12 +355,35 @@ renv_graph_description_repository <- function(record, cache = FALSE) {
   if (!inherits(entry, "error"))
     return(as.list(entry))
 
+  # ask the cellar for the requested version. the lookup of the latest
+  # version, below, only knows the newest source archive in the cellar
+  # https://github.com/rstudio/renv/issues/2513
+  cellar <- renv_graph_description_cellar_find(package, version)
+  if (!is.null(cellar) && !is.null(version))
+    return(as.list(renv_graph_description_cellar(cellar)))
+
   # try cellar and archive fallback via renv_available_packages_latest;
   # neither is found by renv_available_packages_entry.
   # NOTE: renv_available_packages_latest only returns limited fields
   # (Package, Version, etc.) -- no Depends/Imports/LinkingTo, so these
   # records are supplemented from their package DESCRIPTION below
   latest <- catch(renv_available_packages_latest(package, type = type))
+
+  # with no version requested, the cellar's newest version is used unless a
+  # repository has one at least as new. that version may be a binary, which
+  # the lookup above did not see
+  if (!is.null(cellar)) {
+
+    preferred <-
+      inherits(latest, "error") ||
+      identical(renv_record_source(latest, normalize = TRUE), "cellar") ||
+      renv_version_gt(cellar$Version, latest$Version)
+
+    if (preferred)
+      return(as.list(renv_graph_description_cellar(cellar)))
+
+  }
+
   if (!inherits(latest, "error")) {
     if (is.null(version) || identical(latest$Version, version)) {
       if (identical(renv_record_source(latest, normalize = TRUE), "cellar"))
@@ -446,13 +469,47 @@ renv_graph_description_repository <- function(record, cache = FALSE) {
     }
   }
 
-  # if we found any entry at all (e.g. version filter excluded it),
-  # use the latest available description
-  if (!inherits(latest, "error"))
-    return(as.list(latest))
-
-  # all lookups failed; signal an error so the caller can warn
+  # all lookups failed; signal an error so the caller can warn. the latest
+  # entry is not used here: it has a version other than the one requested
   stopf("package '%s' is not available", package)
+
+}
+
+# the entry for a package in the cellar: the requested version, or the newest
+# one when no version is requested. a binary is preferred to a source archive
+# of the same version, as in renv_retrieve_cellar_find()
+renv_graph_description_cellar_find <- function(package, version = NULL) {
+
+  found <- NULL
+
+  for (type in renv_package_pkgtypes()) {
+
+    db <- renv_available_packages_cellar(type)
+    if (is.null(db))
+      next
+
+    # versions are read from file names, which need not hold a valid version
+    parsed <- numeric_version(db$Version, strict = FALSE)
+    keep <- db$Package == package & !is.na(parsed)
+    if (!is.null(version))
+      keep <- keep & db$Version == version
+
+    if (!any(keep))
+      next
+
+    # order() is stable, so that earlier cellars win among equal versions
+    matches <- which(keep)
+    newest <- matches[[order(parsed[matches], decreasing = TRUE)[[1L]]]]
+    entry <- as.list(rows(db, newest))
+    entry$Name <- "__renv_cellar__"
+    record <- renv_available_packages_record(entry, type)
+
+    if (is.null(found) || renv_version_gt(record$Version, found$Version))
+      found <- record
+
+  }
+
+  found
 
 }
 
