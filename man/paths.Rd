@@ -54,9 +54,9 @@ The variables that set the location of the project library, such as
 \code{RENV_PATHS_LIBRARY} and \code{RENV_PATHS_LIBRARY_ROOT}, must be set before the
 project is loaded, which normally happens when \R starts. renv chooses the
 project library at that point, and changing these variables later in the
-session does not change the library that packages are installed into:
-\code{renv::paths$library()} will then report a path other than the one in use,
-which is the first entry of \code{.libPaths()}.
+session does not change the library that packages are installed into, which
+is the first entry of \code{.libPaths()}. \code{renv::paths$library()}, and functions
+that use it such as \code{renv::status()}, would then refer to a different path.
 
 Staged package installations use a temporary directory within the project
 library root by default. When installing into a different library, or without
