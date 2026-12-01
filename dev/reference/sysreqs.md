@@ -58,6 +58,12 @@ sysreqs(
   record of the requested version, the latest CRAN release is used as a
   last resort.
 
+  When none of the sources can provide a record for a package,
+  `sysreqs()` gives a warning naming the package. Its system
+  requirements are not part of the result and, when `recursive = TRUE`,
+  nor are those of any dependencies that are reached only through that
+  package.
+
 - recursive:
 
   Boolean; should the system requirements of the recursive dependencies

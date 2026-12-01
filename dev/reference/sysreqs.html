@@ -106,7 +106,11 @@ installed copy of the package is only used if its version matches, and
 crandb is queried for that specific version. Otherwise, crandb is queried
 for the latest version available from the active package repositories.
 crandb only has records of CRAN releases; when it has no record of the
-requested version, the latest CRAN release is used as a last resort.</p></dd>
+requested version, the latest CRAN release is used as a last resort.</p>
+<p>When none of the sources can provide a record for a package, <code>sysreqs()</code>
+gives a warning naming the package. Its system requirements are not part
+of the result and, when <code>recursive = TRUE</code>, nor are those of any
+dependencies that are reached only through that package.</p></dd>
 
 
 <dt id="arg-recursive">recursive<a class="anchor" aria-label="anchor" href="#arg-recursive"></a></dt>
