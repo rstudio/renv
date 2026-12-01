@@ -291,6 +291,18 @@ test_that("the requested version is installed when the cellar has a newer one", 
   expect_error(install("skeleton@1.0.2"))
   expect_false(renv_package_installed("skeleton"))
 
+  # a record pinned to a commit is matched by that commit, not by its version
+  record <- list(
+    Package   = "skeleton",
+    Version   = "1.0.0",
+    Source    = "Repository",
+    RemoteSha = "1.0.0"
+  )
+  expect_equal(renv_graph_description_repository(record)$Source, "Cellar")
+
+  record$RemoteSha <- "0123abc"
+  expect_error(renv_graph_description_repository(record))
+
 })
 
 # https://github.com/rstudio/renv/issues/2513
@@ -336,5 +348,16 @@ test_that("binary packages in the cellar are found by install()", {
   install("skeleton@1.0.0")
   update()
   expect_equal(renv_package_version("skeleton"), "1.0.1")
+
+  # a newer source archive is passed over when source checks are turned off.
+  # only file names are read here, so a copy under another name will do
+  file.copy(
+    renv_tests_path("local/skeleton/skeleton_1.0.1.tar.gz"),
+    file.path(cellar, "skeleton_1.0.2.tar.gz")
+  )
+  expect_equal(renv_graph_description_cellar_find("skeleton")$Version, "1.0.2")
+
+  renv_scope_options(install.packages.check.source = "no")
+  expect_equal(renv_graph_description_cellar_find("skeleton")$Version, "1.0.1")
 
 })
