@@ -2,6 +2,16 @@
 
 ## renv (development version)
 
+- [`renv::restore()`](https://rstudio.github.io/renv/dev/reference/restore.md)
+  now reports when the lockfile was generated with a different version
+  of R than the one in use, as
+  [`renv::load()`](https://rstudio.github.io/renv/dev/reference/load.md)
+  and
+  [`renv::status()`](https://rstudio.github.io/renv/dev/reference/status.md)
+  already did. The report is repeated when packages fail to install,
+  since this is a common cause of such failures.
+  ([\#2087](https://github.com/rstudio/renv/issues/2087))
+
 - [`renv::update()`](https://rstudio.github.io/renv/dev/reference/update.md)
   now finds newer versions of packages that were installed from the
   package cellar. Previously, these packages were skipped, and
