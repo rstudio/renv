@@ -80,7 +80,12 @@ install(
 
   Packages which should not be installed. `exclude` is useful when using
   `renv::install()` to install all dependencies in a project, except for
-  a specific set of packages.
+  a specific set of packages. An excluded package is also left out when
+  it is an optional dependency of a package being installed, e.g. a
+  package in `Suggests` that the `dependencies` argument would otherwise
+  install. A package which is required by a package being installed (in
+  its `Depends`, `Imports` or `LinkingTo`) is installed even when it is
+  excluded.
 
 - library:
 

@@ -2,6 +2,14 @@
 
 ## renv (development version)
 
+- `renv::install(exclude = <...>)` now also leaves out an excluded
+  package when it is an optional dependency of a package being
+  installed; for example, a package in `Suggests` with
+  `dependencies = "most"`. Previously, `exclude` applied only to the
+  packages requested for installation. A package required by a package
+  being installed is still installed.
+  ([\#1872](https://github.com/rstudio/renv/issues/1872))
+
 - renv no longer supports BiocInstaller, the package used to install
   Bioconductor packages with R versions older than 3.5.0.
   ([\#1492](https://github.com/rstudio/renv/issues/1492))

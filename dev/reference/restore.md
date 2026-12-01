@@ -58,8 +58,8 @@ restore(
   A subset of packages to be excluded during restore. This can be useful
   for when you'd like to restore all but a subset of packages from a
   lockfile. Note that if you attempt to exclude a package which is
-  required as the recursive dependency of another package, your request
-  will be ignored.
+  required as the recursive dependency of another package being
+  restored, your request will be ignored.
 
 - rebuild:
 
