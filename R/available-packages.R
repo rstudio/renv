@@ -1,5 +1,8 @@
 the$rejected_packages <- new.env(parent = emptyenv())
 
+# set once a request to crandb fails without crandb having answered
+the$crandb_unreachable <- FALSE
+
 # tools for querying information about packages available on CRAN.
 # note that this does _not_ merge package entries from multiple repositories;
 # rather, a list of databases is returned (one for each repository)
@@ -688,7 +691,7 @@ renv_available_packages_crandb_query_impl <- function(package) {
   url <- sprintf("https://crandb.r-pkg.org/%s/all", URLencode(package, reserved = TRUE))
   destfile <- tempfile("renv-crandb-", fileext = ".json")
 
-  status <- catch(download(url, destfile = destfile, quiet = TRUE))
+  status <- catch(renv_available_packages_crandb_download(url, destfile))
   if (inherits(status, "error"))
     return(NULL)
 
@@ -699,6 +702,38 @@ renv_available_packages_crandb_query_impl <- function(package) {
     return(NULL)
 
   json
+
+}
+
+# make every request to crandb through this function: on some networks each
+# one hangs until it times out, so all of them have to stop after the first
+# request that couldn't reach crandb (#2455)
+renv_available_packages_crandb_download <- function(url, destfile) {
+
+  if (the$crandb_unreachable)
+    stopf("crandb could not be reached earlier in this R session")
+
+  status <- catch(download(url, destfile = destfile, quiet = TRUE))
+  if (!inherits(status, "error"))
+    return(status)
+
+  # crandb answers with an error for packages it has no record of, which
+  # says nothing about the next package; only give up if it didn't answer
+  if (!renv_download_error_unreachable(status))
+    stop(status)
+
+  # set this before warning, as the warning is an error with options(warn = 2)
+  the$crandb_unreachable <- TRUE
+
+  # a warning rather than output: this is said only once, and so must not be
+  # lost when output is turned off
+  parts <- c(
+    "crandb.r-pkg.org could not be reached; renv will not query it again in this R session.",
+    "Set options(renv.config.crandb.enabled = FALSE) to keep renv from querying it during install and restore."
+  )
+
+  warning(paste(parts, collapse = "\n"), call. = FALSE)
+  stop(status)
 
 }
 

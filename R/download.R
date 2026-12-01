@@ -103,8 +103,15 @@ download <- function(url,
   if (inherits(status, "condition"))
     renv_download_error(url, "%s", conditionMessage(status))
 
-  if (status != 0L)
-    renv_download_error(url, "error code %i", status)
+  if (status != 0L) {
+    renv_download_error(
+      url,
+      "error code %i",
+      status,
+      method = renv_download_method(),
+      status = status
+    )
+  }
 
   if (!file.exists(tempfile))
     renv_download_error(url, "%s", "unknown reason")
@@ -1372,10 +1379,29 @@ renv_download_available_fallback <- function(url) {
 
 }
 
-renv_download_error <- function(url, fmt, ...) {
+# 'method' and 'status' are the download method and the exit code of the
+# program it ran, when that is how the failure was reported
+renv_download_error <- function(url, fmt, ..., method = NULL, status = NULL) {
+
   msg <- sprintf(fmt, ...)
   renv_download_status(sprintf("\tERROR [%s]", msg))
-  stopf("error downloading '%s' [%s]", url, msg, call. = FALSE)
+
+  error <- simpleError(sprintf("error downloading '%s' [%s]", url, msg))
+  error$method <- method
+  error$status <- status
+  stop(error)
+
+}
+
+# did this download fail without the server having answered? only the exit
+# codes of curl can tell us: the proxy (5) or the host (6) could not be
+# resolved, the connection failed (7), or the request timed out (28).
+#
+# don't add codes that curl uses when the server answered with an error, e.g.
+# for a file it does not have. that is 22, but the curl 8.7.1 included with
+# macOS exits with 56 when such an answer arrives over HTTP/2
+renv_download_error_unreachable <- function(error) {
+  identical(error$method, "curl") && isTRUE(error$status %in% c(5L, 6L, 7L, 28L))
 }
 
 # report the status of a completed download attempt -- printed eagerly by
