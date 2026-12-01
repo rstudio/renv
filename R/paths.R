@@ -297,6 +297,14 @@ renv_paths_root_default_tempdir <- function() {
 #' site-wide file at `file.path(R.home("etc"), "Renviron.site")`. See
 #' [Startup] for more details).
 #'
+#' The variables that set the location of the project library, such as
+#' `RENV_PATHS_LIBRARY` and `RENV_PATHS_LIBRARY_ROOT`, must be set before the
+#' project is loaded, which normally happens when \R starts. renv chooses the
+#' project library at that point, and changing these variables later in the
+#' session does not change the library that packages are installed into:
+#' `renv::paths$library()` will then report a path other than the one in use,
+#' which is the first entry of `.libPaths()`.
+#'
 #' Staged package installations use a temporary directory within the project
 #' library root by default. When installing into a different library, or without
 #' an active project, staging takes place within the destination library instead.
