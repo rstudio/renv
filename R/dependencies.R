@@ -574,9 +574,12 @@ renv_dependencies_discover_follow <- function(paths) {
     if (empty(targets))
       break
 
+    # a file that is read as R code holds R code, whatever its name
     paths <- c(paths, targets)
-    for (target in targets)
-      deps$push(renv_dependencies_discover_impl(target))
+    for (target in targets) {
+      callback <- renv_dependencies_callback(target) %||% renv_dependencies_discover_r
+      deps$push(renv_dependencies_discover_impl(target, callback))
+    }
 
   }
 
@@ -625,7 +628,7 @@ renv_dependencies_reference_resolve_box <- function(target, beside, root) {
   # importing file. the root isn't part of box's search path: it stands in
   # for a search path that is set while the project's code runs
   dirs <- beside
-  if (!grepl("^[.]{1,2}/", target)) {
+  if (!grepl("^[.]{1,2}(/|$)", target)) {
     path <- Sys.getenv("R_BOX_PATH")
     path <- if (nzchar(path))
       strsplit(path, .Platform$path.sep, fixed = TRUE)[[1L]]
@@ -640,9 +643,8 @@ renv_dependencies_reference_resolve_box <- function(target, beside, root) {
 
 }
 
-renv_dependencies_discover_impl <- function(path) {
+renv_dependencies_discover_impl <- function(path, callback = renv_dependencies_callback(path)) {
 
-  callback <- renv_dependencies_callback(path)
   if (is.null(callback)) {
     return(NULL)
   }
@@ -1987,9 +1989,15 @@ renv_dependencies_discover_r_use_box <- function(node, envir) {
     as.character(node[[2L]])
   }
 
-  # the names `.` and `..` are special place holders and don't refer to packages
-  if (is.null(name) || name == "." || name == "..")
+  if (is.null(name))
     return(FALSE)
+
+  # the names `.` and `..` don't refer to packages: they're the modules in the
+  # importing file's directory and in its parent, as in `box::use(mod = .)`
+  if (name == "." || name == "..") {
+    renv_dependencies_reference_push("box", name)
+    return(FALSE)
+  }
 
   renv_dependencies_discover_r_add(envir, name)
   TRUE
@@ -2048,6 +2056,10 @@ renv_dependencies_discover_r_source_file <- function(file) {
   }
 
   if (!is.character(file) || length(file) != 1L)
+    return(FALSE)
+
+  # a script read from a URL isn't a file that can be scanned
+  if (grepl("^[[:alpha:]][[:alnum:]+.-]*://", file))
     return(FALSE)
 
   renv_dependencies_reference_push(type, file)

@@ -1600,14 +1600,14 @@ test_that("followed files are looked for beside the file and in the project", {
 
   chapter <- heredoc('
     box::use(R/module)
-    source("local.R")
+    source("local.inc")
     source("R/utils.R")
     source(here::here("R", "here.R"))
   ')
   writeLines(chapter, con = "chapters/chapter.R")
 
   writeLines("library(A)", con = "R/module.R")
-  writeLines("library(B)", con = "chapters/local.R")
+  writeLines("library(B)", con = "chapters/local.inc")
   writeLines("library(C)", con = "R/utils.R")
   writeLines("library(D)", con = "R/here.R")
 
@@ -1624,17 +1624,20 @@ test_that("followed box modules are looked for in the box search path", {
 
   writeLines("box::use(tools/plots, tools/tables)", con = "script.R")
   writeLines("library(A)", con = "modules/tools/plots/__init__.r")
-  writeLines("library(B)", con = "modules/tools/tables.R")
+
+  # '.' is the module in the importing file's directory
+  writeLines(c("library(B)", "box::use(tools = .)"), con = "modules/tools/tables.R")
+  writeLines("library(C)", con = "modules/tools/__init__.R")
 
   renv_scope_envvars(R_BOX_PATH = NULL)
   renv_scope_options(box.path = file.path(getwd(), "modules"))
   deps <- dependencies("script.R", follow = TRUE)
-  expect_setequal(deps$Package, c("A", "B", "box"))
+  expect_setequal(deps$Package, c("A", "B", "C", "box"))
 
   renv_scope_options(box.path = NULL)
   renv_scope_envvars(R_BOX_PATH = file.path(getwd(), "modules"))
   deps <- dependencies("script.R", follow = TRUE)
-  expect_setequal(deps$Package, c("A", "B", "box"))
+  expect_setequal(deps$Package, c("A", "B", "C", "box"))
 
 })
 
@@ -1649,6 +1652,7 @@ test_that("files that can't be followed are reported as problems", {
     source("missing.R")
     box::use(./absent)
     source(path)
+    source("https://example.com/script.R")
   ')
   writeLines(code, con = "script.R")
 
