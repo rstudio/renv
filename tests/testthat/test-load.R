@@ -219,3 +219,57 @@ test_that("renv_load_check_namespaces ignores namespaces renv loaded itself", {
   expect_false(result)
 
 })
+
+test_that("a project can be loaded while working in another directory", {
+
+  # pre-commit keeps the environment for R hooks in an renv project outside the
+  # repository the hooks run in; this mirrors how it activates that project, in
+  # https://github.com/pre-commit/pre-commit/blob/main/pre_commit/languages/r.py
+  skip_on_cran()
+
+  envdir <- renv_tests_scope("bread")
+  init()
+  renv_imbue_impl(project = envdir, force = TRUE)
+
+  profile <- sprintf(
+    'suppressWarnings({old <- setwd("%1$s"); source("renv/activate.R"); setwd(old); renv::load("%1$s");})',
+    envdir
+  )
+  writeLines(profile, con = "activate.R")
+
+  # the repository may have a profile of its own, which should not be read
+  repo <- renv_scope_tempfile("renv-repo-")
+  ensure_directory(repo)
+  rprofile <- file.path(repo, ".Rprofile")
+  writeLines("stop('the repository profile was sourced')", con = rprofile)
+  renv_scope_wd(repo)
+
+  # unset TESTTHAT, as load() never switches projects under testthat
+  renv_scope_envvars(
+    R_PROFILE_USER = file.path(envdir, "activate.R"),
+    RENV_PROJECT = NULL,
+    TESTTHAT = NULL
+  )
+
+  hook <- renv_test_code({
+    paths <- c(getwd(), renv::project(), find.package("bread"))
+    writeLines(normalizePath(paths, winslash = "/"))
+  })
+
+  exe <- if (renv_platform_windows()) "Rscript.exe" else "Rscript"
+  rscript <- file.path(R.home("bin"), exe)
+  args <- c(
+    "--no-save", "--no-restore", "--no-site-file", "--no-environ",
+    renv_shell_path(hook)
+  )
+  output <- renv_system_exec(rscript, args, action = "running a hook")
+
+  library <- renv_paths_library(project = envdir)
+  expected <- c(
+    renv_path_normalize(repo),
+    envdir,
+    renv_path_normalize(file.path(library, "bread"))
+  )
+  expect_equal(tail(output, n = 3L), expected)
+
+})
