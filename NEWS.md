@@ -5,6 +5,14 @@
   go unreported and, with R older than 4.0, the output shown for a failed
   package installation could be garbled. (#2528)
 
+* Fixed an issue where `renv::install()` and `renv::restore()` installed the
+  newest version of a package in the package cellar, and not the version
+  that was requested, when the cellar held more than one version. (#2513)
+
+* Fixed an issue where `renv::install()` did not find a package in the
+  package cellar that was available there only as a binary, or used an
+  older source version of it. (#2513)
+
 * `renv::install(exclude = <...>)` now also leaves out an excluded package
   when it is an optional dependency of a package being installed; for
   example, a package in `Suggests` with `dependencies = "most"`. Previously,

@@ -3,9 +3,11 @@ test_that("renv can find packages located in the cellar", {
   skip_on_cran()
   renv_tests_scope()
 
-  # copy some packages into the cellar
-  cellar <- renv_paths_cellar()
+  # copy some packages into the cellar. these are packages that other tests
+  # install from the test repository, so use a cellar of our own
+  cellar <- renv_scope_tempfile("renv-cellar-")
   ensure_directory(cellar)
+  renv_scope_envvars(RENV_PATHS_CELLAR = cellar)
 
   repopath <- renv_tests_repopath()
   packages <- list.files(
@@ -256,5 +258,108 @@ test_that("the project cellar takes precedence over the global cellar", {
   renv_scope_options(repos = character())
   latest <- renv_available_packages_latest("precpkg", type = "source")
   expect_equal(renv_url_local_path(attr(latest, "url")), local)
+
+})
+
+# https://github.com/rstudio/renv/issues/2513
+test_that("the requested version is installed when the cellar has a newer one", {
+
+  skip_on_cran()
+  renv_tests_scope("skeleton")
+
+  cellar <- renv_scope_tempfile("renv-cellar-")
+  ensure_directory(cellar)
+  renv_scope_envvars(RENV_PATHS_CELLAR = cellar)
+  renv_scope_options(renv.config.cache.enabled = FALSE)
+
+  file.copy(renv_tests_path("local/skeleton/skeleton_1.0.0.tar.gz"), cellar)
+  file.copy(renv_tests_path("local/skeleton/skeleton_1.0.1.tar.gz"), cellar)
+
+  install("skeleton@1.0.0")
+  expect_equal(renv_package_version("skeleton"), "1.0.0")
+
+  # the same holds for a version recorded in a lockfile
+  lockfile <- snapshot(lockfile = NULL)
+  expect_equal(renv_lockfile_records(lockfile)$skeleton$Version, "1.0.0")
+
+  remove("skeleton")
+  restore(lockfile = lockfile)
+  expect_equal(renv_package_version("skeleton"), "1.0.0")
+
+  # a version that is not in the cellar is an error, not another version
+  remove("skeleton")
+  expect_error(install("skeleton@1.0.2"))
+  expect_false(renv_package_installed("skeleton"))
+
+  # a record pinned to a commit is matched by that commit, not by its version
+  record <- list(
+    Package   = "skeleton",
+    Version   = "1.0.0",
+    Source    = "Repository",
+    RemoteSha = "1.0.0"
+  )
+  expect_equal(renv_graph_description_repository(record)$Source, "Cellar")
+
+  record$RemoteSha <- "0123abc"
+  expect_error(renv_graph_description_repository(record))
+
+})
+
+# https://github.com/rstudio/renv/issues/2513
+test_that("binary packages in the cellar are found by install()", {
+
+  skip_on_cran()
+  skip_if(identical(.Platform$pkgType, "source"), "binary packages are not used on this platform")
+  renv_tests_scope()
+
+  cellar <- renv_scope_tempfile("renv-cellar-")
+  ensure_directory(cellar)
+  renv_scope_envvars(RENV_PATHS_CELLAR = cellar)
+  renv_scope_options(renv.config.cache.enabled = FALSE, pkgType = "both")
+
+  # the cellar holds the newest version only as a binary. building one
+  # installs the package first; have that go to a temporary library
+  local({
+    renv_scope_wd(cellar)
+    library <- renv_scope_tempfile("renv-library-")
+    ensure_directory(library)
+    srcpath <- renv_tests_path("local/skeleton/skeleton_1.0.1.tar.gz")
+    args <- c("CMD", "INSTALL", "--build", "-l", renv_shell_path(library), renv_shell_path(srcpath))
+    renv_system_exec(R(), args)
+  })
+
+  install("skeleton")
+  expect_equal(renv_package_version("skeleton"), "1.0.1")
+
+  # an older version, as a source archive, changes nothing
+  file.copy(renv_tests_path("local/skeleton/skeleton_1.0.0.tar.gz"), cellar)
+
+  remove("skeleton")
+  install("skeleton")
+  expect_equal(renv_package_version("skeleton"), "1.0.1")
+
+  install("skeleton@1.0.0")
+  expect_equal(renv_package_version("skeleton"), "1.0.0")
+
+  install("skeleton@1.0.1")
+  expect_equal(renv_package_version("skeleton"), "1.0.1")
+
+  # update() installs the binary it finds
+  install("skeleton@1.0.0")
+  update()
+  expect_equal(renv_package_version("skeleton"), "1.0.1")
+
+  # a newer source archive is passed over when source checks are turned off.
+  # only file names are read here, so a copy under another name will do
+  file.copy(
+    renv_tests_path("local/skeleton/skeleton_1.0.1.tar.gz"),
+    file.path(cellar, "skeleton_1.0.2.tar.gz")
+  )
+
+  renv_scope_options(install.packages.check.source = "yes")
+  expect_equal(renv_graph_description_cellar_find("skeleton")$Version, "1.0.2")
+
+  renv_scope_options(install.packages.check.source = "no")
+  expect_equal(renv_graph_description_cellar_find("skeleton")$Version, "1.0.1")
 
 })
