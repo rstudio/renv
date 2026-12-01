@@ -5,6 +5,27 @@
   as it already does in RStudio. Other repositories set in Positron's
   settings, and any set with `options(repos = ...)`, are used as-is. (#1963)
 
+* renv now stops querying <https://crandb.r-pkg.org> for the rest of the R
+  session, with a warning, once a request to it fails because the host could
+  not be reached or the request timed out. Previously, on networks where
+  those requests hang until they time out, renv waited for that timeout once
+  for each package it looked up, so `renv::restore()` could appear to freeze.
+  An error reported by crandb itself, as for a package which is not on CRAN,
+  does not have this effect. This relies on the `curl` program, which renv
+  uses for downloads by default when it is installed. (#2455)
+
+* `renv::restore()` and `renv::install()` now read the dependencies of a
+  package that will be installed from the cache from the cached copy, when
+  the package's version is no longer the one offered by its repository.
+  Previously, renv asked crandb for them, or downloaded the package's
+  archived sources, before installing the package from the cache. (#2457)
+
+* `renv::sysreqs()` now gives a warning naming the packages that none of its
+  sources could describe, e.g. a package that is neither recorded in the
+  lockfile nor installed when `source = c("lockfile", "library")`. Previously,
+  such a package was reported in the same way as a package that declares no
+  system requirements. (#2456)
+
 * The R processes renv starts to install packages, and to download them in
   parallel, now do nothing until the R session that started them has
   answered, and that session only listens to the processes it started.
