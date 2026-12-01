@@ -186,6 +186,60 @@ test_that("restore ignores packages of incompatible architecture", {
 
 })
 
+test_that("restore() reports a lockfile generated with another version of R", {
+
+  skip_on_cran()
+  renv_tests_scope("bread")
+  init()
+
+  remove.packages("bread", lib = renv_libpaths_active())
+  renv_scope_options(renv.verbose = TRUE)
+
+  # no report when the versions match
+  output <- capture.output(restore())
+  expect_false(any(grepl("generated with R", output, fixed = TRUE)))
+  expect_true(renv_package_installed("bread"))
+
+  # only the major and minor versions are compared
+  current <- unclass(getRversion())[[1L]]
+  lockfile <- renv_lockfile_load(project = getwd())
+  lockfile$R$Version <- sprintf("%i.%i.99", current[[1L]], current[[2L]])
+  renv_lockfile_save(lockfile, project = getwd())
+
+  output <- capture.output(restore())
+  expect_false(any(grepl("generated with R", output, fixed = TRUE)))
+
+  # https://github.com/rstudio/renv/issues/2087
+  lockfile$R$Version <- "1.0.0"
+  renv_lockfile_save(lockfile, project = getwd())
+  remove.packages("bread", lib = renv_libpaths_active())
+
+  expected <- sprintf(
+    "- The lockfile was generated with R 1.0.0, but you're using R %s.",
+    getRversion()
+  )
+
+  output <- capture.output(restore())
+  expect_equal(sum(output == expected), 1L)
+  expect_true(renv_package_installed("bread"))
+
+  # when packages fail to install, the report is repeated next to the failure
+  lockfile$Packages$bread$Version <- "9.9.9"
+  renv_lockfile_save(lockfile, project = getwd())
+  remove.packages("bread", lib = renv_libpaths_active())
+
+  output <- capture.output(
+    expect_warning(
+      expect_error(restore(retry = FALSE)),
+      "using dependencies from the latest version"
+    )
+  )
+
+  expect_equal(sum(output == expected), 1L)
+  expect_equal(sum(grepl("this may be why packages failed to install", output, fixed = TRUE)), 1L)
+
+})
+
 test_that("restore handled records without version set", {
 
   renv_tests_scope()
