@@ -624,6 +624,34 @@ test_that("custom dependency fields in install are supported", {
   expect_true(renv_package_installed("egg"))
 })
 
+test_that("install(exclude = ...) leaves out an excluded Suggests dependency", {
+
+  renv_tests_scope()
+
+  # egg is in the Suggests of breakfast; oatmeal is in its Depends
+  install("breakfast", dependencies = "most", exclude = c("egg", "oatmeal"))
+  expect_true(renv_package_installed("breakfast"))
+  expect_false(renv_package_installed("egg"))
+
+  # breakfast can't be installed without oatmeal, so that request is ignored
+  expect_true(renv_package_installed("oatmeal"))
+
+})
+
+test_that("install(exclude = ...) keeps a Suggests dependency another field needs", {
+
+  desc <- list(
+    Package  = "example",
+    Imports  = "bread",
+    Suggests = "bread, egg, toast"
+  )
+
+  fields <- c("Imports", "Suggests")
+  deps <- renv_graph_deps(desc, fields = fields, excluded = c("bread", "egg"))
+  expect_setequal(deps, c("bread", "toast"))
+
+})
+
 test_that("install has user-friendly output", {
 
   renv_scope_libpaths()

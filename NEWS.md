@@ -1,5 +1,11 @@
 # renv (development version)
 
+* `renv::install(exclude = <...>)` now also leaves out an excluded package
+  when it is an optional dependency of a package being installed; for
+  example, a package in `Suggests` with `dependencies = "most"`. Previously,
+  `exclude` applied only to the packages requested for installation. A
+  package required by a package being installed is still installed. (#1872)
+
 * `renv::restore()` now reports when the lockfile was generated with a
   different version of R than the one in use, as `renv::load()` and
   `renv::status()` already did. The report is repeated when packages fail
