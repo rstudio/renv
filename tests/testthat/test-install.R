@@ -983,6 +983,39 @@ test_that("irrelevant R version requirements don't prevent package installation"
 
 })
 
+# https://github.com/rstudio/renv/issues/1871
+test_that("install() keeps the installed version of a package the project depends on", {
+
+  renv_tests_scope()
+  init(bare = TRUE)
+
+  desc <- heredoc("
+    Type: Package
+    Package: myproject
+    Version: 0.1.0
+    Imports: toast
+    Suggests: bread
+  ")
+  writeLines(desc, con = "DESCRIPTION")
+
+  install()
+  expect_equal(renv_package_version("bread"), "1.0.0")
+
+  install("bread@0.1.0")
+  expect_equal(renv_package_version("bread"), "0.1.0")
+
+  # installing another package shouldn't bring bread back to the latest version
+  install("toast")
+  expect_equal(renv_package_version("bread"), "0.1.0")
+
+  install("toast", rebuild = TRUE)
+  expect_equal(renv_package_version("bread"), "0.1.0")
+
+  install()
+  expect_equal(renv_package_version("bread"), "0.1.0")
+
+})
+
 test_that("the remotes field in a package's DESCRIPTION is honoured", {
 
   skip_on_cran()
