@@ -47,10 +47,9 @@ the$install_step_width <- 40L
 #'
 #' will install the latest-available version of Biobase from Bioconductor.
 #'
-#' renv depends on BiocManager (or, for older versions of \R, BiocInstaller)
-#' for the installation of packages from Bioconductor. If these packages are
-#' not available, renv will attempt to automatically install them before
-#' fulfilling the installation request.
+#' renv depends on BiocManager for the installation of packages from
+#' Bioconductor. If BiocManager is not available, renv will attempt to
+#' automatically install it before fulfilling the installation request.
 #'
 #' @inherit renv-params
 #'
@@ -227,7 +226,7 @@ install <- function(packages = NULL,
   # so they're available for transitive dependency resolution in graph_init
   if (renv_bioconductor_enabled(project = project) && renv_bioconductor_required(remotes)) {
     renv_scope_bioconductor(project = project)
-    bioc <- c(renv_bioconductor_manager(), "BiocVersion")
+    bioc <- c("BiocManager", "BiocVersion")
     packages <- unique(c(packages, bioc))
   }
 

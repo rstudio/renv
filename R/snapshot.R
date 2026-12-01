@@ -413,8 +413,7 @@ renv_snapshot_validate_bioconductor <- function(project, lockfile, libpaths) {
   if (!"Bioconductor" %in% sources)
     return(problems)
 
-  # check for BiocManager or BiocInstaller
-  package <- renv_bioconductor_manager()
+  package <- "BiocManager"
   if (!package %in% names(records)) {
 
     text <- c(

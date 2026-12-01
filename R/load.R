@@ -627,8 +627,8 @@ renv_load_python_condaenv <- function(project, fields) {
 
 renv_load_bioconductor <- function(project, bioconductor, lockfile = NULL) {
 
-  # we don't try to support older R anymore
-  if (getRversion() < "3.4")
+  # older versions of R used BiocInstaller, which renv no longer supports
+  if (getRversion() < "3.5")
     return()
 
   # if we don't have a valid Bioconductor version, bail
