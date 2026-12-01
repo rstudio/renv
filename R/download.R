@@ -582,7 +582,7 @@ renv_download_parallel_curl_pipe <- function(command, callback) {
   while (TRUE) {
 
     # check for input
-    line <- readLines(conn, n = 1L, warn = FALSE)
+    line <- renv_pipe_readline(conn)
     if (length(line) == 0L)
       break
 
@@ -634,7 +634,8 @@ renv_download_parallel_curl_socket <- function(command, callback) {
       timeout = 60
     )
 
-    conn <- pipe(!!piped, open = "r")
+    conn <- pipe(!!piped, open = !!renv_pipe_mode())
+    readline <- !!renv_pipe_readline
 
     on.exit(close(conn), add = TRUE)
 
@@ -642,7 +643,7 @@ renv_download_parallel_curl_socket <- function(command, callback) {
 
       while (TRUE) {
 
-        line <- readLines(conn, n = 1L, warn = FALSE)
+        line <- readline(conn)
         if (length(line) == 0L)
           break
 

@@ -1,5 +1,10 @@
 # renv (development version)
 
+* Fixed an issue where, on Windows with versions of R older than 4.4, renv
+  could misread the output of the programs it runs. Download progress could
+  go unreported and, with R older than 4.0, the output shown for a failed
+  package installation could be garbled. (#2528)
+
 * `renv::install(exclude = <...>)` now also leaves out an excluded package
   when it is an optional dependency of a package being installed; for
   example, a package in `Suggests` with `dependencies = "most"`. Previously,
