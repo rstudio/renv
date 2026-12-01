@@ -1,5 +1,10 @@
 # renv (development version)
 
+* `renv::restore()` now reports when the lockfile was generated with a
+  different version of R than the one in use, as `renv::load()` and
+  `renv::status()` already did. The report is repeated when packages fail
+  to install, since this is a common cause of such failures. (#2087)
+
 * Fixed an issue where, with pak enabled, loading a project that uses
   Bioconductor failed with "Subprocess is busy or cannot start" when
   BiocManager was not yet installed, and left R processes running in the

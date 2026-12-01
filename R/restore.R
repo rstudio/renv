@@ -124,6 +124,12 @@ restore <- function(project = NULL,
   # repair potential issues in the lockfile
   lockfile <- renv_lockfile_repair(lockfile)
 
+  # the package versions in the lockfile were chosen for the version of R
+  # recorded there, and may not install with another one; say so before
+  # the first prompt, while the user can still switch (#2087)
+  fmt <- "- The lockfile was generated with R %s, but you're using R %s."
+  renv_restore_report_version(lockfile, fmt)
+
   # check for system requirements from these packages
   if (config$sysreqs.check(default = renv_platform_linux())) {
     records <- renv_lockfile_records(lockfile)
@@ -300,6 +306,12 @@ renv_restore_run_actions <- function(project, actions, current, lockfile, descri
   # packages (#2380)
   failed <- renv_graph_install_failed(records, packages)
   if (length(failed)) {
+
+    # repeat the note printed when the restore began: by now it sits above
+    # the installation output, far from the errors it may explain (#2087)
+    fmt <- "- The lockfile was generated with R %s, but you're using R %s; this may be why packages failed to install."
+    renv_restore_report_version(lockfile, fmt)
+
     rolledback <- attr(records, "rolledback", exact = TRUE)
     retrying <- c(failed, rolledback)
 
@@ -388,6 +400,18 @@ renv_restore_recover <- function(failed,
     return(NULL)
 
   renv_graph_install(descriptions)
+
+}
+
+renv_restore_report_version <- function(lockfile, fmt) {
+
+  # compare major and minor versions only, as load() and status() do
+  version <- lockfile$R$Version
+  if (is.null(version) || renv_version_eq(version, getRversion(), n = 2L))
+    return(invisible(FALSE))
+
+  writef(fmt, version, getRversion())
+  invisible(TRUE)
 
 }
 
