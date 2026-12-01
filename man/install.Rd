@@ -56,7 +56,12 @@ of dependencies in the project.}
 
 \item{exclude}{Packages which should not be installed. \code{exclude} is useful
 when using \code{renv::install()} to install all dependencies in a project,
-except for a specific set of packages.}
+except for a specific set of packages. An excluded package is also left
+out when it is an optional dependency of a package being installed, e.g.
+a package in \code{Suggests} that the \code{dependencies} argument would otherwise
+install. A package which is required by a package being installed (in
+its \code{Depends}, \code{Imports} or \code{LinkingTo}) is installed even when it is
+excluded.}
 
 \item{library}{The \R library to be used. When \code{NULL}, the active project
 library will be used instead.}
@@ -141,10 +146,9 @@ For example,
 
 will install the latest-available version of Biobase from Bioconductor.
 
-renv depends on BiocManager (or, for older versions of \R, BiocInstaller)
-for the installation of packages from Bioconductor. If these packages are
-not available, renv will attempt to automatically install them before
-fulfilling the installation request.
+renv depends on BiocManager for the installation of packages from
+Bioconductor. If BiocManager is not available, renv will attempt to
+automatically install it before fulfilling the installation request.
 }
 
 \examples{

@@ -45,8 +45,8 @@ the$restore_state <- NULL
 #' @param exclude A subset of packages to be excluded during restore. This can
 #'  be useful for when you'd like to restore all but a subset of packages from
 #'  a lockfile. Note that if you attempt to exclude a package which is required
-#'  as the recursive dependency of another package, your request will be
-#'  ignored.
+#'  as the recursive dependency of another package being restored, your
+#'  request will be ignored.
 #'
 #' @param strict Boolean; when `TRUE`, packages whose lockfile records contain
 #'   a repository URL in the `Repository` field will only be retrieved from

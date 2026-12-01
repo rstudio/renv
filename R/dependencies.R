@@ -820,7 +820,7 @@ renv_dependencies_discover_description <- function(path,
   if (nzchar(dcf[["biocViews"]] %||% "")) {
     data[[length(data) + 1L]] <- renv_dependencies_list(
       source = path,
-      packages = c(renv_bioconductor_manager(), "BiocVersion")
+      packages = c("BiocManager", "BiocVersion")
     )
     names(data)[[length(data)]] <- "Bioconductor"
   }

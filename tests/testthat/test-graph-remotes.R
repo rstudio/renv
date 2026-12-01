@@ -162,4 +162,9 @@ test_that("later Remotes override selected repository packages without losing Su
   expect_equal(descriptions$bread$RemoteUrl, paths[["bread"]])
   expect_equal(descriptions$cream$RemoteUrl, paths[["cream"]])
 
+  # an excluded Suggests is left out of the replacement's dependencies as well
+  descriptions <- renv_graph_init(c("bread", paths[["bagel"]]), excluded = "cream")
+  expect_setequal(names(descriptions), c("bagel", "bread"))
+  expect_equal(descriptions$bread$RemoteUrl, paths[["bread"]])
+
 })
