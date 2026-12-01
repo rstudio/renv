@@ -2093,7 +2093,7 @@ test_that("repository graph reads the dependencies of a cached package from the 
   expect_identical(archived, character())
   expect_identical(desc$Depends, "bread")
   expect_identical(desc$Title, "renv test package")
-  expect_false("Built" %in% names(desc))
+  expect_false(any(c("Built", "Repository") %in% names(desc)))
 
   # a package that can't be installed from the cache isn't read from there
   renv_scope_options(renv.config.cache.enabled = FALSE)
