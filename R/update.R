@@ -259,7 +259,7 @@ renv_update_find <- function(records) {
       source == "bioconductor" ~ renv_update_find_repos(records),
       source == "repository"   ~ renv_update_find_repos(records),
       source == "cellar"       ~ renv_update_find_cellar(records),
-      source == "github"      ~ renv_update_find_github(records),
+      source == "github"       ~ renv_update_find_github(records),
       source == "git"          ~ renv_update_find_git(records),
       source == "gitlab"       ~ renv_update_find_remote(records, "gitlab"),
       source == "bitbucket"    ~ renv_update_find_remote(records, "bitbucket")
