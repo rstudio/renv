@@ -232,7 +232,7 @@ renv_graph_resolve <- function(remote,
   # fetch DESCRIPTION-level metadata for this record;
   # renv_graph_description_repository includes cellar via
   # renv_available_packages_latest(cellar = TRUE)
-  desc <- catch(renv_graph_description(record))
+  desc <- catch(renv_graph_description(record, cache = TRUE))
   if (inherits(desc, "error")) {
     desc <- structure(list(),
       resolution_failed = TRUE,
@@ -305,25 +305,25 @@ renv_graph_resolve <- function(remote,
 
 }
 
-renv_graph_description <- function(record) {
+renv_graph_description <- function(record, cache = FALSE) {
 
   source <- renv_record_source(record, normalize = TRUE)
 
   case(
-    source == "repository"   ~ renv_graph_description_repository(record),
-    source == "bioconductor" ~ renv_graph_description_bioconductor(record),
+    source == "repository"   ~ renv_graph_description_repository(record, cache),
+    source == "bioconductor" ~ renv_graph_description_bioconductor(record, cache),
     source == "github"       ~ renv_graph_description_github(record),
     source == "gitlab"       ~ renv_graph_description_gitlab(record),
     source == "bitbucket"    ~ renv_graph_description_bitbucket(record),
     source == "git"          ~ renv_graph_description_git(record),
     source == "local"        ~ renv_graph_description_local(record),
     source == "url"          ~ as.list(record),
-    TRUE                     ~ renv_graph_description_repository(record)
+    TRUE                     ~ renv_graph_description_repository(record, cache)
   )
 
 }
 
-renv_graph_description_repository <- function(record) {
+renv_graph_description_repository <- function(record, cache = FALSE) {
 
   package <- record$Package
   version <- record$Version
@@ -369,6 +369,17 @@ renv_graph_description_repository <- function(record) {
         latest <- renv_graph_description_archive_enrich(latest)
       return(as.list(latest))
     }
+  }
+
+  # the lookups that follow each need a request of their own. a package that
+  # will be installed from the cache needs none of them: the cached copy has
+  # the dependencies of what gets installed. this is only for callers that
+  # go on to install the record; record() reports what the repository says
+  # https://github.com/rstudio/renv/issues/2457
+  if (cache && !is.null(version)) {
+    cached <- catch(renv_graph_description_cache(record))
+    if (!inherits(cached, "error"))
+      return(cached)
   }
 
   # r-universe stamps packages with the git commit they were built from
@@ -442,6 +453,23 @@ renv_graph_description_repository <- function(record) {
 
   # all lookups failed; signal an error so the caller can warn
   stopf("package '%s' is not available", package)
+
+}
+
+renv_graph_description_cache <- function(record) {
+
+  # use the cache entry that renv_graph_install() would install, if any
+  project <- renv_restore_state(key = "project") %||% renv_project_resolve()
+  path <- renv_graph_install_cache_find(record, project)
+  if (is.null(path))
+    stopf("package '%s' is not available from the cache", record$Package)
+
+  # only the dependencies are read: the other fields of an installed
+  # DESCRIPTION (e.g. 'Repository', 'Remote*') describe how that copy was
+  # installed, and must not replace those of the record being resolved
+  desc <- as.list(renv_description_read(path))
+  fields <- c("Depends", "Imports", "LinkingTo", "Suggests", "Enhances")
+  keep(desc, c("Package", "Version", fields))
 
 }
 
@@ -546,7 +574,7 @@ renv_graph_description_archive <- function(record) {
 
 }
 
-renv_graph_description_bioconductor <- function(record) {
+renv_graph_description_bioconductor <- function(record, cache = FALSE) {
 
   # activate Bioconductor repositories in this context
   version <- record[["git_branch"]]
@@ -559,7 +587,7 @@ renv_graph_description_bioconductor <- function(record) {
   project <- renv_restore_state(key = "project") %||% renv_project_resolve()
   renv_scope_bioconductor(project = project, version = version)
 
-  renv_graph_description_repository(record)
+  renv_graph_description_repository(record, cache)
 
 }
 

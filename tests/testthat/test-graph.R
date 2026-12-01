@@ -2054,6 +2054,48 @@ test_that("repository graph reads archived DESCRIPTION when crandb fails", {
 
 })
 
+# https://github.com/rstudio/renv/issues/2457
+test_that("repository graph reads the dependencies of a cached package from the cache", {
+
+  skip_on_cran()
+  renv_tests_scope("toast")
+
+  cache <- renv_scope_tempfile("renv-cache-")
+  renv_scope_envvars(RENV_PATHS_CACHE = cache)
+
+  # 'toast' 0.1.0 is only in the repository's archive, so the repository's
+  # PACKAGES doesn't have its dependencies
+  init()
+  install("toast@0.1.0")
+  snapshot()
+  remove(c("bread", "toast"))
+
+  archived <- character()
+  archive <- get("renv_graph_description_archive", envir = asNamespace("renv"))
+  renv_scope_binding(
+    envir       = asNamespace("renv"),
+    symbol      = "renv_graph_description_archive",
+    replacement = function(record) {
+      archived <<- c(archived, record$Package)
+      archive(record)
+    }
+  )
+
+  # both packages are in the cache, so nothing needs to be downloaded
+  restore()
+  expect_identical(archived, character())
+  expect_identical(renv_package_version("toast"), "0.1.0")
+  expect_true(renv_package_installed("bread"))
+
+  # a package that can't be installed from the cache isn't read from there
+  renv_scope_options(renv.config.cache.enabled = FALSE)
+  record <- renv_lockfile_records(renv_lockfile_load(getwd()))[["toast"]]
+  desc <- renv_graph_description_repository(record, cache = TRUE)
+  expect_identical(archived, "toast")
+  expect_identical(desc$Depends, "bread")
+
+})
+
 # https://github.com/rstudio/renv/issues/2432
 test_that("crandb dependencies renamed by make.unique() are rejected", {
 

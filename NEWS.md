@@ -1,5 +1,11 @@
 # renv (development version)
 
+* `renv::restore()` and `renv::install()` now read the dependencies of a
+  package that will be installed from the cache from the cached copy, when
+  the package's version is no longer the one offered by its repository.
+  Previously, renv asked crandb for them, or downloaded the package's
+  archived sources, before installing the package from the cache. (#2457)
+
 * The R processes renv starts to install packages, and to download them in
   parallel, now do nothing until the R session that started them has
   answered, and that session only listens to the processes it started.
