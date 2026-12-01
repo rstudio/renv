@@ -355,6 +355,8 @@ test_that("binary packages in the cellar are found by install()", {
     renv_tests_path("local/skeleton/skeleton_1.0.1.tar.gz"),
     file.path(cellar, "skeleton_1.0.2.tar.gz")
   )
+
+  renv_scope_options(install.packages.check.source = "yes")
   expect_equal(renv_graph_description_cellar_find("skeleton")$Version, "1.0.2")
 
   renv_scope_options(install.packages.check.source = "no")
