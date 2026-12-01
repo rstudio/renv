@@ -245,9 +245,13 @@ test_that("a project can be loaded while working in another directory", {
   renv_scope_wd(repo)
 
   # unset TESTTHAT, as load() never switches projects under testthat
+  #
+  # unset R_LIBS, as R CMD check sets it and R_CMD; with both set, activate.R
+  # skips loading and sources R_PROFILE_USER, which here sources activate.R again
   renv_scope_envvars(
     R_PROFILE_USER = file.path(envdir, "activate.R"),
     RENV_PROJECT = NULL,
+    R_LIBS = NULL,
     TESTTHAT = NULL
   )
 
