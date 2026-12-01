@@ -480,11 +480,23 @@ renv_graph_description_repository <- function(record, cache = FALSE) {
 # of the same version, as in renv_retrieve_cellar_find()
 renv_graph_description_cellar_find <- function(package, version = NULL) {
 
+  # an explicit request for binaries, e.g. install(type = "binary"),
+  # leaves out source archives
+  types <- renv_package_pkgtypes()
+  if (grepl("\\bbinary\\b", the$install_pkg_type %||% ""))
+    types <- "binary"
+
   found <- NULL
 
-  for (type in renv_package_pkgtypes()) {
+  for (type in types) {
 
-    db <- renv_available_packages_cellar(type)
+    # this is called for each package being resolved,
+    # so list the cellar only once per operation
+    db <- dynamic(
+      key   = list(type = type),
+      value = renv_available_packages_cellar(type)
+    )
+
     if (is.null(db))
       next
 

@@ -3,9 +3,11 @@ test_that("renv can find packages located in the cellar", {
   skip_on_cran()
   renv_tests_scope()
 
-  # copy some packages into the cellar
-  cellar <- renv_paths_cellar()
+  # copy some packages into the cellar. these are packages that other tests
+  # install from the test repository, so use a cellar of our own
+  cellar <- renv_scope_tempfile("renv-cellar-")
   ensure_directory(cellar)
+  renv_scope_envvars(RENV_PATHS_CELLAR = cellar)
 
   repopath <- renv_tests_repopath()
   packages <- list.files(
