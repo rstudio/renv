@@ -48,8 +48,8 @@ requested version, the latest CRAN release is used as a last resort.
 
 When none of the sources can provide a record for a package, \code{sysreqs()}
 gives a warning naming the package. Its system requirements are not part
-of the result, and nor are those of any dependencies that are reached
-only through that package.}
+of the result and, when \code{recursive = TRUE}, nor are those of any
+dependencies that are reached only through that package.}
 
 \item{recursive}{Boolean; should the system requirements of the recursive
 dependencies of \code{packages} be included as well? Only the dependencies

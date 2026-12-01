@@ -321,7 +321,7 @@ test_that("sysreqs() warns about packages that no source can describe", {
       distro   = "ubuntu:24.04",
       project  = project
     ),
-    "the following packages, or of their dependencies: legacy.package [0.3.0], no.such.package",
+    "the following packages: legacy.package [0.3.0], no.such.package",
     fixed = TRUE
   )
 
@@ -339,24 +339,25 @@ test_that("sysreqs() warns about packages that no source can describe", {
     )
   )
 
-  # a list too long for R to print in a warning is printed separately
-  packages <- sprintf("no.such.package.%03i", 1:100)
-  output <- capture.output(
-    type = "message",
-    expect_warning(
-      sysreqs(
-        packages = packages,
-        source   = c("lockfile", "library"),
-        report   = FALSE,
-        distro   = "ubuntu:24.04",
-        project  = project
-      ),
-      "of 100 packages",
-      fixed = TRUE
-    )
+  # R cuts a warning off at the 'warning.length' option when it's the one to
+  # print it, which testthat's own handlers prevent here; so check that the
+  # limit is raised while the warning is signaled
+  limit <- NULL
+  withCallingHandlers(
+    sysreqs(
+      packages = sprintf("no.such.package.%03i", 1:100),
+      source   = c("lockfile", "library"),
+      report   = FALSE,
+      distro   = "ubuntu:24.04",
+      project  = project
+    ),
+    warning = function(cnd) {
+      limit <<- getOption("warning.length")
+      invokeRestart("muffleWarning")
+    }
   )
 
-  expect_true(all(paste("-", packages) %in% output))
+  expect_equal(limit, 8170L)
 
 })
 

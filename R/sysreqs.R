@@ -90,8 +90,8 @@ the$sysreqs <- NULL
 #'
 #'   When none of the sources can provide a record for a package, `sysreqs()`
 #'   gives a warning naming the package. Its system requirements are not part
-#'   of the result, and nor are those of any dependencies that are reached
-#'   only through that package.
+#'   of the result and, when `recursive = TRUE`, nor are those of any
+#'   dependencies that are reached only through that package.
 #'
 #' @param recursive Boolean; should the system requirements of the recursive
 #'   dependencies of `packages` be included as well? Only the dependencies
@@ -332,20 +332,13 @@ renv_sysreqs_records_check <- function(records, lockfile) {
       sprintf("%s [%s]", package, version)
   })
 
-  fmt <- "could not determine the system requirements of %s, or of their dependencies%s"
-  listed <- paste(":", paste(labels, collapse = ", "))
-  text <- sprintf(fmt, "the following packages", listed)
+  # R cuts a warning off at the 'warning.length' option (1000 bytes by
+  # default), which would hide the packages at the end of a long list;
+  # 8170 is the most that R allows
+  renv_scope_options(warning.length = 8170L)
 
-  # R cuts a printed warning off at the 'warning.length' option, which would
-  # hide the packages at the end of a long list, so print such a list instead
-  limit <- getOption("warning.length", default = 1000L)
-  if (nchar(text, type = "bytes") > limit) {
-    preamble <- "The system requirements of the following packages could not be determined:"
-    writeLines(c(preamble, paste("-", labels), ""), con = stderr())
-    text <- sprintf(fmt, paste(length(labels), "packages"), "; they are listed above")
-  }
-
-  warning(text, call. = FALSE)
+  fmt <- "could not determine the system requirements of the following packages: %s"
+  warningf(fmt, paste(labels, collapse = ", "))
 
 }
 
