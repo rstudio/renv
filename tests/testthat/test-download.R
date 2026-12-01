@@ -223,6 +223,30 @@ test_that("we can check that a URL is available", {
   expect_true(renv_download_available_fallback(url))
 })
 
+# https://github.com/rstudio/renv/issues/2455
+test_that("a download error says whether the server could be reached", {
+  skip_on_cran()
+  skip_if_not_installed("webfakes")
+  skip_if_not(nzchar(Sys.which("curl")))
+
+  renv_scope_envvars(RENV_DOWNLOAD_METHOD = "curl")
+  app <- webfakes::new_app_process(webfakes::httpbin_app())
+  destfile <- renv_scope_tempfile("renv-download-")
+
+  # the server answers, with an error
+  url <- paste0(app$url(), "/status/404")
+  error <- catch(download(url, destfile = destfile, quiet = TRUE))
+  expect_s3_class(error, "error")
+  expect_false(renv_download_error_unreachable(error))
+
+  # nothing is listening at this address once the server has stopped
+  app$stop()
+  error <- catch(download(url, destfile = destfile, quiet = TRUE))
+  expect_s3_class(error, "error")
+  expect_true(renv_download_error_unreachable(error))
+
+})
+
 test_that("download failures are reported if destfile not writable", {
   skip_on_cran()
   skip_on_os("windows")

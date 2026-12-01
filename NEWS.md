@@ -1,5 +1,14 @@
 # renv (development version)
 
+* renv now stops querying <https://crandb.r-pkg.org> for the rest of the R
+  session, with a warning, once a request to it fails because the host could
+  not be reached or the request timed out. Previously, on networks where
+  those requests hang until they time out, renv waited for that timeout once
+  for each package it looked up, so `renv::restore()` could appear to freeze.
+  An error reported by crandb itself, as for a package which is not on CRAN,
+  does not have this effect. This relies on the `curl` program, which renv
+  uses for downloads by default when it is installed. (#2455)
+
 * The R processes renv starts to install packages, and to download them in
   parallel, now do nothing until the R session that started them has
   answered, and that session only listens to the processes it started.

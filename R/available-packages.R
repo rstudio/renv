@@ -1,5 +1,8 @@
 the$rejected_packages <- new.env(parent = emptyenv())
 
+# set once a request to crandb fails without crandb having answered
+the$crandb_unreachable <- FALSE
+
 # tools for querying information about packages available on CRAN.
 # note that this does _not_ merge package entries from multiple repositories;
 # rather, a list of databases is returned (one for each repository)
@@ -685,12 +688,25 @@ renv_available_packages_crandb_query <- function(package) {
 
 renv_available_packages_crandb_query_impl <- function(package) {
 
+  # on some networks, each request to crandb hangs until it times out, so
+  # stop asking after the first one that couldn't reach it (#2455)
+  if (the$crandb_unreachable)
+    return(NULL)
+
   url <- sprintf("https://crandb.r-pkg.org/%s/all", URLencode(package, reserved = TRUE))
   destfile <- tempfile("renv-crandb-", fileext = ".json")
 
   status <- catch(download(url, destfile = destfile, quiet = TRUE))
-  if (inherits(status, "error"))
+  if (inherits(status, "error")) {
+
+    # crandb answers with an error for packages it has no record of, which
+    # says nothing about the next package; only give up if it didn't answer
+    if (renv_download_error_unreachable(status))
+      renv_available_packages_crandb_unreachable()
+
     return(NULL)
+
+  }
 
   # a response we can't parse is a failure like any other; return NULL so
   # that it isn't memoized, and the next lookup tries again
@@ -699,6 +715,22 @@ renv_available_packages_crandb_query_impl <- function(package) {
     return(NULL)
 
   json
+
+}
+
+renv_available_packages_crandb_unreachable <- function() {
+
+  # set this before warning, as the warning is an error with options(warn = 2)
+  the$crandb_unreachable <- TRUE
+
+  # a warning rather than output: this is said only once, and so must not be
+  # lost when output is turned off
+  parts <- c(
+    "crandb.r-pkg.org could not be reached; renv will not query it again in this R session.",
+    "Set options(renv.config.crandb.enabled = FALSE) to keep renv from querying it during install and restore."
+  )
+
+  warning(paste(parts, collapse = "\n"), call. = FALSE)
 
 }
 
