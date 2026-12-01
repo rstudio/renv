@@ -2,6 +2,14 @@
 
 ## renv (development version)
 
+- Fixed an issue where
+  [`renv::snapshot()`](https://rstudio.github.io/renv/dev/reference/snapshot.md)
+  reported the packages suggested by installed packages as “required
+  packages \[that\] are not installed”, and checked the version
+  requirements those packages put on their suggested packages, in
+  projects where the `package.dependency.fields` setting includes
+  `Suggests`. ([\#2096](https://github.com/rstudio/renv/issues/2096))
+
 - [`renv::dependencies()`](https://rstudio.github.io/renv/dev/reference/dependencies.md)
   gains a `follow` argument. With `follow = TRUE`, renv also scans the
   files that the scanned files read with
