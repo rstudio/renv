@@ -464,13 +464,20 @@ renv_graph_description_cache <- function(record) {
   if (is.null(path))
     stopf("package '%s' is not available from the cache", record$Package)
 
-  # an installed DESCRIPTION also says how that copy was built and where it
-  # came from ('Built', 'Repository', 'RemoteType', ...). leave those fields
-  # out, so that what's left is what the package's sources declare, and the
-  # repository and remote fields are those of the record being resolved
+  # an installed DESCRIPTION also says how that copy was built and installed
+  # ('Built', 'RemoteType', ...). leave those fields out, so that what's left
+  # is what the package's sources declare, and the remote fields are those of
+  # the record being resolved
   desc <- as.list(renv_description_read(path))
-  pattern <- "^(?:Built$|Repository$|Github|Remote(?!s$))"
-  desc[grep(pattern, names(desc), perl = TRUE, invert = TRUE)]
+  pattern <- "^(?:Built$|Github|Remote(?!s$))"
+  desc <- desc[grep(pattern, names(desc), perl = TRUE, invert = TRUE)]
+
+  # the repository the cached copy came from only stands in for one that the
+  # record doesn't name; it's still needed then, as it's what tells a CRAN
+  # package that declares 'biocViews' from a Bioconductor package
+  desc[["Repository"]] <- record[["Repository"]] %||% desc[["Repository"]]
+
+  desc
 
 }
 

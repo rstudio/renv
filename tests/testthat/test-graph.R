@@ -2093,7 +2093,14 @@ test_that("repository graph reads the dependencies of a cached package from the 
   expect_identical(archived, character())
   expect_identical(desc$Depends, "bread")
   expect_identical(desc$Title, "renv test package")
-  expect_false(any(c("Built", "Repository") %in% names(desc)))
+  expect_identical(desc$Repository, "CRAN")
+  expect_false("Built" %in% names(desc))
+
+  # a repository named by the record isn't replaced by the cached copy's
+  named <- c(record, list(Repository = "Custom"))
+  desc <- renv_graph_description_repository(named, cache = TRUE)
+  expect_identical(archived, character())
+  expect_identical(desc$Repository, "Custom")
 
   # a package that can't be installed from the cache isn't read from there
   renv_scope_options(renv.config.cache.enabled = FALSE)
