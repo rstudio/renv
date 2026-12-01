@@ -1,5 +1,8 @@
 # renv (development version)
 
+* renv no longer supports BiocInstaller, the package used to install
+  Bioconductor packages with R versions older than 3.5.0. (#1492)
+
 * `renv::restore()` now reports when the lockfile was generated with a
   different version of R than the one in use, as `renv::load()` and
   `renv::status()` already did. The report is repeated when packages fail

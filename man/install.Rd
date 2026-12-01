@@ -141,10 +141,9 @@ For example,
 
 will install the latest-available version of Biobase from Bioconductor.
 
-renv depends on BiocManager (or, for older versions of \R, BiocInstaller)
-for the installation of packages from Bioconductor. If these packages are
-not available, renv will attempt to automatically install them before
-fulfilling the installation request.
+renv depends on BiocManager for the installation of packages from
+Bioconductor. If BiocManager is not available, renv will attempt to
+automatically install it before fulfilling the installation request.
 }
 
 \examples{
