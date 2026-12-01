@@ -43,8 +43,14 @@ jobs:
           # defaults to r-universe as its CRAN mirror; use CRAN itself so that
           # pak accepts the cached library (it only trusts installed source
           # packages whose DESCRIPTION says 'Repository: CRAN') rather than
-          # rebuilding every package on every run
-          - {os: windows-11-arm, r: 'release', cran: 'https://cloud.r-project.org'}
+          # rebuilding every package on every run.
+          #
+          # pak itself is never cached by setup-r-dependencies, so it would be
+          # built from source on every run, and that build downloads a file
+          # from GitHub, which often fails with a 503 (r-lib/zip#161). Leave pak
+          # out of the dependencies here; the prebuilt copy the action uses
+          # is copied into the user library below
+          - {os: windows-11-arm, r: 'release', cran: 'https://cloud.r-project.org', extra-packages: 'pak=?ignore'}
 
           - {os: ubuntu-latest,   r: 'devel', http-user-agent: 'release'}
           - {os: ubuntu-latest,   r: 'release'}
@@ -71,8 +77,19 @@ jobs:
 
       - uses: r-lib/actions/setup-r-dependencies@v2
         with:
-          extra-packages: any::rcmdcheck
+          extra-packages: any::rcmdcheck ${{ matrix.config.extra-packages }}
           needs: check
+
+      # renv's tests don't see the site library, where the action keeps the
+      # copy of pak that it uses
+      - name: Copy pak into the user library
+        if: matrix.config.os == 'windows-11-arm'
+        run: |
+          pak <- file.path(Sys.getenv("R_LIB_FOR_PAK"), "pak")
+          library <- Sys.getenv("R_LIBS_USER")
+          stopifnot(file.copy(pak, library, recursive = TRUE))
+          packageVersion("pak", lib.loc = library)
+        shell: Rscript {0}
 
       - uses: r-lib/actions/check-r-package@v2
         with:
