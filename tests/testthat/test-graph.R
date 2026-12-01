@@ -2087,9 +2087,16 @@ test_that("repository graph reads the dependencies of a cached package from the 
   expect_identical(renv_package_version("toast"), "0.1.0")
   expect_true(renv_package_installed("bread"))
 
+  # the cached copy describes the package as its sources do
+  record <- list(Package = "toast", Version = "0.1.0", Source = "Repository")
+  desc <- renv_graph_description_repository(record, cache = TRUE)
+  expect_identical(archived, character())
+  expect_identical(desc$Depends, "bread")
+  expect_identical(desc$Title, "renv test package")
+  expect_false("Built" %in% names(desc))
+
   # a package that can't be installed from the cache isn't read from there
   renv_scope_options(renv.config.cache.enabled = FALSE)
-  record <- renv_lockfile_records(renv_lockfile_load(getwd()))[["toast"]]
   desc <- renv_graph_description_repository(record, cache = TRUE)
   expect_identical(archived, "toast")
   expect_identical(desc$Depends, "bread")

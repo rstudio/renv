@@ -464,12 +464,13 @@ renv_graph_description_cache <- function(record) {
   if (is.null(path))
     stopf("package '%s' is not available from the cache", record$Package)
 
-  # only the dependencies are read: the other fields of an installed
-  # DESCRIPTION (e.g. 'Repository', 'Remote*') describe how that copy was
-  # installed, and must not replace those of the record being resolved
+  # an installed DESCRIPTION also says how that copy was built and installed
+  # ('Built', 'RemoteType', ...). leave those fields out, so that what's left
+  # is what the package's sources would give, and the remote fields are those
+  # of the record being resolved
   desc <- as.list(renv_description_read(path))
-  fields <- c("Depends", "Imports", "LinkingTo", "Suggests", "Enhances")
-  keep(desc, c("Package", "Version", fields))
+  pattern <- "^(?:Built$|Remote(?!s$))"
+  desc[grep(pattern, names(desc), perl = TRUE, invert = TRUE)]
 
 }
 
