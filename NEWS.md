@@ -1,5 +1,10 @@
 # renv (development version)
 
+* Fixed an issue where, on Windows with versions of R older than 4.4, renv
+  could misread the output of the programs it runs. Download progress could
+  go unreported and, with R older than 4.0, the output shown for a failed
+  package installation could be garbled. (#2528)
+
 * Fixed an issue where `renv::install()` and `renv::restore()` installed the
   newest version of a package in the package cellar, and not the version
   that was requested, when the cellar held more than one version. (#2513)

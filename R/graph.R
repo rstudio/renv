@@ -3069,9 +3069,9 @@ renv_graph_install_collect <- function(worker) {
 
   conn <- worker$connection
 
-  # readLines blocks until the process exits (EOF on pipe);
+  # this blocks until the process exits (EOF on pipe);
   # if the pipe breaks, the exit status from close() is the real signal
-  lines <- tryCatch(readLines(conn, warn = FALSE), error = identity)
+  lines <- tryCatch(renv_pipe_readlines(conn), error = identity)
   if (inherits(lines, "error"))
     lines <- character()
 
