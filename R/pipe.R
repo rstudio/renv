@@ -44,14 +44,15 @@ renv_pipe_readline <- function(conn) {
   if (summary(conn)$text == "text")
     return(readLines(conn, n = 1L, warn = FALSE))
 
-  # one byte at a time, as a larger read waits for all of it to arrive
+  # one byte at a time, as a larger read waits for all of it to arrive.
+  # each byte is appended by index: c() would copy the line so far each time
   newline <- as.raw(0x0a)
   bytes <- raw()
   repeat {
     byte <- readBin(conn, what = "raw", n = 1L)
     if (length(byte) == 0L || byte == newline)
       break
-    bytes <- c(bytes, byte)
+    bytes[[length(bytes) + 1L]] <- byte
   }
 
   if (length(byte) == 0L && length(bytes) == 0L)
