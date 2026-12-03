@@ -3,6 +3,13 @@
 ## renv (development version)
 
 - Fixed an issue where
+  [`renv::record()`](https://rstudio.github.io/renv/dev/reference/record.md)
+  wrote a `Path` field to the lockfile for a package given as the URL of
+  a package archive, naming where the archive was downloaded to on the
+  machine that recorded it.
+  ([\#2537](https://github.com/rstudio/renv/issues/2537))
+
+- Fixed an issue where
   [`renv::restore()`](https://rstudio.github.io/renv/dev/reference/restore.md)
   could install a package recorded with the URL of a package archive
   before its dependencies, and fail, when the lockfile record did not
