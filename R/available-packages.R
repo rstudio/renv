@@ -877,9 +877,9 @@ renv_available_packages_cellar <- function(type, project = NULL) {
   parsed <- renv_package_filename_filter(parsed)
   keep <- parsed[parsed$Ext %in% renv_package_extensions(type), ]
 
-  # some platforms use the same archive extension for sources and binaries.
-  # inspect those archives before advertising them as binaries
-  if (identical(type, "binary")) {
+  # Inspect archives with a shared extension on builds with a binary type.
+  # Builds with a source-only package type also use source archives here.
+  if (identical(type, "binary") && !identical(.Platform$pkgType, "source")) {
     shared <- which(keep$Ext %in% renv_package_extensions("source"))
     binary <- rep(TRUE, nrow(keep))
     binary[shared] <- map_chr(keep$Path[shared], renv_package_type, quiet = TRUE) == "binary"

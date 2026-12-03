@@ -411,7 +411,11 @@ test_that("explicit binary installs and updates skip source-only cellar packages
   cellar <- renv_scope_tempfile("renv-cellar-2525-")
   ensure_directory(cellar)
   renv_scope_envvars(RENV_PATHS_CELLAR = cellar)
-  renv_scope_options(repos = character(), renv.config.cache.enabled = FALSE)
+  renv_scope_options(
+    repos = character(),
+    renv.config.cache.enabled = FALSE,
+    renv.config.ppm.enabled = FALSE
+  )
 
   file.copy(renv_tests_path("local/skeleton/skeleton_1.0.0.tar.gz"), cellar)
   file.copy(renv_tests_path("local/skeleton/skeleton_1.0.1.tar.gz"), cellar)
@@ -441,17 +445,10 @@ test_that("an explicit binary cellar listing identifies tarballs by contents", {
   renv_scope_options(repos = character())
   renv_scope_binding(the, "install_pkg_type", "binary")
 
-  # Use the shared tarball extension even on builds that use .zip or .tgz.
-  extensions <- renv_package_extensions
-  if (!".tar.gz" %in% extensions("binary")) {
-    renv_scope_binding(
-      envir       = asNamespace("renv"),
-      symbol      = "renv_package_extensions",
-      replacement = function(type = NULL) {
-        if (identical(type, "binary")) ".tar.gz" else extensions(type)
-      }
-    )
-  }
+  # Use a binary type that shares its archive extension with source packages.
+  platform <- .Platform
+  platform$pkgType <- "linux.binary"
+  renv_scope_binding(baseenv(), ".Platform", platform)
 
   library <- renv_scope_tempfile("renv-library-2525-")
   ensure_directory(library)
@@ -467,5 +464,37 @@ test_that("an explicit binary cellar listing identifies tarballs by contents", {
   file.copy(renv_tests_path("local/skeleton/skeleton_1.0.1.tar.gz"), cellar)
   listing <- renv_available_packages_cellar("binary")
   expect_equal(listing$File, basename(binary))
+
+})
+
+test_that("binary requests can use cellar sources on source-only platforms", {
+
+  skip_on_cran()
+  renv_tests_scope()
+
+  platform <- .Platform
+  platform$pkgType <- "source"
+  renv_scope_binding(baseenv(), ".Platform", platform)
+
+  cellar <- renv_scope_tempfile("renv-cellar-2525-")
+  ensure_directory(cellar)
+  renv_scope_envvars(RENV_PATHS_CELLAR = cellar)
+  renv_scope_options(
+    repos = character(),
+    renv.config.cache.enabled = FALSE,
+    renv.config.ppm.enabled = FALSE
+  )
+
+  file.copy(renv_tests_path("local/skeleton/skeleton_1.0.0.tar.gz"), cellar)
+  file.copy(renv_tests_path("local/skeleton/skeleton_1.0.1.tar.gz"), cellar)
+
+  install("skeleton", type = "binary")
+  expect_equal(renv_package_version("skeleton"), "1.0.1")
+
+  install("skeleton@1.0.0", type = "binary", rebuild = TRUE)
+  expect_equal(renv_package_version("skeleton"), "1.0.0")
+
+  update("skeleton", type = "binary")
+  expect_equal(renv_package_version("skeleton"), "1.0.1")
 
 })
