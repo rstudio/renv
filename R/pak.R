@@ -189,7 +189,8 @@ renv_pak_update <- function(project, library, prompt) {
       lib  = library[[1L]],
       ask  = prompt
     )
-    
+
+    renv_pak_cache_synchronize(result, project = project)
     return(result)
   }
   
@@ -204,12 +205,15 @@ renv_pak_update <- function(project, library, prompt) {
   }
   
   # update those packages
-  pak$pkg_install(
+  result <- pak$pkg_install(
     pkg = unname(remotes),
     lib = library[[1L]],
     upgrade = TRUE,
     ask = prompt
   )
+
+  renv_pak_cache_synchronize(result, project = project)
+  invisible(result)
 
 }
 
@@ -345,17 +349,31 @@ renv_pak_install <- function(packages,
 
   })
 
-  pak$pkg_install(
+  result <- pak$pkg_install(
     pkg     = packages,
     lib     = library[[1L]],
     ask     = prompt,
     upgrade = FALSE
   )
+
+  # as when renv installs a package itself, a package which was to be
+  # rebuilt replaces its cache entry
+  renv_scope_restore(
+    project  = project,
+    library  = library[[1L]],
+    packages = result$package[result$direct %in% TRUE],
+    rebuild  = rebuild
+  )
+
+  renv_pak_cache_synchronize(result, project = project)
+  invisible(result)
+
 }
 
 renv_pak_restore <- function(lockfile,
                              packages = NULL,
                              exclude = NULL,
+                             rebuild = FALSE,
                              prompt = FALSE,
                              project = NULL)
 {
@@ -374,12 +392,31 @@ renv_pak_restore <- function(lockfile,
     renv_scope_envvars("_R_CHECK_PACKAGE_NAME_" = NULL)
 
   # get records to install
+  # 'exclude' applies to the packages asked for: an excluded package is
+  # still restored when another package depends on it
+  ignored <- c("pak", "renv")
   records <- renv_lockfile_records(lockfile)
-  packages <- setdiff(packages %||% names(records), c(exclude, "pak", "renv"))
-  records <- records[packages]
+  records <- records[setdiff(names(records), ignored)]
+  packages <- setdiff(packages %||% names(records), c(exclude, ignored))
+
+  # a package which is to be rebuilt isn't installed from the cache, and
+  # replaces its cache entry once pak has installed it
+  renv_scope_restore(
+    project  = project,
+    library  = renv_libpaths_active(),
+    records  = records,
+    packages = packages,
+    rebuild  = rebuild
+  )
+
+  # install what we can from the cache, and leave the rest to pak
+  # https://github.com/rstudio/renv/issues/1846
+  restored <- renv_pak_restore_cache(records, packages, prompt, project)
+  requests <- records[restored$pak]
+  records <- records[c(restored$cached, restored$pak)]
 
   # convert into specs compatible with pak, and install
-  remotes <- map_chr(records, renv_record_format_remote, pak = TRUE)
+  remotes <- map_chr(requests, renv_record_format_remote, pak = TRUE)
 
   # TODO: We previously tried converting version-ed remotes into "plain" remotes
   # if the package version happened to be current, but then 'pak' would choose
@@ -388,17 +425,139 @@ renv_pak_restore <- function(lockfile,
 
   # return early if there are zero remotes to restore
   if (length(remotes) == 0L) {
-    return(invisible(TRUE))
+    return(invisible(records))
   }
 
   # perform installation
-  pak$pkg_install(
+  result <- pak$pkg_install(
     pkg = remotes,
     ask = prompt
   )
 
+  renv_pak_cache_synchronize(result, requests, project)
+
   # return installed records
   records
+
+}
+
+# install those of 'packages' which are available in the cache, using the
+# lockfile's 'records'. returns the names of the packages installed from the
+# cache ('cached'), and of those left for pak to install ('pak')
+renv_pak_restore_cache <- function(records, packages, prompt, project) {
+
+  library <- renv_libpaths_active()
+
+  caches <- list()
+  pending <- character()
+  remaining <- character()
+
+  queue <- packages
+  while (length(queue)) {
+
+    package <- queue[[1L]]
+    queue <- queue[-1L]
+    if (package %in% c(names(caches), remaining))
+      next
+
+    cache <- renv_graph_install_cache_find(records[[package]], project)
+    if (is.null(cache)) {
+      remaining <- c(remaining, package)
+      next
+    }
+
+    # pak isn't asked for a cached package, so it won't install the
+    # dependencies which aren't among 'packages'. as pak would, install those
+    # which are missing, and leave those which are installed alone
+    deps <- renv_graph_deps(renv_description_read(cache))
+    deps <- setdiff(deps, c(packages, "renv", "pak"))
+    missing <- deps[!map_lgl(deps, renv_package_installed)]
+    queue <- c(queue, intersect(missing, names(records)))
+
+    # only pak can find a dependency the lockfile doesn't record, and it needs
+    # the package's own remotes and version requirements to do so; leave the
+    # package to pak as well
+    if (!all(missing %in% names(records))) {
+      remaining <- c(remaining, package)
+      next
+    }
+
+    caches[[package]] <- cache
+
+    # the library may have this cache entry already, as a link to it or
+    # (without symlinks) as a copy, which shouldn't be made again each time
+    # the project is restored
+    target <- file.path(library, package)
+    current <-
+      file.exists(file.path(target, "DESCRIPTION")) &&
+      identical(renv_hash_description(target), renv_hash_description(cache))
+
+    if (!current)
+      pending <- c(pending, package)
+
+  }
+
+  restored <- list(cached = names(caches), pak = remaining)
+  if (empty(pending))
+    return(restored)
+
+  # pak asks about the packages it installs; ask about these ones here
+  if (prompt || renv_verbose()) {
+    preamble <- "The following package(s) will be installed from the cache:"
+    renv_pretty_print_records(preamble, records[pending])
+    cancel_if(prompt && !proceed())
+  }
+
+  linkable <- renv_cache_linkable(project = project, library = library)
+  linker <- if (linkable) renv_file_link else renv_file_copy
+  for (package in pending)
+    renv_install_package_cache(records[[package]], caches[[package]], linker)
+
+  restored
+
+}
+
+# move the packages pak has just installed into the cache, as renv does
+# for the packages it installs itself. 'result' is the value returned by pak;
+# 'records' has the lockfile records pak was asked to install, if any
+renv_pak_cache_synchronize <- function(result, records = NULL, project = NULL) {
+
+  if (!renv_cache_config_enabled(project = project))
+    return(invisible(NULL))
+
+  library <- renv_libpaths_active()
+  linkable <- renv_cache_linkable(project = project, library = library)
+
+  # skip the packages pak found in the library and left alone ('installed'),
+  # and the '<package>-deps' entry it reports for a package project ('deps').
+  # as with renv's own installer, packages installed from a local directory
+  # or archive ('local') aren't cached: their sources can change without
+  # their version changing
+  skip <- c("installed", "deps", "local")
+  packages <- result$package[!result$type %in% skip]
+
+  for (package in packages) {
+
+    path <- file.path(library, package)
+
+    # a package goes under the hash in its lockfile record, which is where
+    # the next restore looks for it -- but only if pak installed what the
+    # record describes, or other projects would get the wrong package
+    installed <- renv_snapshot_description(path = path)
+    record <- records[[package]]
+    sha <- record$RemoteSha
+    matches <-
+      identical(record$Version, installed$Version) &&
+      (is.null(sha) || identical(sha, installed$RemoteSha))
+
+    if (!matches)
+      record <- installed
+
+    renv_cache_synchronize(record, linkable = linkable)
+
+  }
+
+  invisible(NULL)
 
 }
 
