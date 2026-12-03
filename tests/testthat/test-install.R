@@ -474,6 +474,29 @@ test_that("install() from a URL ignores the remote fields of the archive", {
 
 })
 
+test_that("install() from a repository doesn't link a copy installed from a URL", {
+
+  skip_on_cran()
+  renv_tests_scope()
+  renv_scope_envvars(RENV_PATHS_CACHE = renv_scope_tempfile("renv-cache-"))
+
+  repos <- getOption("repos")[["CRAN"]]
+  url <- file.path(repos, "src/contrib/oatmeal_1.0.0.tar.gz")
+  install(url)
+
+  record <- renv_snapshot_description(package = "oatmeal")
+  expect_equal(record$Source, "URL")
+
+  # https://github.com/rstudio/renv/issues/2536
+  remove("oatmeal")
+  install("oatmeal")
+
+  record <- renv_snapshot_description(package = "oatmeal")
+  expect_equal(record$Source, "Repository")
+  expect_null(record$RemoteUrl)
+
+})
+
 test_that("install() prefers cellar when available", {
 
   skip_on_cran()

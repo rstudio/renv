@@ -51,11 +51,17 @@ renv_cache_find <- function(record) {
       next
 
     # if we're requesting an install from an R package repository,
-    # and the cached package has a "Repository" field, then use it
+    # and the cached package has a "Repository" field, then use it.
+    #
+    # an archive built by a repository has that field wherever it was
+    # downloaded from, so a copy installed from elsewhere (a URL, say)
+    # doesn't count: snapshot() would record it with that source
+    # https://github.com/rstudio/renv/issues/2536
     source <- renv_record_source(record)
     hasrepo <-
       source %in% c("cran", "repository") &&
-      "Repository" %in% names(dcf)
+      "Repository" %in% names(dcf) &&
+      renv_record_cranlike(dcf)
 
     if (hasrepo)
       return(package)
