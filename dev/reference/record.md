@@ -38,9 +38,9 @@ record(records, lockfile = NULL, project = NULL, enrich = TRUE)
   Additional DESCRIPTION-only fields (`Title`, `Description`, `Author`,
   `Maintainer`) are only included when the source can supply them –
   typically when crandb is reachable for CRAN packages, or when the
-  source is a Git host (GitHub, GitLab, Bitbucket). Set to `FALSE` to
-  keep the minimal record (`Package`, `Version`, `Source`, `Repository`)
-  produced by remote resolution.
+  source is a Git host (GitHub, GitLab, Bitbucket) or the URL of a
+  package archive. Set to `FALSE` to keep the minimal record (`Package`,
+  `Version`, `Source`, `Repository`) produced by remote resolution.
 
 ## Details
 

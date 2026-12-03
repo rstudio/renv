@@ -3,6 +3,16 @@
 ## renv (development version)
 
 - Fixed an issue where
+  [`renv::restore()`](https://rstudio.github.io/renv/dev/reference/restore.md)
+  could install a package recorded with the URL of a package archive
+  before its dependencies, and fail, when the lockfile record did not
+  list those dependencies.
+  [`renv::record()`](https://rstudio.github.io/renv/dev/reference/record.md)
+  now writes the dependencies of such a package to the lockfile, and no
+  longer writes the path the archive was downloaded to.
+  ([\#2533](https://github.com/rstudio/renv/issues/2533))
+
+- Fixed an issue where
   [`renv::install()`](https://rstudio.github.io/renv/dev/reference/install.md)
   did not install the dependencies of a package given as the URL of a
   package archive, so that the installation failed when one of them was
