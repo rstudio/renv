@@ -2305,6 +2305,27 @@ test_that("archive enrichment rejects an unreadable DESCRIPTION", {
 
 })
 
+test_that("a URL record is only described by an archive of the same version", {
+
+  renv_tests_scope()
+
+  record <- list(
+    Package = "toast",
+    Version = "1.0.0",
+    Source  = "URL",
+    Path    = file.path(renv_tests_repopath(), "src/contrib/toast_1.0.0.tar.gz")
+  )
+
+  desc <- renv_graph_description_url(record)
+  expect_equal(desc$Depends, "bread")
+
+  # archives are stored by URL, so the path can now hold another version
+  record$Version <- "0.9.0"
+  desc <- renv_graph_description_url(record)
+  expect_equal(desc, record)
+
+})
+
 # https://github.com/rstudio/renv/issues/2249
 test_that("gitlab DESCRIPTION path handles empty RemoteSubdir", {
 

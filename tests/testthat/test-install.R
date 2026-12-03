@@ -431,6 +431,42 @@ test_that("install() installs the dependencies of a package given by URL", {
 
 })
 
+test_that("install() from a URL ignores the remote fields of the archive", {
+
+  skip_on_cran()
+  renv_tests_scope()
+
+  # an archive can say where it was built from, as those from r-universe do
+  root <- renv_scope_tempfile("renv-url-")
+  ensure_directory(root)
+  renv_file_copy(renv_tests_path("packages/toast"), file.path(root, "toast"))
+
+  descpath <- file.path(root, "toast/DESCRIPTION")
+  desc <- renv_description_read(descpath)
+  desc$RemoteType <- "github"
+  desc$RemoteUrl <- "https://github.com/baker/toast"
+  desc$RemoteSha <- "0123456789abcdef"
+  renv_dcf_write(desc, file = descpath)
+
+  archive <- file.path(root, "toast_1.0.0.tar.gz")
+  local({
+    renv_scope_wd(root)
+    tar(archive, files = "toast", compression = "gzip")
+  })
+
+  fmt <- if (renv_platform_windows()) "file:///%s" else "file://%s"
+  url <- sprintf(fmt, renv_path_normalize(archive))
+  install(url)
+
+  expect_true(renv_package_installed("bread"))
+
+  record <- renv_snapshot_description(package = "toast")
+  expect_equal(record$Source, "URL")
+  expect_equal(record$RemoteType, "url")
+  expect_equal(record$RemoteUrl, url)
+
+})
+
 test_that("install() prefers cellar when available", {
 
   skip_on_cran()
