@@ -409,6 +409,71 @@ test_that("install() installs inferred dependencies", {
 
 })
 
+test_that("install() installs the dependencies of a package given by URL", {
+
+  skip_on_cran()
+  renv_tests_scope()
+
+  # a package installed from a URL is cached as such, and other tests would
+  # link that copy when they install the package from the repository
+  renv_scope_envvars(RENV_PATHS_CACHE = renv_scope_tempfile("renv-cache-"))
+
+  # breakfast depends on oatmeal and toast; toast depends on bread
+  repos <- getOption("repos")[["CRAN"]]
+  url <- file.path(repos, "src/contrib/breakfast_1.0.0.tar.gz")
+  install(url)
+
+  expect_true(renv_package_installed("breakfast"))
+  expect_true(renv_package_installed("oatmeal"))
+  expect_true(renv_package_installed("toast"))
+  expect_true(renv_package_installed("bread"))
+
+  # the package is still recorded as installed from the URL
+  record <- renv_snapshot_description(package = "breakfast")
+  expect_equal(record$Source, "URL")
+  expect_equal(record$RemoteUrl, url)
+
+})
+
+test_that("install() from a URL ignores the remote fields of the archive", {
+
+  skip_on_cran()
+  renv_tests_scope()
+
+  # keep the copy installed from the URL out of the cache other tests use
+  renv_scope_envvars(RENV_PATHS_CACHE = renv_scope_tempfile("renv-cache-"))
+
+  # an archive can say where it was built from, as those from r-universe do
+  root <- renv_scope_tempfile("renv-url-")
+  ensure_directory(root)
+  renv_file_copy(renv_tests_path("packages/toast"), file.path(root, "toast"))
+
+  descpath <- file.path(root, "toast/DESCRIPTION")
+  desc <- renv_description_read(descpath)
+  desc$RemoteType <- "github"
+  desc$RemoteUrl <- "https://github.com/baker/toast"
+  desc$RemoteSha <- "0123456789abcdef"
+  renv_dcf_write(desc, file = descpath)
+
+  archive <- file.path(root, "toast_1.0.0.tar.gz")
+  local({
+    renv_scope_wd(root)
+    tar(archive, files = "toast", compression = "gzip")
+  })
+
+  fmt <- if (renv_platform_windows()) "file:///%s" else "file://%s"
+  url <- sprintf(fmt, renv_path_normalize(archive))
+  install(url)
+
+  expect_true(renv_package_installed("bread"))
+
+  record <- renv_snapshot_description(package = "toast")
+  expect_equal(record$Source, "URL")
+  expect_equal(record$RemoteType, "url")
+  expect_equal(record$RemoteUrl, url)
+
+})
+
 test_that("install() prefers cellar when available", {
 
   skip_on_cran()

@@ -332,7 +332,7 @@ renv_graph_description <- function(record, cache = FALSE) {
     source == "bitbucket"    ~ renv_graph_description_bitbucket(record),
     source == "git"          ~ renv_graph_description_git(record),
     source == "local"        ~ renv_graph_description_local(record),
-    source == "url"          ~ as.list(record),
+    source == "url"          ~ renv_graph_description_url(record),
     TRUE                     ~ renv_graph_description_repository(record, cache)
   )
 
@@ -881,6 +881,37 @@ renv_graph_description_local <- function(record) {
   }
 
   as.list(record)
+
+}
+
+renv_graph_description_url <- function(record) {
+
+  # a record resolved from a URL carries only the package's name and version;
+  # its dependency fields are in the archive downloaded while resolving it.
+  # a lockfile record that names no archive is used as it is
+  path <- record$Path
+  if (is.null(path) || !file.exists(path))
+    return(as.list(record))
+
+  desc <- catch(renv_description_read(path))
+  if (inherits(desc, "error"))
+    return(as.list(record))
+
+  # archives are stored by URL, so the one at this path can have been replaced
+  # by another version since the record was written
+  same <-
+    identical(desc$Package, record$Package) &&
+    identical(desc$Version, record$Version)
+
+  if (!same)
+    return(as.list(record))
+
+  # an archive can have remote fields of its own; those from r-universe say
+  # where the package was built from. leave them out, so that the remote
+  # fields are those of the record, and the package is retrieved from its URL
+  desc <- as.list(desc)
+  pattern <- "^(?:Github|Remote(?!s$))"
+  desc[grep(pattern, names(desc), perl = TRUE, invert = TRUE)]
 
 }
 
