@@ -2,6 +2,13 @@
 
 ## renv (development version)
 
+- Fixed an issue where
+  [`renv::install()`](https://rstudio.github.io/renv/dev/reference/install.md)
+  did not install the dependencies of a package given as the URL of a
+  package archive, so that the installation failed when one of them was
+  not already installed.
+  ([\#2526](https://github.com/rstudio/renv/issues/2526))
+
 - renv now uses the package cache when pak is enabled (the `pak.enabled`
   configuration option).
   [`renv::restore()`](https://rstudio.github.io/renv/dev/reference/restore.md)
