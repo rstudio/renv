@@ -3,17 +3,19 @@
 lockfile, library, and dependencies(). In general, you should strive to
 ensure that status() reports no issues, as this maximizes your chances of
 successfully restore()ing the project in the future or on another machine.
-renv::load() will report if any issues are detected when starting an
-renv project; we recommend resolving these issues before doing any
-further work on your project.
+In interactive sessions, renv::load() reports synchronization issues by
+default. Set RENV_CONFIG_SYNCHRONIZED_CHECK=TRUE to run this check when
+loading a project in a non-interactive session. We recommend resolving
+reported issues before doing further work on your project.
 See the headings below for specific advice on resolving any issues
 revealed by status()."><meta property="og:description" content="renv::status() reports issues caused by inconsistencies across the project
 lockfile, library, and dependencies(). In general, you should strive to
 ensure that status() reports no issues, as this maximizes your chances of
 successfully restore()ing the project in the future or on another machine.
-renv::load() will report if any issues are detected when starting an
-renv project; we recommend resolving these issues before doing any
-further work on your project.
+In interactive sessions, renv::load() reports synchronization issues by
+default. Set RENV_CONFIG_SYNCHRONIZED_CHECK=TRUE to run this check when
+loading a project in a non-interactive session. We recommend resolving
+reported issues before doing further work on your project.
 See the headings below for specific advice on resolving any issues
 revealed by status()."><meta property="og:image" content="https://rstudio.github.io/renv/logo.svg"><meta name="robots" content="noindex"><!-- Google Tag Manager --><script>(function(w,d,s,l,i){w[l]=w[l]||[];w[l].push({'gtm.start': new Date().getTime(),event:'gtm.js'});var f=d.getElementsByTagName(s)[0],j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src='https://www.googletagmanager.com/gtm.js?id='+i+dl;f.parentNode.insertBefore(j,f);})(window,document,'script','dataLayer','GTM-KHBDBW7');</script><!-- End Google Tag Manager --></head><body>
     <a href="#container" class="visually-hidden-focusable">Skip to content</a>
@@ -73,9 +75,10 @@ revealed by status()."><meta property="og:image" content="https://rstudio.github
 lockfile, library, and <code><a href="dependencies.html">dependencies()</a></code>. In general, you should strive to
 ensure that <code>status()</code> reports no issues, as this maximizes your chances of
 successfully <code><a href="restore.html">restore()</a></code>ing the project in the future or on another machine.</p>
-<p><code><a href="load.html">renv::load()</a></code> will report if any issues are detected when starting an
-renv project; we recommend resolving these issues before doing any
-further work on your project.</p>
+<p>In interactive sessions, <code><a href="load.html">renv::load()</a></code> reports synchronization issues by
+default. Set <code>RENV_CONFIG_SYNCHRONIZED_CHECK=TRUE</code> to run this check when
+loading a project in a non-interactive session. We recommend resolving
+reported issues before doing further work on your project.</p>
 <p>See the headings below for specific advice on resolving any issues
 revealed by <code>status()</code>.</p>
     </div>

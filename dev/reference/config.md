@@ -425,7 +425,9 @@ Be quiet during startup? When set, renv will not display the typical
 ### renv.config.synchronized.check
 
 Check that the project library is synchronized with the lockfile on
-load? Defaults to `TRUE`.
+load? By default, the check runs only in interactive sessions. Set this
+option to `TRUE` to run it in non-interactive sessions as well. Defaults
+to `NULL`.
 
 ### renv.config.sysreqs.check
 

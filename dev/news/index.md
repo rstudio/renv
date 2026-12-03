@@ -42,6 +42,10 @@
   is unset, since R has otherwise already read the profile it names.
   ([\#2522](https://github.com/rstudio/renv/issues/2522))
 
+- renv now skips the startup synchronization check in non-interactive
+  sessions by default. Set `RENV_CONFIG_SYNCHRONIZED_CHECK=TRUE` to
+  enable it. ([\#2177](https://github.com/rstudio/renv/issues/2177))
+
 - [`renv::restore()`](https://rstudio.github.io/renv/dev/reference/restore.md)
   now reports when the lockfile was generated with a different version
   of R than the one in use, as

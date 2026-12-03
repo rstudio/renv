@@ -8,10 +8,12 @@ issues, as this maximizes your chances of successfully
 [`restore()`](https://rstudio.github.io/renv/dev/reference/restore.md)ing
 the project in the future or on another machine.
 
+In interactive sessions,
 [`renv::load()`](https://rstudio.github.io/renv/dev/reference/load.md)
-will report if any issues are detected when starting an renv project; we
-recommend resolving these issues before doing any further work on your
-project.
+reports synchronization issues by default. Set
+`RENV_CONFIG_SYNCHRONIZED_CHECK=TRUE` to run this check when loading a
+project in a non-interactive session. We recommend resolving reported
+issues before doing further work on your project.
 
 See the headings below for specific advice on resolving any issues
 revealed by `status()`.
