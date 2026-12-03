@@ -183,6 +183,28 @@ test_that("record() stores Repository as the named form, not the URL", {
 
 })
 
+test_that("record() records the dependencies of a package given by URL", {
+
+  renv_tests_scope()
+  init()
+
+  # breakfast depends on oatmeal and toast
+  repos <- getOption("repos")[["CRAN"]]
+  url <- file.path(repos, "src/contrib/breakfast_1.0.0.tar.gz")
+  record(url)
+
+  lockfile <- renv_lockfile_read("renv.lock")
+  breakfast <- renv_lockfile_records(lockfile)$breakfast
+
+  expect_identical(breakfast$Source, "URL")
+  expect_identical(breakfast$RemoteUrl, url)
+  expect_identical(breakfast$Depends, list("oatmeal", "toast (>= 1.0.0)"))
+
+  # where the archive was downloaded to on this machine is not recorded
+  expect_null(breakfast$Path)
+
+})
+
 test_that("record() does not record where the archive for a URL was downloaded", {
 
   renv_tests_scope()

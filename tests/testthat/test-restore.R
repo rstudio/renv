@@ -1084,3 +1084,67 @@ test_that("a lockfile record upgraded by the graph is retrieved at the new versi
   expect_equal(record$Version, "1.0.0")
 
 })
+
+test_that("restore() orders a URL record that doesn't list its dependencies", {
+
+  skip_on_cran()
+  renv_tests_scope()
+  renv_scope_envvars(RENV_PATHS_CACHE = renv_scope_tempfile("renv-cache-"))
+  init()
+
+  # crouton is only available from a URL. it depends on toast, which depends
+  # on bread, so crouton has to wait for more than one round of installs
+  root <- renv_scope_tempfile("renv-url-")
+  ensure_directory(root)
+  renv_file_copy(renv_tests_path("packages/toast"), file.path(root, "crouton"))
+
+  descpath <- file.path(root, "crouton/DESCRIPTION")
+  desc <- renv_description_read(descpath)
+  desc$Package <- "crouton"
+  desc$Depends <- "toast"
+  renv_dcf_write(desc, file = descpath)
+
+  archive <- file.path(root, "crouton_1.0.0.tar.gz")
+  local({
+    renv_scope_wd(root)
+    tar(archive, files = "crouton", compression = "gzip")
+  })
+
+  fmt <- if (renv_platform_windows()) "file:///%s" else "file://%s"
+  url <- sprintf(fmt, renv_path_normalize(archive))
+
+  # a record without dependency fields, as older versions of renv wrote
+  crouton <- list(
+    Package    = "crouton",
+    Version    = "1.0.0",
+    Source     = "URL",
+    RemoteType = "url",
+    RemoteUrl  = url
+  )
+
+  record(c("toast", "bread"))
+  record(list(crouton = crouton))
+
+  # without a retry, so that the first attempt has to succeed
+  restore(retry = FALSE)
+
+  expect_true(renv_package_installed("bread"))
+  expect_true(renv_package_installed("toast"))
+  expect_true(renv_package_installed("crouton"))
+
+  dcf <- renv_description_read(renv_package_find("crouton"))
+  expect_equal(dcf$RemoteType, "url")
+  expect_equal(dcf$RemoteUrl, url)
+
+  # once crouton is in the cache, its dependencies are read from there, and
+  # the URL is no longer needed
+  remove(c("crouton", "toast", "bread"))
+  unlink(archive)
+  unlink(renv_paths_source("url"), recursive = TRUE)
+
+  restore(packages = "crouton", retry = FALSE)
+
+  expect_true(renv_package_installed("crouton"))
+  expect_true(renv_package_installed("toast"))
+
+})
