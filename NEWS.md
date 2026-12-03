@@ -4,6 +4,13 @@
   of a package given as the URL of a package archive, so that the
   installation failed when one of them was not already installed. (#2526)
 
+* renv now uses the package cache when pak is enabled (the `pak.enabled`
+  configuration option). `renv::restore()` installs the packages it finds in
+  the cache from there, and asks pak only for the rest; and the packages pak
+  installs during `renv::install()`, `renv::restore()` and `renv::update()`
+  are added to the cache. Previously, the cache was not used when pak was
+  enabled. (#1846)
+
 * Fixed an issue where, on Windows with versions of R older than 4.4, renv
   could misread the output of the programs it runs. Download progress could
   go unreported and, with R older than 4.0, the output shown for a failed

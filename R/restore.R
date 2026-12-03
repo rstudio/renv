@@ -168,6 +168,7 @@ restore <- function(project = NULL,
       lockfile = lockfile,
       packages = packages,
       exclude  = exclude,
+      rebuild  = rebuild,
       prompt   = prompt,
       project  = project
     )
