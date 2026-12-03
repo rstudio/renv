@@ -351,8 +351,13 @@ test_that("renv_download_parallel works with curl backend", {
   }, character(1L))
   types <- rep("unknown", 3L)
 
+  finished <- character()
+  callback <- function(destfile, ...) {
+    finished <<- c(finished, destfile)
+  }
+
   renv_scope_envvars(RENV_DOWNLOAD_METHOD = "curl")
-  ok <- renv_download_parallel(urls, destfiles, types)
+  ok <- renv_download_parallel(urls, destfiles, types, callback = callback)
 
   expect_true(all(ok))
   expect_equal(names(ok), names(urls))
@@ -360,6 +365,9 @@ test_that("renv_download_parallel works with curl backend", {
     expect_true(file.exists(destfiles[[i]]))
     expect_equal(file.size(destfiles[[i]]), c(100, 200, 300)[[i]])
   }
+
+  # each download was reported, by the helper process which ran the command
+  expect_setequal(basename(finished), basename(destfiles))
 
   unlink(destfiles)
 

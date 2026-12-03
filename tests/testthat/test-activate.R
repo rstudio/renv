@@ -51,7 +51,7 @@ test_that("activate_prompt behaves as expected", {
   expect_false(val)
 
   renv_tests_scope()
-  renv_scope_options(renv.menu.choice = 1)
+  renv_scope_options(renv.menu.choice = 1, renv.config.synchronized.check = TRUE)
   expect_snapshot(val <- renv_activate_prompt_impl("snapshot"))
   expect_true(val)
 })
@@ -89,9 +89,13 @@ test_that("a disabled autoloader does not source the profile R is running", {
     RENV_CONFIG_USER_PROFILE = NULL
   )
 
+  # skip environ files, as one can set R_PROFILE_USER and so replace the
+  # profile under test; the one callr writes for rcmdcheck does, and on
+  # Windows it is still in effect for sessions started from the tests
+  code <- renv_shell_quote("writeLines('session started')")
   output <- renv_system_exec(
     command = R(),
-    args    = c("-s", "-e", renv_shell_quote("writeLines('session started')")),
+    args    = c("--no-environ", "-s", "-e", code),
     action  = "starting R with the autoloader disabled"
   )
 
@@ -122,9 +126,11 @@ test_that("a disabled autoloader sources the user profile", {
     RENV_CONFIG_USER_PROFILE = NULL
   )
 
+  # skip environ files, as one can set R_PROFILE_USER
+  code <- renv_shell_quote("writeLines('session started')")
   output <- renv_system_exec(
     command = R(),
-    args    = c("-s", "-e", renv_shell_quote("writeLines('session started')")),
+    args    = c("--no-environ", "-s", "-e", code),
     action  = "starting R with the autoloader disabled"
   )
 

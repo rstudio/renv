@@ -370,12 +370,38 @@ renv_graph_description_repository <- function(record, cache = FALSE) {
   if (!inherits(entry, "error"))
     return(as.list(entry))
 
+  # ask the cellar for the requested version. the lookup of the latest
+  # version, below, only knows the newest source archive in the cellar.
+  # a record pinned to a commit is matched by that commit and not by its
+  # version, as in renv_retrieve_cellar_find()
+  # https://github.com/rstudio/renv/issues/2513
+  pinned <- record$RemoteSha %||% version
+  cellar <- renv_graph_description_cellar_find(package, pinned)
+  if (!is.null(cellar) && !is.null(version))
+    return(as.list(renv_graph_description_cellar(cellar)))
+
   # try cellar and archive fallback via renv_available_packages_latest;
   # neither is found by renv_available_packages_entry.
   # NOTE: renv_available_packages_latest only returns limited fields
   # (Package, Version, etc.) -- no Depends/Imports/LinkingTo, so these
   # records are supplemented from their package DESCRIPTION below
   latest <- catch(renv_available_packages_latest(package, type = type))
+
+  # with no version requested, the cellar's newest version is used unless a
+  # repository has one at least as new. that version may be a binary, which
+  # the lookup above did not see
+  if (!is.null(cellar)) {
+
+    preferred <-
+      inherits(latest, "error") ||
+      identical(renv_record_source(latest, normalize = TRUE), "cellar") ||
+      renv_version_gt(cellar$Version, latest$Version)
+
+    if (preferred)
+      return(as.list(renv_graph_description_cellar(cellar)))
+
+  }
+
   if (!inherits(latest, "error")) {
     if (is.null(version) || identical(latest$Version, version)) {
       if (identical(renv_record_source(latest, normalize = TRUE), "cellar"))
@@ -461,13 +487,63 @@ renv_graph_description_repository <- function(record, cache = FALSE) {
     }
   }
 
-  # if we found any entry at all (e.g. version filter excluded it),
-  # use the latest available description
-  if (!inherits(latest, "error"))
-    return(as.list(latest))
-
-  # all lookups failed; signal an error so the caller can warn
+  # all lookups failed; signal an error so the caller can warn. the latest
+  # entry is not used here: it has a version other than the one requested
   stopf("package '%s' is not available", package)
+
+}
+
+# the entry for a package in the cellar: the requested version, or the newest
+# one when no version is requested. a binary is preferred to a source archive
+# of the same version, as in renv_retrieve_cellar_find()
+renv_graph_description_cellar_find <- function(package, version = NULL) {
+
+  # an explicit request for binaries, e.g. install(type = "binary"),
+  # leaves out source archives
+  types <- renv_package_pkgtypes()
+  if (grepl("\\bbinary\\b", the$install_pkg_type %||% ""))
+    types <- "binary"
+
+  found <- list()
+
+  for (type in types) {
+
+    # this is called for each package being resolved, so list the cellar only
+    # once per operation. the listing is NULL when the cellar has nothing of
+    # this type, and dynamic() only remembers a NULL that is wrapped
+    db <- dynamic(
+      key   = list(type = type),
+      value = list(renv_available_packages_cellar(type))
+    )[[1L]]
+
+    if (is.null(db))
+      next
+
+    # versions are read from file names, which need not hold a valid version
+    parsed <- numeric_version(db$Version, strict = FALSE)
+    keep <- db$Package == package & !is.na(parsed)
+    if (!is.null(version))
+      keep <- keep & db$Version == version
+
+    if (!any(keep))
+      next
+
+    # order() is stable, so that earlier cellars win among equal versions
+    matches <- which(keep)
+    newest <- matches[[order(parsed[matches], decreasing = TRUE)[[1L]]]]
+    entry <- as.list(rows(db, newest))
+    entry$Name <- "__renv_cellar__"
+    found[[type]] <- renv_available_packages_record(entry, type)
+
+  }
+
+  src <- found[["source"]]
+  bin <- found[["binary"]]
+  if (is.null(src) || is.null(bin))
+    return(bin %||% src)
+
+  # choose between the two as is done for a repository
+  renv_available_packages_latest_select(src, bin)
 
 }
 
@@ -2993,9 +3069,9 @@ renv_graph_install_collect <- function(worker) {
 
   conn <- worker$connection
 
-  # readLines blocks until the process exits (EOF on pipe);
+  # this blocks until the process exits (EOF on pipe);
   # if the pipe breaks, the exit status from close() is the real signal
-  lines <- tryCatch(readLines(conn, warn = FALSE), error = identity)
+  lines <- tryCatch(renv_pipe_readlines(conn), error = identity)
   if (inherits(lines, "error"))
     lines <- character()
 

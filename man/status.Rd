@@ -62,9 +62,10 @@ lockfile, library, and \code{\link[=dependencies]{dependencies()}}. In general, 
 ensure that \code{status()} reports no issues, as this maximizes your chances of
 successfully \code{restore()}ing the project in the future or on another machine.
 
-\code{renv::load()} will report if any issues are detected when starting an
-renv project; we recommend resolving these issues before doing any
-further work on your project.
+In interactive sessions, \code{renv::load()} reports synchronization issues by
+default. Set \code{RENV_CONFIG_SYNCHRONIZED_CHECK=TRUE} to run this check when
+loading a project in a non-interactive session. We recommend resolving
+reported issues before doing further work on your project.
 
 See the headings below for specific advice on resolving any issues
 revealed by \code{status()}.

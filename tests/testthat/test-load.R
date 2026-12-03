@@ -35,6 +35,7 @@ test_that("load() installs packages if needed", {
 
   renv_tests_scope("breakfast")
   renv_scope_envvars(RENV_CONFIG_STARTUP_QUIET = "FALSE")
+  renv_scope_options(renv.config.synchronized.check = TRUE)
 
   install("bread")
   init()
@@ -50,12 +51,55 @@ test_that("load() reports on problems", {
   renv_scope_libpaths()
   renv_tests_scope()
   renv_scope_envvars(RENV_CONFIG_STARTUP_QUIET = "FALSE")
+  renv_scope_options(renv.config.synchronized.check = TRUE)
 
   renv_tests_scope("egg")
   init()
   record("egg@2.0.0", enrich = FALSE)
 
   expect_snapshot(load())
+
+})
+
+test_that("load() checks synchronization by default only in interactive sessions", {
+
+  project <- renv_tests_scope()
+  renv_scope_options(renv.config.synchronized.check = NULL)
+  renv_scope_envvars(RENV_CONFIG_SYNCHRONIZED_CHECK = NULL)
+
+  checks <- 0L
+  local_mocked_bindings(renv_load_report_synchronized = function(...) {
+    checks <<- checks + 1L
+  })
+
+  # the session running the tests is only ever of one kind,
+  # so pretend to be in each kind in turn
+  local({
+    renv_scope_binding(baseenv(), "interactive", function() FALSE)
+    renv_load_finish(project)
+  })
+  expect_identical(checks, 0L)
+
+  local({
+    renv_scope_binding(baseenv(), "interactive", function() TRUE)
+    renv_load_finish(project)
+  })
+  expect_identical(checks, 1L)
+
+  # an explicit setting wins over the session type
+  local({
+    renv_scope_binding(baseenv(), "interactive", function() FALSE)
+    renv_scope_envvars(RENV_CONFIG_SYNCHRONIZED_CHECK = "TRUE")
+    renv_load_finish(project)
+  })
+  expect_identical(checks, 2L)
+
+  local({
+    renv_scope_binding(baseenv(), "interactive", function() TRUE)
+    renv_scope_options(renv.config.synchronized.check = FALSE)
+    renv_load_finish(project)
+  })
+  expect_identical(checks, 2L)
 
 })
 
@@ -217,5 +261,63 @@ test_that("renv_load_check_namespaces ignores namespaces renv loaded itself", {
   renv_scope_binding(the, "preloaded_namespaces", c(managed, external))
   expect_output(result <- renv_load_check_namespaces(getwd()), external)
   expect_false(result)
+
+})
+
+test_that("a project can be loaded while working in another directory", {
+
+  # pre-commit keeps the environment for R hooks in an renv project outside the
+  # repository the hooks run in; this mirrors how it activates that project, in
+  # https://github.com/pre-commit/pre-commit/blob/main/pre_commit/languages/r.py
+  skip_on_cran()
+
+  envdir <- renv_tests_scope("bread")
+  init()
+  renv_imbue_impl(project = envdir, force = TRUE)
+
+  profile <- sprintf(
+    'suppressWarnings({old <- setwd("%1$s"); source("renv/activate.R"); setwd(old); renv::load("%1$s");})',
+    envdir
+  )
+  writeLines(profile, con = "activate.R")
+
+  # the repository may have a profile of its own, which should not be read
+  repo <- renv_scope_tempfile("renv-repo-")
+  ensure_directory(repo)
+  rprofile <- file.path(repo, ".Rprofile")
+  writeLines("stop('the repository profile was sourced')", con = rprofile)
+  renv_scope_wd(repo)
+
+  # unset TESTTHAT, as load() never switches projects under testthat
+  #
+  # unset R_LIBS, as R CMD check sets it and R_CMD; with both set, activate.R
+  # skips loading and sources R_PROFILE_USER, which here sources activate.R again
+  renv_scope_envvars(
+    R_PROFILE_USER = file.path(envdir, "activate.R"),
+    RENV_PROJECT = NULL,
+    R_LIBS = NULL,
+    TESTTHAT = NULL
+  )
+
+  hook <- renv_test_code({
+    paths <- c(getwd(), renv::project(), find.package("bread"))
+    writeLines(normalizePath(paths, winslash = "/"))
+  })
+
+  exe <- if (renv_platform_windows()) "Rscript.exe" else "Rscript"
+  rscript <- file.path(R.home("bin"), exe)
+  args <- c(
+    "--no-save", "--no-restore", "--no-site-file", "--no-environ",
+    renv_shell_path(hook)
+  )
+  output <- renv_system_exec(rscript, args, action = "running a hook")
+
+  library <- renv_paths_library(project = envdir)
+  expected <- c(
+    renv_path_normalize(repo),
+    envdir,
+    renv_path_normalize(file.path(library, "bread"))
+  )
+  expect_equal(tail(output, n = 3L), expected)
 
 })

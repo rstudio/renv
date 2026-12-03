@@ -7,6 +7,19 @@
   are added to the cache. Previously, the cache was not used when pak was
   enabled. (#1846)
 
+* Fixed an issue where, on Windows with versions of R older than 4.4, renv
+  could misread the output of the programs it runs. Download progress could
+  go unreported and, with R older than 4.0, the output shown for a failed
+  package installation could be garbled. (#2528)
+
+* Fixed an issue where `renv::install()` and `renv::restore()` installed the
+  newest version of a package in the package cellar, and not the version
+  that was requested, when the cellar held more than one version. (#2513)
+
+* Fixed an issue where `renv::install()` did not find a package in the
+  package cellar that was available there only as a binary, or used an
+  older source version of it. (#2513)
+
 * `renv::install(exclude = <...>)` now also leaves out an excluded package
   when it is an optional dependency of a package being installed; for
   example, a package in `Suggests` with `dependencies = "most"`. Previously,
@@ -22,6 +35,9 @@
   R hooks does. With the autoloader disabled, `renv/activate.R` now sources
   `~/.Rprofile` only when `R_PROFILE_USER` is unset, since R has otherwise
   already read the profile it names. (#2522)
+
+* renv now skips the startup synchronization check in non-interactive sessions
+  by default. Set `RENV_CONFIG_SYNCHRONIZED_CHECK=TRUE` to enable it. (#2177)
 
 * `renv::restore()` now reports when the lockfile was generated with a
   different version of R than the one in use, as `renv::load()` and
