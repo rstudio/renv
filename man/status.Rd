@@ -64,7 +64,7 @@ successfully \code{restore()}ing the project in the future or on another machine
 
 In interactive sessions, \code{renv::load()} reports synchronization issues by
 default. Set \code{RENV_CONFIG_SYNCHRONIZED_CHECK=TRUE} to run this check when
-loading a project in a noninteractive session. We recommend resolving
+loading a project in a non-interactive session. We recommend resolving
 reported issues before doing further work on your project.
 
 See the headings below for specific advice on resolving any issues

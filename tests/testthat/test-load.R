@@ -61,7 +61,7 @@ test_that("load() reports on problems", {
 
 })
 
-test_that("load() checks synchronization by default in interactive sessions", {
+test_that("load() checks synchronization by default only in interactive sessions", {
 
   project <- renv_tests_scope()
   renv_scope_options(renv.config.synchronized.check = NULL)
@@ -72,16 +72,34 @@ test_that("load() checks synchronization by default in interactive sessions", {
     checks <<- checks + 1L
   })
 
-  renv_load_finish(project)
-  expect_identical(checks, as.integer(interactive()))
+  # the session running the tests is only ever of one kind,
+  # so pretend to be in each kind in turn
+  local({
+    renv_scope_binding(baseenv(), "interactive", function() FALSE)
+    renv_load_finish(project)
+  })
+  expect_identical(checks, 0L)
 
-  renv_scope_envvars(RENV_CONFIG_SYNCHRONIZED_CHECK = "TRUE")
-  renv_load_finish(project)
-  expect_identical(checks, as.integer(interactive()) + 1L)
+  local({
+    renv_scope_binding(baseenv(), "interactive", function() TRUE)
+    renv_load_finish(project)
+  })
+  expect_identical(checks, 1L)
 
-  renv_scope_options(renv.config.synchronized.check = FALSE)
-  renv_load_finish(project)
-  expect_identical(checks, as.integer(interactive()) + 1L)
+  # an explicit setting wins over the session type
+  local({
+    renv_scope_binding(baseenv(), "interactive", function() FALSE)
+    renv_scope_envvars(RENV_CONFIG_SYNCHRONIZED_CHECK = "TRUE")
+    renv_load_finish(project)
+  })
+  expect_identical(checks, 2L)
+
+  local({
+    renv_scope_binding(baseenv(), "interactive", function() TRUE)
+    renv_scope_options(renv.config.synchronized.check = FALSE)
+    renv_load_finish(project)
+  })
+  expect_identical(checks, 2L)
 
 })
 

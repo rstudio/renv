@@ -11,7 +11,7 @@ the$status_running <- FALSE
 #'
 #' In interactive sessions, `renv::load()` reports synchronization issues by
 #' default. Set `RENV_CONFIG_SYNCHRONIZED_CHECK=TRUE` to run this check when
-#' loading a project in a noninteractive session. We recommend resolving
+#' loading a project in a non-interactive session. We recommend resolving
 #' reported issues before doing further work on your project.
 #'
 #' See the headings below for specific advice on resolving any issues

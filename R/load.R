@@ -867,7 +867,7 @@ renv_load_finish <- function(project = NULL, lockfile = NULL) {
   if (config$updates.check())
     renv_load_report_updates(project)
 
-  if (config$synchronized.check(default = interactive()))
+  if (config$synchronized.check())
     renv_load_report_synchronized(project, lockfile)
 
   renv_snapshot_auto_update(project = project)
