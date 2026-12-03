@@ -332,7 +332,7 @@ renv_graph_description <- function(record, cache = FALSE) {
     source == "bitbucket"    ~ renv_graph_description_bitbucket(record),
     source == "git"          ~ renv_graph_description_git(record),
     source == "local"        ~ renv_graph_description_local(record),
-    source == "url"          ~ as.list(record),
+    source == "url"          ~ renv_graph_description_url(record),
     TRUE                     ~ renv_graph_description_repository(record, cache)
   )
 
@@ -874,6 +874,22 @@ renv_graph_description_local <- function(record) {
   # try reading DESCRIPTION from the local path;
   # renv_description_read handles directories, archives, and files
   path <- record$Path %||% record$RemoteUrl
+  if (!is.null(path) && file.exists(path)) {
+    desc <- catch(renv_description_read(path))
+    if (!inherits(desc, "error"))
+      return(as.list(desc))
+  }
+
+  as.list(record)
+
+}
+
+renv_graph_description_url <- function(record) {
+
+  # a record resolved from a URL carries only the package's name and version;
+  # its dependency fields are in the archive downloaded while resolving it.
+  # a lockfile record names no archive, and is used as it is
+  path <- record$Path
   if (!is.null(path) && file.exists(path)) {
     desc <- catch(renv_description_read(path))
     if (!inherits(desc, "error"))

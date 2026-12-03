@@ -409,6 +409,28 @@ test_that("install() installs inferred dependencies", {
 
 })
 
+test_that("install() installs the dependencies of a package given by URL", {
+
+  skip_on_cran()
+  renv_tests_scope()
+
+  # breakfast depends on oatmeal and toast; toast depends on bread
+  repos <- getOption("repos")[["CRAN"]]
+  url <- file.path(repos, "src/contrib/breakfast_1.0.0.tar.gz")
+  install(url)
+
+  expect_true(renv_package_installed("breakfast"))
+  expect_true(renv_package_installed("oatmeal"))
+  expect_true(renv_package_installed("toast"))
+  expect_true(renv_package_installed("bread"))
+
+  # the package is still recorded as installed from the URL
+  record <- renv_snapshot_description(package = "breakfast")
+  expect_equal(record$Source, "URL")
+  expect_equal(record$RemoteUrl, url)
+
+})
+
 test_that("install() prefers cellar when available", {
 
   skip_on_cran()
