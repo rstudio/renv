@@ -394,6 +394,10 @@
   default: true
   description: >
     Check that the project library is synchronized with the lockfile on load?
+    During project load, renv supplies `interactive()` as the default to
+    `renv::config$synchronized.check()`. Set this option to `TRUE` to enable the
+    check in noninteractive sessions. Direct calls to the accessor use its
+    built-in default.
 
 - name: "sysreqs.check"
   type: "logical[1]"

@@ -9,9 +9,10 @@ the$status_running <- FALSE
 #' ensure that `status()` reports no issues, as this maximizes your chances of
 #' successfully `restore()`ing the project in the future or on another machine.
 #'
-#' `renv::load()` will report if any issues are detected when starting an
-#' renv project; we recommend resolving these issues before doing any
-#' further work on your project.
+#' In interactive sessions, `renv::load()` reports synchronization issues by
+#' default. Set `RENV_CONFIG_SYNCHRONIZED_CHECK=TRUE` to run this check when
+#' loading a project in a noninteractive session. We recommend resolving
+#' reported issues before doing further work on your project.
 #'
 #' See the headings below for specific advice on resolving any issues
 #' revealed by `status()`.

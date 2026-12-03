@@ -51,7 +51,7 @@ test_that("activate_prompt behaves as expected", {
   expect_false(val)
 
   renv_tests_scope()
-  renv_scope_options(renv.menu.choice = 1)
+  renv_scope_options(renv.menu.choice = 1, renv.config.synchronized.check = TRUE)
   expect_snapshot(val <- renv_activate_prompt_impl("snapshot"))
   expect_true(val)
 })

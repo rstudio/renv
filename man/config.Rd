@@ -134,7 +134,7 @@ Defaults to \code{TRUE}.}
 Defaults to \code{TRUE}.}
 \subsection{renv.config.startup.quiet}{Be quiet during startup? When set, renv will not display the typical \verb{Project <path> loaded. [renv <version>]} banner on startup.
 Defaults to \code{NULL}.}
-\subsection{renv.config.synchronized.check}{Check that the project library is synchronized with the lockfile on load?
+\subsection{renv.config.synchronized.check}{Check that the project library is synchronized with the lockfile on load? During project load, renv supplies \code{interactive()} as the default to \code{renv::config$synchronized.check()}. Set this option to \code{TRUE} to enable the check in noninteractive sessions. Direct calls to the accessor use its built-in default.
 Defaults to \code{TRUE}.}
 \subsection{renv.config.sysreqs.check}{Check whether the requisite system packages are installed during package installation and restore? This feature uses the R System Requirements database maintained at \url{https://github.com/rstudio/r-system-requirements}.
 Defaults to \code{TRUE}.}
