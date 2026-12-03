@@ -34,7 +34,8 @@
 #'   for enriched records. Additional DESCRIPTION-only fields (`Title`,
 #'   `Description`, `Author`, `Maintainer`) are only included when the
 #'   source can supply them -- typically when crandb is reachable for CRAN
-#'   packages, or when the source is a Git host (GitHub, GitLab, Bitbucket).
+#'   packages, or when the source is a Git host (GitHub, GitLab, Bitbucket)
+#'   or the URL of a package archive.
 #'   Set to `FALSE` to keep the minimal record (`Package`, `Version`,
 #'   `Source`, `Repository`) produced by remote resolution.
 #'
@@ -188,7 +189,7 @@ renv_record_enrich <- function(record) {
 
   enrichable <- c(
     "repository", "bioconductor",
-    "github", "gitlab", "bitbucket", "git"
+    "github", "gitlab", "bitbucket", "git", "url"
   )
 
   if (!source %in% enrichable)
@@ -267,6 +268,10 @@ renv_record_enrich_impl <- function(record) {
 
   # Hash is not computed for enriched records; see ?record
   enriched[["Hash"]] <- NULL
+
+  # Path is where the archive for a URL was downloaded to on this machine;
+  # the record is restored from its RemoteUrl
+  enriched[["Path"]] <- NULL
 
   enriched
 
