@@ -175,6 +175,35 @@ test_that("use(repos = NULL) installs dependencies of already-installed packages
 
 })
 
+test_that("use(repos = NULL) installs the cached copy it resolved", {
+
+  skip_on_cran()
+
+  renv_tests_scope()
+  renv_scope_envvars(RENV_PATHS_CACHE = renv_scope_tempfile("renv-cache-"))
+
+  # the only copy of oatmeal in the cache is one installed from a URL
+  repos <- getOption("repos")[["CRAN"]]
+  url <- file.path(repos, "src/contrib/oatmeal_1.0.0.tar.gz")
+  install(url)
+
+  # reset the shared use libpath so we get a fresh library
+  renv_scope_binding(the, "use_libpath", NULL)
+  renv_scope_libpaths()
+
+  use(
+    "oatmeal",
+    repos    = NULL,
+    isolate  = TRUE,
+    verbose  = FALSE,
+    sandbox  = FALSE
+  )
+
+  libpath <- renv_use_libpath()
+  expect_true(file.exists(file.path(libpath, "oatmeal")))
+
+})
+
 test_that("use(repos = NULL) installs from cache only", {
 
   skip_on_cran()
