@@ -2,6 +2,18 @@
 
 ## renv (development version)
 
+- renv now uses the package cache when pak is enabled (the `pak.enabled`
+  configuration option).
+  [`renv::restore()`](https://rstudio.github.io/renv/dev/reference/restore.md)
+  installs the packages it finds in the cache from there, and asks pak
+  only for the rest; and the packages pak installs during
+  [`renv::install()`](https://rstudio.github.io/renv/dev/reference/install.md),
+  [`renv::restore()`](https://rstudio.github.io/renv/dev/reference/restore.md)
+  and
+  [`renv::update()`](https://rstudio.github.io/renv/dev/reference/update.md)
+  are added to the cache. Previously, the cache was not used when pak
+  was enabled. ([\#1846](https://github.com/rstudio/renv/issues/1846))
+
 - Fixed an issue where, on Windows with versions of R older than 4.4,
   renv could misread the output of the programs it runs. Download
   progress could go unreported and, with R older than 4.0, the output

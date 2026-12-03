@@ -249,7 +249,7 @@ Defaults to <code>TRUE</code>.</p>
 </div>
 <div class="section">
 <h3 id="renv-config-pak-enabled">renv.config.pak.enabled<a class="anchor" aria-label="anchor" href="#renv-config-pak-enabled"></a></h3>
-<p>Use the <a href="https://pak.r-lib.org/" class="external-link">pak</a> package to install packages? If <code>pak</code> is itself recorded in the lockfile, <code><a href="restore.html">restore()</a></code> will install and use that version of <code>pak</code> when possible.
+<p>Use the <a href="https://pak.r-lib.org/" class="external-link">pak</a> package to install packages? If <code>pak</code> is itself recorded in the lockfile, <code><a href="restore.html">restore()</a></code> will install and use that version of <code>pak</code> when possible. The renv cache is still used: <code><a href="restore.html">restore()</a></code> installs the packages it finds in the cache without <code>pak</code>, and the packages <code>pak</code> installs are added to the cache.
 Defaults to <code>FALSE</code>.</p>
 </div>
 <div class="section">
