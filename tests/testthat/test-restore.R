@@ -1136,4 +1136,15 @@ test_that("restore() orders a URL record that doesn't list its dependencies", {
   expect_equal(dcf$RemoteType, "url")
   expect_equal(dcf$RemoteUrl, url)
 
+  # once crouton is in the cache, its dependencies are read from there, and
+  # the URL is no longer needed
+  remove(c("crouton", "toast", "bread"))
+  unlink(archive)
+  unlink(renv_paths_source("url"), recursive = TRUE)
+
+  restore(packages = "crouton", retry = FALSE)
+
+  expect_true(renv_package_installed("crouton"))
+  expect_true(renv_package_installed("toast"))
+
 })
