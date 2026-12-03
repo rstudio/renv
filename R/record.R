@@ -278,10 +278,6 @@ renv_record_enrich_impl <- function(record) {
   # Hash is not computed for enriched records; see ?record
   enriched[["Hash"]] <- NULL
 
-  # Path is where the archive for a URL was downloaded to on this machine;
-  # the record is restored from its RemoteUrl
-  enriched[["Path"]] <- NULL
-
   enriched
 
 }
