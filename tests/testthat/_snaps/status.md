@@ -61,13 +61,35 @@
     Code
       . <- status()
     Output
-      The following package(s) are out of sync [lockfile != library]:
+      The following package(s) are out of sync [lockfile -> library]:
       
       # CRAN ---
-      - egg       [2.0.0 != 1.0.0]
-      - oatmeal   [0.9.0 != 1.0.0]
+      ## Library packages have been upgraded ---
+      - oatmeal   [0.9.0 -> 1.0.0]
+      ## Library packages have been downgraded ---
+      - egg       [2.0.0 -> 1.0.0]
       
       See `?renv::status` for advice on resolving these issues.
+
+# status groups changes by numeric version and source
+
+    Code
+      . <- renv_status_check_synchronized(lockfile, library)
+    Output
+      The following package(s) are out of sync [lockfile -> library]:
+      
+      # CRAN ---
+      ## Library packages have been upgraded ---
+      - newer        [1.9 -> 1.10]
+      ## Library packages have been downgraded ---
+      - older        [2.23-18 -> 2.23-9]
+      ## Other package changes ---
+      - equivalent   [1.2-3 -> 1.2.3]
+      
+      # GitHub ---
+      ## Other package changes ---
+      - pinned       [community/pinned: aaaaaaaa -> bbbbbbbb]
+      
 
 # status() notifies user if R version does not match
 
@@ -86,10 +108,11 @@
       The following package(s) are used in this project, but are not installed:
       - breakfast
       
-      The following package(s) are out of sync [lockfile != library]:
+      The following package(s) are out of sync [lockfile -> library]:
       
       # CRAN ---
-      - bread   [1.0.0 != 0.1.0]
+      ## Library packages have been downgraded ---
+      - bread   [1.0.0 -> 0.1.0]
       
       See `?renv::status` for advice on resolving these issues.
 

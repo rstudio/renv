@@ -65,6 +65,33 @@ test_that("reports version differences", {
 
 })
 
+test_that("status groups changes by numeric version and source", {
+
+  renv_tests_scope()
+  record <- function(package, version) {
+    list(Package = package, Version = version, Source = "Repository", Repository = "CRAN")
+  }
+
+  lockfile <- list(Packages = list(
+    newer = record("newer", "1.9"),
+    older = record("older", "2.23-18"),
+    equivalent = record("equivalent", "1.2-3"),
+    pinned = list(
+      Package = "pinned", Version = "1.0", Source = "GitHub",
+      RemoteType = "github", RemoteHost = "api.github.com", RemoteUsername = "community",
+      RemoteRepo = "pinned", RemoteRef = "main", RemoteSha = strrep("a", 40L)
+    )
+  ))
+  library <- lockfile
+  library$Packages$newer$Version <- "1.10"
+  library$Packages$older$Version <- "2.23-9"
+  library$Packages$equivalent$Version <- "1.2.3"
+  library$Packages$pinned$RemoteSha <- strrep("b", 40L)
+
+  expect_snapshot(. <- renv_status_check_synchronized(lockfile, library))
+
+})
+
 test_that("status() notifies user if R version does not match", {
 
   project <- renv_tests_scope()

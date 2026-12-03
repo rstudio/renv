@@ -25,20 +25,21 @@ renv_pretty_print_records_pair <- function(preamble,
                                            old,
                                            new,
                                            postamble = NULL,
-                                           formatter = NULL)
+                                           formatter = NULL,
+                                           sections = NULL)
 {
   formatter <- formatter %||% renv_record_format_pair
 
   all <- c(
     c(preamble, ""),
-    renv_pretty_print_records_pair_impl(old, new, formatter),
+    renv_pretty_print_records_pair_impl(old, new, formatter, sections),
     if (length(postamble)) c(postamble, "")
   )
 
   renv_caution_impl(all)
 }
 
-renv_pretty_print_records_pair_impl <- function(old, new, formatter) {
+renv_pretty_print_records_pair_impl <- function(old, new, formatter, sections = NULL) {
 
   # NOTE: use 'sort()' rather than 'csort()' here so that
   # printed output is sorted in the expected way in the users locale
@@ -70,15 +71,18 @@ renv_pretty_print_records_pair_impl <- function(old, new, formatter) {
     text <- map_chr(nms, function(nm) {
       formatter(lhs[[nm]], rhs[[nm]])
     })
+    rows <- paste("-", format(nms, width = n), " ", text)
+    if (!is.null(sections)) {
+      grouped <- split(rows, sections[nms], drop = TRUE)
+      rows <- uapply(names(grouped), function(section) {
+        c(header(section, prefix = "##"), grouped[[section]])
+      })
+    }
 
     if (group == "unknown")
       group <- "(Unknown Source)"
 
-    c(
-      header(group),
-      paste("-", format(nms, width = n), " ", text),
-      ""
-    )
+    c(header(group), rows, "")
 
   })
 

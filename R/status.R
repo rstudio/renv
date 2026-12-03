@@ -350,14 +350,27 @@ renv_status_check_synchronized <- function(lockfile, library) {
     return(TRUE)
 
   pkgs <- names(actions[actions %in% rest])
-  formatter <- function(lhs, rhs)
-    renv_record_format_pair(lhs, rhs, separator = "!=")
+  directions <- map_int(pkgs, function(package) {
+    versions <- c(lockfile[[package]]$Version, library[[package]]$Version)
+    versions <- numeric_version(versions, strict = FALSE)
+    if (length(versions) != 2L || anyNA(versions))
+      return(0L)
+
+    renv_version_compare(versions[1L], versions[2L])
+  })
+
+  sections <- factor(directions, levels = c(-1L, 1L, 0L), labels = c(
+    "Library packages have been upgraded",
+    "Library packages have been downgraded",
+    "Other package changes"
+  ))
+  names(sections) <- pkgs
 
   renv_pretty_print_records_pair(
-    preamble = "The following package(s) are out of sync [lockfile != library]:",
+    preamble = "The following package(s) are out of sync [lockfile -> library]:",
     old = lockfile[pkgs],
     new = library[pkgs],
-    formatter = formatter
+    sections = sections
   )
 
   FALSE
