@@ -76,6 +76,15 @@ record <- function(records,
     }
   }
 
+  # a record resolved from a URL has the path its archive was downloaded to
+  # on this machine, for whatever reads the archive next. the record is
+  # restored from its RemoteUrl, so keep that path out of the lockfile
+  # https://github.com/rstudio/renv/issues/2537
+  for (i in seq_along(records)) {
+    if (enrichable[[i]] && identical(records[[i]][["Source"]], "URL"))
+      records[[i]][["Path"]] <- NULL
+  }
+
   names(records) <- enum_chr(records, function(package, record) {
     if (is.null(package) || is.na(package) || !nzchar(package))
       record[["Package"]]
@@ -268,10 +277,6 @@ renv_record_enrich_impl <- function(record) {
 
   # Hash is not computed for enriched records; see ?record
   enriched[["Hash"]] <- NULL
-
-  # Path is where the archive for a URL was downloaded to on this machine;
-  # the record is restored from its RemoteUrl
-  enriched[["Path"]] <- NULL
 
   enriched
 

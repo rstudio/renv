@@ -204,3 +204,26 @@ test_that("record() records the dependencies of a package given by URL", {
   expect_null(breakfast$Path)
 
 })
+
+test_that("record() does not record where the archive for a URL was downloaded", {
+
+  renv_tests_scope()
+  init()
+
+  repos <- getOption("repos")[["CRAN"]]
+  url <- file.path(repos, "src/contrib/oatmeal_1.0.0.tar.gz")
+
+  for (enrich in c(TRUE, FALSE)) {
+
+    record(url, enrich = enrich)
+
+    lockfile <- renv_lockfile_read("renv.lock")
+    oatmeal <- renv_lockfile_records(lockfile)$oatmeal
+
+    expect_identical(oatmeal$Source, "URL")
+    expect_identical(oatmeal$RemoteUrl, url)
+    expect_null(oatmeal$Path)
+
+  }
+
+})

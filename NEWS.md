@@ -1,5 +1,9 @@
 # renv (development version)
 
+* Fixed an issue where `renv::record()` wrote a `Path` field to the lockfile
+  for a package given as the URL of a package archive, naming where the
+  archive was downloaded to on the machine that recorded it. (#2537)
+
 * Fixed an issue where `renv::restore()` could install a package recorded
   with the URL of a package archive before its dependencies, and fail, when
   the lockfile record did not list those dependencies. `renv::record()` now
