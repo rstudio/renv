@@ -414,6 +414,10 @@ test_that("install() installs the dependencies of a package given by URL", {
   skip_on_cran()
   renv_tests_scope()
 
+  # a package installed from a URL is cached as such, and other tests would
+  # link that copy when they install the package from the repository
+  renv_scope_envvars(RENV_PATHS_CACHE = renv_scope_tempfile("renv-cache-"))
+
   # breakfast depends on oatmeal and toast; toast depends on bread
   repos <- getOption("repos")[["CRAN"]]
   url <- file.path(repos, "src/contrib/breakfast_1.0.0.tar.gz")
@@ -435,6 +439,9 @@ test_that("install() from a URL ignores the remote fields of the archive", {
 
   skip_on_cran()
   renv_tests_scope()
+
+  # keep the copy installed from the URL out of the cache other tests use
+  renv_scope_envvars(RENV_PATHS_CACHE = renv_scope_tempfile("renv-cache-"))
 
   # an archive can say where it was built from, as those from r-universe do
   root <- renv_scope_tempfile("renv-url-")
