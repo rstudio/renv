@@ -4,6 +4,9 @@
   of a package given as the URL of a package archive, so that the
   installation failed when one of them was not already installed. (#2526)
 
+* `renv::status()` now groups installed package changes into upgrades,
+  downgrades, and other changes relative to the lockfile. (#2063)
+
 * renv now uses the package cache when pak is enabled (the `pak.enabled`
   configuration option). `renv::restore()` installs the packages it finds in
   the cache from there, and asks pak only for the rest; and the packages pak
