@@ -54,6 +54,7 @@ test_that("we cannot initialize a project using 'brunch'", {
 test_that("attempts to initialize a project with a missing package is okay", {
 
   renv_tests_scope("missing")
+  renv_scope_options(renv.config.synchronized.check = TRUE)
 
   # package 'missing' does not exist and so cannot be installed;
   # this should warn but not crash with a vapply error

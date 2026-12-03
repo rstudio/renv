@@ -384,7 +384,7 @@ config <- list(
     )
   },
 
-  synchronized.check = function(..., default = TRUE) {
+  synchronized.check = function(..., default = interactive()) {
     renv_config_get(
       name    = "synchronized.check",
       type    = "logical[1]",

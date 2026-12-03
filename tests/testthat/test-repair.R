@@ -68,7 +68,7 @@ test_that("repair() can update DESCRIPTION files for GitHub packages", {
 
   metapath <- system.file("Meta/package.rds", package = "skeleton")
   meta <- readRDS(metapath)
-  meta$DESCRIPTION <- desc
+  meta$DESCRIPTION <- unlist(desc, use.names = TRUE)
   saveRDS(meta, file = metapath)
 
   # try to repair, but cancel the request

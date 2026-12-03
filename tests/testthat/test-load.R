@@ -35,6 +35,7 @@ test_that("load() installs packages if needed", {
 
   renv_tests_scope("breakfast")
   renv_scope_envvars(RENV_CONFIG_STARTUP_QUIET = "FALSE")
+  renv_scope_options(renv.config.synchronized.check = TRUE)
 
   install("bread")
   init()
@@ -50,12 +51,55 @@ test_that("load() reports on problems", {
   renv_scope_libpaths()
   renv_tests_scope()
   renv_scope_envvars(RENV_CONFIG_STARTUP_QUIET = "FALSE")
+  renv_scope_options(renv.config.synchronized.check = TRUE)
 
   renv_tests_scope("egg")
   init()
   record("egg@2.0.0", enrich = FALSE)
 
   expect_snapshot(load())
+
+})
+
+test_that("load() checks synchronization by default only in interactive sessions", {
+
+  project <- renv_tests_scope()
+  renv_scope_options(renv.config.synchronized.check = NULL)
+  renv_scope_envvars(RENV_CONFIG_SYNCHRONIZED_CHECK = NULL)
+
+  checks <- 0L
+  local_mocked_bindings(renv_load_report_synchronized = function(...) {
+    checks <<- checks + 1L
+  })
+
+  # the session running the tests is only ever of one kind,
+  # so pretend to be in each kind in turn
+  local({
+    renv_scope_binding(baseenv(), "interactive", function() FALSE)
+    renv_load_finish(project)
+  })
+  expect_identical(checks, 0L)
+
+  local({
+    renv_scope_binding(baseenv(), "interactive", function() TRUE)
+    renv_load_finish(project)
+  })
+  expect_identical(checks, 1L)
+
+  # an explicit setting wins over the session type
+  local({
+    renv_scope_binding(baseenv(), "interactive", function() FALSE)
+    renv_scope_envvars(RENV_CONFIG_SYNCHRONIZED_CHECK = "TRUE")
+    renv_load_finish(project)
+  })
+  expect_identical(checks, 2L)
+
+  local({
+    renv_scope_binding(baseenv(), "interactive", function() TRUE)
+    renv_scope_options(renv.config.synchronized.check = FALSE)
+    renv_load_finish(project)
+  })
+  expect_identical(checks, 2L)
 
 })
 
