@@ -332,7 +332,7 @@ renv_graph_description <- function(record, cache = FALSE) {
     source == "bitbucket"    ~ renv_graph_description_bitbucket(record),
     source == "git"          ~ renv_graph_description_git(record),
     source == "local"        ~ renv_graph_description_local(record),
-    source == "url"          ~ renv_graph_description_url(record),
+    source == "url"          ~ renv_graph_description_url(record, cache),
     TRUE                     ~ renv_graph_description_repository(record, cache)
   )
 
@@ -884,18 +884,53 @@ renv_graph_description_local <- function(record) {
 
 }
 
-renv_graph_description_url <- function(record) {
+renv_graph_description_url <- function(record, cache = FALSE) {
 
   # a record resolved from a URL carries only the package's name and version;
-  # its dependency fields are in the archive downloaded while resolving it.
-  # a lockfile record that names no archive is used as it is
-  path <- record$Path
-  if (is.null(path) || !file.exists(path))
+  # its dependency fields are in the archive downloaded while resolving it
+  desc <- renv_graph_description_url_archive(record, record$Path)
+  if (!is.null(desc))
+    return(desc)
+
+  # a lockfile record that lists dependencies is used as it is
+  strong <- c("Depends", "Imports", "LinkingTo")
+  if (any(strong %in% names(record)))
     return(as.list(record))
+
+  # a record that lists none may only be missing them: lockfiles written by
+  # older versions of renv have no dependency fields. the package would then
+  # be installed before its dependencies, so read its DESCRIPTION: from the
+  # cache when the package is there, or else from its archive, which has to
+  # be downloaded to install the package anyway (#2533)
+  if (cache) {
+    cached <- catch(renv_graph_description_cache(record))
+    if (!inherits(cached, "error"))
+      return(cached)
+  }
+
+  url <- renv_retrieve_url_resolve(record)
+  if (is.null(url))
+    return(as.list(record))
+
+  resolved <- catch(renv_remotes_resolve_url(url, quiet = TRUE))
+  if (inherits(resolved, "error"))
+    return(as.list(record))
+
+  desc <- renv_graph_description_url_archive(record, resolved$Path)
+  desc %||% as.list(record)
+
+}
+
+# the description of a URL record, read from the archive at 'path';
+# NULL if there is no archive there for the record's package and version
+renv_graph_description_url_archive <- function(record, path) {
+
+  if (is.null(path) || !file.exists(path))
+    return(NULL)
 
   desc <- catch(renv_description_read(path))
   if (inherits(desc, "error"))
-    return(as.list(record))
+    return(NULL)
 
   # archives are stored by URL, so the one at this path can have been replaced
   # by another version since the record was written
@@ -904,7 +939,7 @@ renv_graph_description_url <- function(record) {
     identical(desc$Version, record$Version)
 
   if (!same)
-    return(as.list(record))
+    return(NULL)
 
   # an archive can have remote fields of its own; those from r-universe say
   # where the package was built from. leave them out, so that the remote
