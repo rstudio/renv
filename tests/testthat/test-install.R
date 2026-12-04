@@ -414,8 +414,7 @@ test_that("install() installs the dependencies of a package given by URL", {
   skip_on_cran()
   renv_tests_scope()
 
-  # a package installed from a URL is cached as such, and other tests would
-  # link that copy when they install the package from the repository
+  # keep the copies installed from the URL out of the cache other tests use
   renv_scope_envvars(RENV_PATHS_CACHE = renv_scope_tempfile("renv-cache-"))
 
   # breakfast depends on oatmeal and toast; toast depends on bread
@@ -471,6 +470,29 @@ test_that("install() from a URL ignores the remote fields of the archive", {
   expect_equal(record$Source, "URL")
   expect_equal(record$RemoteType, "url")
   expect_equal(record$RemoteUrl, url)
+
+})
+
+test_that("install() from a repository doesn't link a copy installed from a URL", {
+
+  skip_on_cran()
+  renv_tests_scope()
+  renv_scope_envvars(RENV_PATHS_CACHE = renv_scope_tempfile("renv-cache-"))
+
+  repos <- getOption("repos")[["CRAN"]]
+  url <- file.path(repos, "src/contrib/oatmeal_1.0.0.tar.gz")
+  install(url)
+
+  record <- renv_snapshot_description(package = "oatmeal")
+  expect_equal(record$Source, "URL")
+
+  # https://github.com/rstudio/renv/issues/2536
+  remove("oatmeal")
+  install("oatmeal")
+
+  record <- renv_snapshot_description(package = "oatmeal")
+  expect_equal(record$Source, "Repository")
+  expect_null(record$RemoteUrl)
 
 })
 

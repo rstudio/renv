@@ -1,5 +1,10 @@
 # renv (development version)
 
+* Fixed an issue where a package installed from the URL of a package archive
+  could be linked from the package cache when the same version was later
+  requested from a package repository. The package was then recorded in the
+  lockfile as installed from that URL. (#2536)
+
 * Fixed an issue where `renv::record()` wrote a `Path` field to the lockfile
   for a package given as the URL of a package archive, naming where the
   archive was downloaded to on the machine that recorded it. (#2537)

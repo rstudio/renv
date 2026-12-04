@@ -243,10 +243,13 @@ renv_use_cacheonly_resolve_impl <- function(package, record, visited, base,
   path <- renv_use_cacheonly_find(record, require, version)
   valid <- nzchar(path) && renv_cache_package_validate(path)
 
-  # update the record with the resolved version from the cache path,
-  # so the install phase uses the same version we selected here
-  if (valid)
+  # update the record with the version and hash from the cache path
+  # (<package>/<version>/<hash>/<package>), so the install phase uses the
+  # cache entry we selected here, whatever source it was installed from
+  if (valid) {
     record$Version <- renv_path_component(path, 3L)
+    record$Hash <- renv_path_component(path, 2L)
+  }
 
   # always store the record so the install phase can report cache misses
   visited[[package]] <- record
