@@ -1,5 +1,9 @@
 # renv (development version)
 
+* `renv::restore()` now preserves ports and colons in package archive URLs
+  recorded as `url::` references. These references also support `file://` URLs.
+  (#2542)
+
 * Fixed an issue where a package installed from the URL of a package archive
   could be linked from the package cache when the same version was later
   requested from a package repository. The package was then recorded in the

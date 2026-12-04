@@ -285,12 +285,11 @@ renv_remotes_parse_url <- function(spec) {
     "^",
     "(?:([[:alpha:]][[:alnum:].]*[[:alnum:]])=)?",  # optional package name
     "(url)::",                                      # type (required for URL remotes)
-    "((https?)://([^:]+))",                         # url, protocol, path
-    "(?::([^@#:]+))?",                              # optional subdir
+    "((https?|file)://(.+))",                       # complete archive URL
     "$"
   )
 
-  fields <- c("spec", "package", "type", "url", "protocol", "path", "subdir")
+  fields <- c("spec", "package", "type", "url", "protocol", "path")
   remote <- renv_remotes_parse_impl(spec, pattern, fields)
   if (!nzchar(remote$url))
     stopf("'%s' is not a valid remote", spec)

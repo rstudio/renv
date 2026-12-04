@@ -1,4 +1,30 @@
 
+test_that("archive remote references preserve their full URLs", {
+
+  urls <- c(
+    "https://mirror.example:8443/bread.tar.gz",
+    "https://mirror.example/bread.tar.gz?tag=a:b",
+    "http://[::1]:8765/bread.tar.gz",
+    "file:///tmp/bread.tar.gz",
+    "file:///C:/temp/bread.tar.gz"
+  )
+
+  for (url in urls) {
+    spec <- paste0("bread=url::", url)
+    remote <- renv_remotes_parse(spec)
+    expect_identical(remote$type, "url")
+    expect_identical(remote$package, "bread")
+    expect_identical(remote$url, url)
+
+    record <- list(
+      RemotePkgRef = spec,
+      RemoteUrl = "https://example.invalid/bread"
+    )
+    expect_identical(renv_retrieve_url_resolve(record), url)
+  }
+
+})
+
 test_that("we can parse a variety of remotes", {
 
   remote <- renv_remotes_parse("git@github.com:kevinushey/repo.git:subdir")
