@@ -1,5 +1,9 @@
 # renv (development version)
 
+* On macOS, `renv::install(type = "binary")` now fails early when the build
+  of R only supports source packages. The error suggests using `type = "source"`.
+  (#1945)
+
 * Fixed an issue where a package installed from the URL of a package archive
   could be linked from the package cache when the same version was later
   requested from a package repository. The package was then recorded in the
