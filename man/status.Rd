@@ -82,7 +82,8 @@ There are four possibilities for an uninstalled package:
 \item If it's used and recorded, call \code{renv::restore()} to install the version
 specified in the lockfile.
 \item If it's used and not recorded, call \code{renv::install()} to install it
-from CRAN or elsewhere.
+from CRAN or elsewhere. To reuse versions from your local libraries or
+cache, pass the names of these packages to \code{\link[=hydrate]{hydrate()}}.
 \item If it's not used and recorded, call \code{renv::snapshot()} to
 remove it from the lockfile.
 \item If it's not used and not recorded, there's nothing to do. This the most

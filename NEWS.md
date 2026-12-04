@@ -1,5 +1,8 @@
 # renv (development version)
 
+* `renv::status()` now suggests how to hydrate missing project dependencies
+  absent from the lockfile. (#2201)
+
 * Fixed an issue where a package installed from the URL of a package archive
   could be linked from the package cache when the same version was later
   requested from a package repository. The package was then recorded in the

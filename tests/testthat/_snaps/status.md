@@ -41,6 +41,8 @@
        egg     n         y        y   
        oatmeal n         y        ?   
       
+      Use `renv::restore()` first to install missing packages recorded in the lockfile.
+      Use `renv::hydrate(packages = "bread")` to install missing packages absent from the lockfile.
       See `?renv::status` for advice on resolving these issues.
 
 # reports synchronisation problems with installed packages
@@ -86,6 +88,7 @@
       The following package(s) are used in this project, but are not installed:
       - breakfast
       
+      Use `renv::hydrate(packages = "breakfast")` to install missing packages absent from the lockfile.
       The following package(s) are out of sync [lockfile != library]:
       
       # CRAN ---

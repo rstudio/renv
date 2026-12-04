@@ -30,7 +30,8 @@ the$status_running <- FALSE
 #' * If it's used and recorded, call `renv::restore()` to install the version
 #'   specified in the lockfile.
 #' * If it's used and not recorded, call `renv::install()` to install it
-#'   from CRAN or elsewhere.
+#'   from CRAN or elsewhere. To reuse versions from your local libraries or
+#'   cache, pass the names of these packages to [hydrate()].
 #' * If it's not used and recorded, call `renv::snapshot()` to
 #'   remove it from the lockfile.
 #' * If it's not used and not recorded, there's nothing to do. This the most
@@ -240,27 +241,35 @@ renv_status_check_consistent <- function(lockfile, library, used) {
 
   issues <- status[!ok, , drop = FALSE]
   missing <- issues$used & !issues$installed
-  if (all(missing)) {
+  unrecorded <- issues$package[missing & !issues$recorded]
+  recorded_missing <- any(missing & issues$recorded)
 
+  if (all(missing)) {
     bulletin(
       preamble = "The following package(s) are used in this project, but are not installed:",
       values   = issues$package[missing]
     )
+  } else {
+    issues$installed <- ifelse(issues$installed, "y", "n")
+    issues$recorded <- ifelse(issues$recorded, "y", "n")
+    issues$used <- ifelse(issues$used, "y", if (any(missing)) "?" else "n")
 
-    return(FALSE)
-
+    writef("The following package(s) are in an inconsistent state:")
+    writef()
+    print(issues, row.names = FALSE, right = FALSE)
+    writef()
   }
 
-  issues$installed <- ifelse(issues$installed, "y", "n")
-  issues$recorded <- ifelse(issues$recorded, "y", "n")
-  issues$used <- ifelse(issues$used, "y", if (any(missing)) "?" else "n")
+  if (length(unrecorded)) {
+    if (recorded_missing)
+      writef("Use `renv::restore()` first to install missing packages recorded in the lockfile.")
 
-  preamble <- "The following package(s) are in an inconsistent state:"
+    packages <- paste(encodeString(unrecorded, quote = '"'), collapse = ", ")
+    if (length(unrecorded) > 1L)
+      packages <- sprintf("c(%s)", packages)
 
-  writef(preamble)
-  writef()
-  print(issues, row.names = FALSE, right = FALSE)
-  writef()
+    writef("Use `renv::hydrate(packages = %s)` to install missing packages absent from the lockfile.", packages)
+  }
 
   FALSE
 

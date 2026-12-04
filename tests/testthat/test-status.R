@@ -35,6 +35,23 @@ test_that("reports installation problems with non-installed packages", {
 
 })
 
+test_that("status suggests hydrating only missing packages absent from the lockfile", {
+  renv_tests_scope()
+  init()
+  writeLines(c("library(egg)", "library(bread)", "library(oatmeal)"), "script.R")
+  record("egg")
+  renv_scope_options(renv.caution.verbose = TRUE, renv.verbose = TRUE)
+
+  expect_output(
+    status(),
+    'renv::hydrate(packages = c("bread", "oatmeal"))',
+    fixed = TRUE
+  )
+
+  record(c("bread", "oatmeal"))
+  expect_false(any(grepl("renv::hydrate", capture.output(status()), fixed = TRUE)))
+})
+
 test_that("reports synchronisation problems with installed packages", {
 
   renv_tests_scope()
