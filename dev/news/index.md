@@ -17,6 +17,13 @@
 
 - Fixed an issue where
   [`renv::restore()`](https://rstudio.github.io/renv/dev/reference/restore.md)
+  could download a package’s project page instead of its archive after
+  pak installed the package from a URL. Restore now prefers the archive
+  URL recorded by pak.
+  ([\#2535](https://github.com/rstudio/renv/issues/2535))
+
+- Fixed an issue where
+  [`renv::restore()`](https://rstudio.github.io/renv/dev/reference/restore.md)
   could install a package recorded with the URL of a package archive
   before its dependencies, and fail, when the lockfile record did not
   list those dependencies.
