@@ -164,6 +164,10 @@ install <- function(packages = NULL,
 
   # check for explicitly-provided type -- we handle this specially for PPM
   if (!is.null(type)) {
+    if (identical(type, "binary") && renv_platform_macos() &&
+        identical(.Platform$pkgType, "source"))
+      stopf("type 'binary' is not supported by this build of R. Use type = 'source'.")
+
     renv_scope_binding(the, "install_pkg_type", type)
     renv_scope_options(pkgType = type)
   }
