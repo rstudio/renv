@@ -114,3 +114,19 @@ test_that("RENV_PATHS_LOCKFILE appends renv.lock for trailing slash", {
   expect_equal(result, file.path(project, "custom/renv.lock"))
 
 })
+
+test_that("Python requirements paths resolve relative to the project", {
+  project <- renv_tests_scope()
+  renv_scope_envvars(RENV_PATHS_PYTHON_REQUIREMENTS = NULL)
+  expect_identical(renv_paths_python_requirements(project), file.path(project, "requirements.txt"))
+
+  renv_scope_envvars(RENV_PATHS_PYTHON_REQUIREMENTS = "env/requirements-prod.txt")
+  expect_identical(
+    renv_paths_python_requirements(project),
+    file.path(project, "env/requirements-prod.txt")
+  )
+
+  path <- file.path(tempdir(), "alternate-requirements.txt")
+  renv_scope_envvars(RENV_PATHS_PYTHON_REQUIREMENTS = path)
+  expect_identical(renv_paths_python_requirements(project), path)
+})

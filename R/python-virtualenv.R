@@ -82,9 +82,9 @@ renv_python_virtualenv_update <- function(python) {
 
 renv_python_virtualenv_snapshot <- function(project, prompt, python) {
 
+  path <- renv_paths_python_requirements(project)
   renv_scope_wd(project)
 
-  path <- file.path(project, "requirements.txt")
   before <- character()
   if (file.exists(path))
     before <- readLines(path, warn = FALSE)
@@ -95,10 +95,16 @@ renv_python_virtualenv_snapshot <- function(project, prompt, python) {
     return(FALSE)
   }
 
-  bulletin("The following will be written to requirements.txt:", after)
+  target <- if (renv_path_within(path, project))
+    renv_path_relative(path, project)
+  else
+    renv_path_pretty(path)
+
+  bulletin(sprintf("The following will be written to %s:", target), after)
 
   cancel_if(prompt && !proceed())
 
+  ensure_parent_directory(path)
   writeLines(after, con = path)
 
   fmt <- "- Wrote Python packages to %s."
@@ -109,9 +115,9 @@ renv_python_virtualenv_snapshot <- function(project, prompt, python) {
 
 renv_python_virtualenv_restore <- function(project, prompt, python) {
 
+  path <- renv_paths_python_requirements(project)
   renv_scope_wd(project)
 
-  path <- file.path(project, "requirements.txt")
   if (!file.exists(path))
     return(FALSE)
 

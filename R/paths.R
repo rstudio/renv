@@ -78,6 +78,17 @@ renv_paths_lockfile <- function(project = NULL) {
 
 }
 
+renv_paths_python_requirements <- function(project = NULL) {
+  path <- renv_paths_override("python_requirements") %||% ""
+  if (!nzchar(path))
+    path <- "requirements.txt"
+
+  if (renv_path_absolute(path))
+    return(path)
+
+  file.path(renv_project_resolve(project), path)
+}
+
 renv_paths_settings <- function(project = NULL) {
   renv_paths_renv("settings.json", project = project)
 }
@@ -281,6 +292,7 @@ renv_paths_root_default_tempdir <- function() {
 #' \code{RENV_PATHS_LIBRARY_STAGING} \tab The parent path used for staged package installs. \cr
 #' \code{RENV_PATHS_SANDBOX}         \tab The path to the sandboxed \R system library. \cr
 #' \code{RENV_PATHS_LOCKFILE}        \tab The path to the [lockfile]. \cr
+#' \code{RENV_PATHS_PYTHON_REQUIREMENTS} \tab The path to the Python virtual environment requirements file. \cr
 #' \code{RENV_PATHS_CELLAR}          \tab The path to the cellar, containing local package binaries and sources. \cr
 #' \code{RENV_PATHS_SOURCE}          \tab The path containing downloaded package sources. \cr
 #' \code{RENV_PATHS_BINARY}          \tab The path containing downloaded package binaries. \cr
