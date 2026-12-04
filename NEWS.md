@@ -1,5 +1,8 @@
 # renv (development version)
 
+* Set `RENV_PATHS_PYTHON_REQUIREMENTS` to choose the requirements file used
+  when snapshotting and restoring Python virtual environments. (#1933)
+
 * Fixed an issue where a package installed from the URL of a package archive
   could be linked from the package cache when the same version was later
   requested from a package repository. The package was then recorded in the

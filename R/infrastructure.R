@@ -51,8 +51,14 @@ renv_infrastructure_write_rbuildignore <- function(project) {
 
   lines <- c("^renv$", "^renv\\.lock$")
 
-  if (file.exists(file.path(project, "requirements.txt")))
+  requirements <- renv_paths_python_requirements(project)
+  if (file.exists(requirements) && renv_path_same(requirements, file.path(project, "requirements.txt"))) {
     lines <- c(lines, "^requirements\\.txt$")
+  } else if (file.exists(requirements) && renv_path_within(requirements, project)) {
+    relative <- renv_path_relative(renv_path_canonicalize(requirements), renv_path_canonicalize(project))
+    literal <- gsub("\\E", "\\E\\\\E\\Q", relative, fixed = TRUE)
+    lines <- c(lines, sprintf("^\\Q%s\\E$", literal))
+  }
 
   if (file.exists(file.path(project, "environment.yml")))
     lines <- c(lines, "^environment\\.yml$")

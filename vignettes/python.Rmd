@@ -71,6 +71,11 @@ When using virtual environments, the following extensions are provided:
 - `renv::restore()` calls `pip install -r requirements.txt` to install
   the previously-recorded set of Python packages.
 
+To place the requirements file elsewhere, set
+`RENV_PATHS_PYTHON_REQUIREMENTS` in the project's `.Renviron`, for example
+`RENV_PATHS_PYTHON_REQUIREMENTS=env/requirements.txt`. Relative paths are
+resolved from the project root. Set the same path when restoring the project.
+
 
 ### Conda environments
 

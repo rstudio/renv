@@ -26,6 +26,25 @@ test_that("renv.lock is added to .Rbuildignore", {
 
 })
 
+test_that("a project-local Python requirements override is excluded from R builds", {
+  project <- renv_tests_scope()
+  writeLines(c("Type: Package", "Package: test"), "DESCRIPTION")
+  renv_scope_envvars(RENV_PATHS_PYTHON_REQUIREMENTS = "env/requirements[prod].txt")
+  dir.create("env")
+  writeLines("example==2.0", "env/requirements[prod].txt")
+  renv_infrastructure_write_rbuildignore(project)
+
+  contents <- readLines(".Rbuildignore")
+  expect_true(any(vapply(
+    contents, function(pattern) grepl(pattern, "env/requirements[prod].txt", perl = TRUE),
+    logical(1L)
+  )))
+  expect_false(any(vapply(
+    contents, function(pattern) grepl(pattern, "env/requirementsp.txt", perl = TRUE),
+    logical(1L)
+  )))
+})
+
 test_that("infrastructure can be removed", {
 
   renv_tests_scope("breakfast")

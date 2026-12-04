@@ -52,6 +52,7 @@ renv_tests_setup_envvars <- function(scope = parent.frame()) {
     RENV_PATHS_LIBRARY_ROOT = NULL,
     RENV_PATHS_LOCAL = NULL,
     RENV_PATHS_LOCKFILE = NULL,
+    RENV_PATHS_PYTHON_REQUIREMENTS = NULL,
     RENV_PATHS_RENV = NULL,
     RENV_PATHS_SANDBOX = sandbox,
     scope = scope

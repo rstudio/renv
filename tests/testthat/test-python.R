@@ -123,6 +123,31 @@ test_that("virtualenvs in WORKON_HOME are recorded by name, however it is spelle
 
 })
 
+test_that("virtualenv snapshot and restore use the configured requirements file", {
+  project <- renv_tests_scope()
+  renv_scope_envvars(RENV_PATHS_PYTHON_REQUIREMENTS = "env/python-requirements.txt")
+  writeLines("other==1.0", "requirements.txt")
+  renv_scope_options(renv.hooks.pip_freeze = function(python) "example==2.0")
+
+  path <- file.path(project, "env", "python-requirements.txt")
+  expect_true(renv_python_virtualenv_snapshot(project, prompt = FALSE, python = "python"))
+  expect_true(file.exists(path))
+  expect_identical(readLines("requirements.txt"), "other==1.0")
+  if (file.exists(path))
+    expect_identical(readLines(path), "example==2.0")
+
+  restored <- NULL
+  renv_scope_options(
+    renv.hooks.pip_freeze = function(python) character(),
+    renv.hooks.pip_install_requirements = function(requirements, python) {
+      restored <<- requirements
+      TRUE
+    }
+  )
+  expect_true(renv_python_virtualenv_restore(project, prompt = FALSE, python = "python"))
+  expect_identical(restored, "example==2.0")
+})
+
 test_that("installed Python packages are snapshotted / restored [virtualenv]", {
 
   skip_slow()
