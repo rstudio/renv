@@ -1,5 +1,8 @@
 # renv (development version)
 
+* Clarified that `renv::restore(strict = TRUE)` restricts repository lookups
+  and can still restore packages from the cache or cellar. (#2524)
+
 * Fixed an issue where a package installed from the URL of a package archive
   could be linked from the package cache when the same version was later
   requested from a package repository. The package was then recorded in the
