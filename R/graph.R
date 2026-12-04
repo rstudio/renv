@@ -1681,16 +1681,11 @@ renv_graph_url_gitlab <- function(desc) {
 
 renv_graph_url_url <- function(desc) {
 
-  url <- desc$RemoteUrl
-  if (is.null(url)) {
-    # fall back to RemotePkgRef parsing (see renv_retrieve_url_resolve)
-    pkgref <- desc$RemotePkgRef
-    if (!is.null(pkgref)) {
-      remote <- renv_remotes_parse(pkgref)
-      if (identical(remote$type, "url"))
-        url <- remote$url
-    }
-  }
+  # Preserve the direct URL if a legacy package reference cannot be parsed.
+  url <- tryCatch(
+    renv_retrieve_url_resolve(desc),
+    error = function(cnd) desc$RemoteUrl
+  )
 
   if (is.null(url))
     return(NULL)

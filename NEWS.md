@@ -9,6 +9,10 @@
   for a package given as the URL of a package archive, naming where the
   archive was downloaded to on the machine that recorded it. (#2537)
 
+* Fixed an issue where `renv::restore()` could download a package's project
+  page instead of its archive after pak installed the package from a URL.
+  Restore now prefers the archive URL recorded by pak. (#2535)
+
 * Fixed an issue where `renv::restore()` could install a package recorded
   with the URL of a package archive before its dependencies, and fail, when
   the lockfile record did not list those dependencies. `renv::record()` now

@@ -1807,6 +1807,36 @@ test_that("renv_graph_urls gracefully handles mixed sources", {
 
 })
 
+test_that("renv_graph_urls prefers the archive URL in a pak reference", {
+
+  renv_tests_scope()
+
+  archive <- "https://example.invalid/bread_1.0.0.tar.gz"
+  homepage <- "https://example.invalid/bread"
+  record <- list(
+    Package = "bread",
+    Version = "1.0.0",
+    Source = "URL",
+    RemoteType = "url",
+    RemotePkgRef = paste0("bread=url::", archive),
+    RemoteUrl = homepage
+  )
+
+  plan <- renv_graph_urls(list(bread = record))$bread
+  expect_identical(plan$url, archive)
+  expect_identical(plan$type, "url")
+
+  record$RemotePkgRef <- NULL
+  expect_identical(renv_graph_urls(list(bread = record))$bread$url, homepage)
+
+  record$RemotePkgRef <- "bread=github::r-lib/bread"
+  expect_identical(renv_graph_urls(list(bread = record))$bread$url, homepage)
+
+  record$RemotePkgRef <- "??"
+  expect_identical(renv_graph_urls(list(bread = record))$bread$url, homepage)
+
+})
+
 # https://github.com/rstudio/renv/issues/2264
 test_that("renv_graph_description_repository respects install_pkg_type", {
 
