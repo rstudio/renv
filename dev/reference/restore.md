@@ -90,11 +90,14 @@ restore(
 
   Boolean; when `TRUE`, packages whose lockfile records contain a
   repository URL in the `Repository` field are only retrieved from that
-  repository. If it is unavailable, the restore fails rather than
-  falling back to other configured repositories. A matching copy of the
-  package in the package cache or the package cellar is still used. This
-  option has no effect when pak is used to install packages (the
-  `pak.enabled` configuration option).
+  repository. If it is unavailable, or does not have the package, the
+  restore fails rather than falling back to other configured
+  repositories, to Posit Package Manager, or to the package's sources on
+  a Git host. When another version of such a package is installed (see
+  `retry`), that version also comes from the recorded repository. A
+  matching copy of the package in the package cache or the package
+  cellar is still used. This option has no effect when pak is used to
+  install packages (the `pak.enabled` configuration option).
 
 - transactional:
 

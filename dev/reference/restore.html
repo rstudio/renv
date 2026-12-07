@@ -143,8 +143,11 @@ to exactly reflect the lockfile contents after <code>restore()</code>.</p></dd>
 <dt id="arg-strict">strict<a class="anchor" aria-label="anchor" href="#arg-strict"></a></dt>
 <dd><p>Boolean; when <code>TRUE</code>, packages whose lockfile records contain
 a repository URL in the <code>Repository</code> field are only retrieved from that
-repository. If it is unavailable, the restore fails rather than falling
-back to other configured repositories. A matching copy of the package in
+repository. If it is unavailable, or does not have the package, the
+restore fails rather than falling back to other configured repositories,
+to Posit Package Manager, or to the package's sources on a Git host. When
+another version of such a package is installed (see <code>retry</code>), that version
+also comes from the recorded repository. A matching copy of the package in
 the package cache or the package cellar is still used. This option has no
 effect when pak is used to install packages (the <code>pak.enabled</code>
 configuration option).</p></dd>
