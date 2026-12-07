@@ -1,5 +1,9 @@
 # renv (development version)
 
+* Fixed an issue where `renv::restore(strict = TRUE)` could install a package
+  from another repository when the repository recorded for that package did
+  not have the recorded version. (#2550)
+
 * Clarified that `renv::restore(strict = TRUE)` restricts repository lookups
   and can still restore packages from the cache or cellar. (#2524)
 
