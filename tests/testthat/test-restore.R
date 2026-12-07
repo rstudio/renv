@@ -642,32 +642,33 @@ test_that("restore(strict = TRUE) retries from the recorded repository only", {
 
 })
 
-test_that("restore(strict = TRUE) picks a version from the recorded repository", {
+test_that("a strict record's replacement names the recorded repository", {
 
-  project <- renv_tests_scope("bread", isolated = TRUE)
-  init()
+  renv_tests_scope()
 
-  # a repository with only bread 0.1.0; the lockfile's have bread 1.0.0
-  repopath <- renv_scope_tempfile("renv-repos-")
-  contrib <- file.path(repopath, "src/contrib")
-  ensure_directory(contrib)
-  archive <- file.path(renv_tests_repopath(), "src/contrib/Archive/bread/bread_0.1.0.tar.gz")
-  expect_true(file.copy(archive, to = contrib))
-  tools::write_PACKAGES(contrib, type = "source")
+  # the newest version may be in the cellar, which names no repository
+  local_mocked_bindings(
+    renv_available_packages_latest = function(package, ...) {
+      list(Package = package, Version = "2.0.0", Source = "Cellar")
+    }
+  )
 
-  fmt <- if (renv_platform_windows()) "file:///%s" else "file://%s"
-  repourl <- sprintf(fmt, renv_path_normalize(repopath))
+  record <- list(
+    Package    = "bread",
+    Version    = "1.0.0",
+    Source     = "Repository",
+    Repository = "https://example.com/repo"
+  )
 
-  # a record without a version takes the latest one available
-  lockfile <- renv_lockfile_read("renv.lock")
-  lockfile$Packages$bread$Version <- NULL
-  lockfile$Packages$bread$Hash <- NULL
-  lockfile$Packages$bread$Repository <- repourl
-  remove("bread")
+  local({
+    renv_scope_restore(project = getwd(), strict = TRUE)
+    latest <- renv_restore_strict_latest("bread", record)
+    expect_identical(latest$Repository, "https://example.com/repo")
+    expect_identical(renv_restore_strict_repository(latest), "https://example.com/repo")
+  })
 
-  renv_scope_options(renv.config.cache.enabled = FALSE)
-  restore(lockfile = lockfile, strict = TRUE, retry = FALSE)
-  expect_identical(renv_package_version("bread"), "0.1.0")
+  latest <- renv_restore_strict_latest("bread", record)
+  expect_null(latest$Repository)
 
 })
 

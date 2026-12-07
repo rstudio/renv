@@ -1355,7 +1355,11 @@ renv_retrieve_repos_archive_repos <- function(record) {
   if (grepl("://", repository, fixed = TRUE))
     return(c(repository, repos))
 
+  # 'repos' may have no names at all
   matches <- names(repos) %in% repository
+  if (!any(matches))
+    return(repos)
+
   c(repos[matches], repos[!matches])
 
 }

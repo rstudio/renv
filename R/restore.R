@@ -125,12 +125,6 @@ restore <- function(project = NULL,
   # insert overrides (if any)
   lockfile <- renv_lockfile_override(lockfile)
 
-  # versions are chosen for lockfile records from here on: by the repair
-  # below, and by the dependency graph when only some packages are restored.
-  # the strict setting decides where those versions may come from, so it's
-  # in effect before any is chosen; the full restore state is set up below
-  renv_scope_restore(project = project, strict = strict)
-
   # repair potential issues in the lockfile
   lockfile <- renv_lockfile_repair(lockfile)
 
@@ -245,16 +239,15 @@ restore <- function(project = NULL,
     setdiff(requested, exclude)
   }
 
-  # transform binary repository URLs into source repository URLs
-  current  <- renv_restore_normalize(current)
-  lockfile <- renv_restore_normalize(lockfile)
-
   # the graph resolved here is the one that gets installed, so it's resolved
-  # from the normalized records, like the graph of a restore of the whole
-  # lockfile
+  # as the graph of a restore of the whole lockfile is: from the normalized
+  # records, and with the strict setting in effect
   if (length(packages) && !is.null(requested)) {
-    records <- renv_lockfile_records(lockfile)
-    descriptions <- renv_graph_init(packages, records = records, project = project)
+    records <- renv_lockfile_records(renv_restore_normalize(lockfile))
+    descriptions <- local({
+      renv_scope_restore(project = project, records = records, strict = strict)
+      renv_graph_init(packages, records = records, project = project)
+    })
     packages <- setdiff(names(descriptions), exclude)
   }
   diff <- diff[intersect(names(diff), packages)]
@@ -264,6 +257,10 @@ restore <- function(project = NULL,
     writef("- The %s is already synchronized with the lockfile.", name)
     return(renv_restore_successful(diff, prompt, project))
   }
+
+  # transform binary repository URLs into source repository URLs
+  current  <- renv_restore_normalize(current)
+  lockfile <- renv_restore_normalize(lockfile)
 
   # the restore state carries the rebuild and strict settings, which the
   # preflight checks below consult as well; the dependency graph resolves
@@ -409,12 +406,12 @@ renv_restore_recover <- function(failed,
 
   # failed packages resolve to the latest available version (no lockfile
   # record = latest from repos); everything else keeps its lockfile record.
-  # a strict record keeps the repository it names, without its version: the
+  # a strict record is replaced by one that names only its repository: the
   # latest version of such a package is the latest one in that repository
   for (package in intersect(failed, names(records))) {
-    record <- records[[package]]
-    records[[package]] <- if (!is.null(renv_restore_strict_repository(record)))
-      record[c("Package", "Source", "Repository")]
+    strict <- renv_restore_strict_repository(records[[package]])
+    records[[package]] <- if (!is.null(strict))
+      list(Package = package, Source = "Repository", Repository = strict)
   }
   descriptions <- catch(renv_graph_init(packages, records = records, project = project))
   if (inherits(descriptions, "error"))
@@ -465,8 +462,9 @@ renv_restore_strict_repository <- function(record) {
 }
 
 # the newest version of a package, to replace the version in 'record'. for a
-# strict record, that's the newest version in the repository it names, and
-# the record returned names that repository too, so that it stays strict
+# strict record, that's the newest version in the repository it names or in
+# the cellar. the record returned names that repository in either case, so
+# that it stays strict: other repositories may have that version too
 renv_restore_strict_latest <- function(package, record) {
 
   strict <- renv_restore_strict_repository(record)
@@ -478,8 +476,7 @@ renv_restore_strict_latest <- function(package, record) {
     p3m     = is.null(strict)
   )
 
-  # a record from the cellar has no repository to name
-  if (!is.null(strict) && !is.null(latest[["Repository"]]))
+  if (!is.null(strict))
     latest[["Repository"]] <- strict
 
   latest

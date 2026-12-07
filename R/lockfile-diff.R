@@ -129,11 +129,10 @@ renv_lockfile_repair <- function(lockfile) {
   renv_lockfile_records(lockfile) <- enumerate(records, function(package, record) {
 
     # if this package is from a repository, but doesn't specify an explicit
-    # version, then use the latest-available version of that package; for a
-    # strict record, the latest one in the repository it names
+    # version, then use the latest-available version of that package
     source <- renv_record_source_normalize(record, record$Source)
     if (identical(source, "Repository") && is.null(record$Version)) {
-      entry <- renv_restore_strict_latest(package, record)
+      entry <- renv_available_packages_latest(package)
       record$Version <- entry$Version
     }
 

@@ -1572,6 +1572,36 @@ test_that("strict retrieval doesn't ask P3M for a record that names its reposito
 
 })
 
+test_that("archives are looked for in the recorded repository first", {
+
+  record <- list(Package = "bread", Version = "1.0.0", Repository = "B")
+
+  renv_scope_options(repos = c(A = "https://a.example.com", B = "https://b.example.com"))
+  expect_identical(
+    renv_retrieve_repos_archive_repos(record),
+    c(B = "https://b.example.com", A = "https://a.example.com")
+  )
+
+  # the repositories may have other names, or none
+  record$Repository <- "CRAN"
+  expect_identical(renv_retrieve_repos_archive_repos(record), getOption("repos"))
+
+  renv_scope_options(repos = "https://a.example.com")
+  expect_identical(renv_retrieve_repos_archive_repos(record), "https://a.example.com")
+
+  record$Repository <- "https://c.example.com"
+  expect_identical(
+    renv_retrieve_repos_archive_repos(record),
+    c("https://c.example.com", "https://a.example.com")
+  )
+
+  local({
+    renv_scope_restore(project = getwd(), strict = TRUE)
+    expect_identical(renv_retrieve_repos_archive_repos(record), "https://c.example.com")
+  })
+
+})
+
 test_that("strict retrieval doesn't leave the repository a record names", {
 
   # no repository has the package, so that every method is tried
