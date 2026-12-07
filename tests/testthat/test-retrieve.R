@@ -1537,8 +1537,9 @@ test_that("Path entries shape the download URL but not the file name", {
 
 test_that("strict retrieval doesn't ask P3M for a record that names its repository", {
 
+  # no repository has the package, so that every method is tried
   renv_tests_scope(isolated = TRUE)
-  renv_scope_options(pkgType = "both")
+  renv_scope_options(pkgType = "both", repos = character())
 
   asked <- character()
   local_mocked_bindings(
@@ -1556,7 +1557,6 @@ test_that("strict retrieval doesn't ask P3M for a record that names its reposito
     Repository = "file:///nonexistent/repo"
   )
 
-  # the recorded repository is unavailable, so every method fails
   # https://github.com/rstudio/renv/issues/2551
   local({
     renv_scope_restore(project = getwd(), strict = TRUE)
