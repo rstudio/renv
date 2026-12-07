@@ -35,6 +35,29 @@ test_that("reports installation problems with non-installed packages", {
 
 })
 
+test_that("suggests restore() for missing packages recorded in the lockfile", {
+
+  renv_tests_scope()
+  init()
+
+  writeLines("library(egg)", con = "script.R")
+  record("egg")
+
+  expect_snapshot(. <- status())
+
+})
+
+test_that("suggests install() for missing packages not in the lockfile", {
+
+  renv_tests_scope()
+  init()
+
+  writeLines("library(egg)", con = "script.R")
+
+  expect_snapshot(. <- status())
+
+})
+
 test_that("reports synchronisation problems with installed packages", {
 
   renv_tests_scope()
