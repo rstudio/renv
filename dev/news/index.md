@@ -2,6 +2,11 @@
 
 ## renv (development version)
 
+- Fixed an issue where `renv::restore(strict = TRUE)` could install a
+  package from another of the lockfile’s repositories when the
+  repository recorded for that package was unavailable.
+  ([\#2548](https://github.com/rstudio/renv/issues/2548))
+
 - [`renv::status()`](https://rstudio.github.io/renv/dev/reference/status.md)
   now says how to install the packages a project uses but does not have
   installed: with
