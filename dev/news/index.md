@@ -2,6 +2,15 @@
 
 ## renv (development version)
 
+- Clarified that `renv::restore(strict = TRUE)` restricts repository
+  lookups and can still restore packages from the cache or cellar.
+  ([\#2524](https://github.com/rstudio/renv/issues/2524))
+
+- [`renv::restore()`](https://rstudio.github.io/renv/dev/reference/restore.md)
+  now preserves ports and colons in package archive URLs recorded as
+  `url::` references. These references also support `file://` URLs.
+  ([\#2542](https://github.com/rstudio/renv/issues/2542))
+
 - Fixed an issue where a package installed from the URL of a package
   archive could be linked from the package cache when the same version
   was later requested from a package repository. The package was then
