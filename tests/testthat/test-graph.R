@@ -808,6 +808,44 @@ test_that("strict restores don't take the recorded version from P3M", {
 
 })
 
+test_that("strict restores don't take a version the recorded repository lacks from another", {
+
+  renv_tests_scope()
+
+  # a repository with only bread 0.0.1; the test repository has bread 1.0.0
+  repopath <- renv_scope_tempfile("renv-repos-")
+  contrib <- file.path(repopath, "src/contrib")
+  ensure_directory(contrib)
+  archive <- file.path(renv_tests_repopath(), "src/contrib/bread_0.0.1.tar.gz")
+  expect_true(file.copy(archive, to = contrib))
+  tools::write_PACKAGES(contrib, type = "source")
+
+  fmt <- if (renv_platform_windows()) "file:///%s" else "file://%s"
+  repourl <- sprintf(fmt, renv_path_normalize(repopath))
+
+  desc <- list(
+    Package    = "bread",
+    Version    = "1.0.0",
+    Source     = "Repository",
+    Repository = repourl
+  )
+
+  # the only place left to look is the recorded repository's archive
+  # https://github.com/rstudio/renv/issues/2550
+  renv_scope_binding(the, "install_pkg_type", "source")
+  local({
+    renv_scope_restore(project = getwd(), strict = TRUE)
+    info <- renv_graph_url_repository(desc)
+    expect_true(startsWith(info$url, repourl))
+  })
+
+  # without strict, the test repository supplies it
+  info <- renv_graph_url_repository(desc)
+  expect_match(info$url, "bread_1.0.0.tar.gz", fixed = TRUE)
+  expect_false(startsWith(info$url, repourl))
+
+})
+
 # adjacency graph ----
 
 test_that("renv_graph_adjacency computes correct structure for chain", {

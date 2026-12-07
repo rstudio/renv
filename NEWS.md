@@ -1,8 +1,10 @@
 # renv (development version)
 
-* Fixed an issue where `renv::restore(strict = TRUE)` could install a binary
-  package from Posit Package Manager when the repository recorded for that
-  package was unavailable. (#2551)
+* Fixed several issues where `renv::restore(strict = TRUE)` could install a
+  package from somewhere other than the repository recorded for it: from
+  another configured repository, or from Posit Package Manager, when the
+  recorded repository was unavailable or did not have the recorded version.
+  (#2548, #2550, #2551)
 
 * `renv::status()` now says how to install the packages a project uses but
   does not have installed: with `renv::restore()` for packages recorded in the

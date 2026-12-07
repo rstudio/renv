@@ -476,8 +476,21 @@ renv_graph_description_repository <- function(record, cache = FALSE) {
   # the latest entry's full fields with the requested version substituted. this
   # may report stale dependency constraints if they changed between versions,
   # so warn that the resolved dependencies may be inaccurate.
+  #
+  # a strict record is only retrieved from the repository it names. an entry
+  # from another repository carries that repository's URL, and the record
+  # would be retrieved from there
+  # https://github.com/rstudio/renv/issues/2550
   if (!is.null(version) && !inherits(latest, "error")) {
-    full <- catch(renv_available_packages_entry(package, type = type))
+
+    full <- catch(
+      renv_available_packages_entry(
+        package = package,
+        type    = type,
+        repos   = repos
+      )
+    )
+
     if (!inherits(full, "error")) {
       fmt <- "could not resolve dependencies for %s %s; using dependencies from the latest version (%s) instead"
       warningf(fmt, package, version, full$Version)
@@ -1494,11 +1507,17 @@ renv_graph_url_repository <- function(desc) {
   else
     tagtype
 
+  # a strict record's version is only looked for in the repository it names
+  # https://github.com/rstudio/renv/issues/2550
+  pinned <- if (renv_graph_url_repository_strict(desc))
+    repos
+
   for (type in types) {
 
     entry <- catch(renv_available_packages_entry(
       package = package,
       type    = type,
+      repos   = pinned,
       filter  = version,
       prefer  = desc[["Repository"]]
     ))

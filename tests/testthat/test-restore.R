@@ -514,6 +514,43 @@ test_that("restore(strict = TRUE) can use a package from the cellar", {
 
 })
 
+test_that("restore(strict = TRUE) fails when the recorded repository lacks the version", {
+
+  project <- renv_tests_scope("bread", isolated = TRUE)
+  init()
+
+  # a repository with only bread 1.0.0, and no archive
+  repopath <- renv_scope_tempfile("renv-repos-")
+  contrib <- file.path(repopath, "src/contrib")
+  ensure_directory(contrib)
+  archive <- file.path(renv_tests_repopath(), "src/contrib/bread_1.0.0.tar.gz")
+  expect_true(file.copy(archive, to = contrib))
+  tools::write_PACKAGES(contrib, type = "source")
+
+  fmt <- if (renv_platform_windows()) "file:///%s" else "file://%s"
+  repourl <- sprintf(fmt, renv_path_normalize(repopath))
+
+  # the lockfile's repositories have bread 0.1.0 in their archive
+  lockfile <- renv_lockfile_read("renv.lock")
+  expect_true(length(lockfile$R$Repositories) > 0L)
+
+  lockfile$Packages$bread$Version <- "0.1.0"
+  lockfile$Packages$bread$Hash <- NULL
+  lockfile$Packages$bread$Repository <- repourl
+  remove("bread")
+
+  # the recorded repository's bread 1.0.0 stands in for the dependencies of
+  # 0.1.0, but 0.1.0 is not retrieved from anywhere else
+  # https://github.com/rstudio/renv/issues/2550
+  renv_scope_options(renv.config.cache.enabled = FALSE)
+  expect_warning(
+    expect_error(restore(lockfile = lockfile, strict = TRUE, retry = FALSE)),
+    "using dependencies from the latest version"
+  )
+  expect_false(renv_package_installed("bread"))
+
+})
+
 test_that("restore(strict = FALSE) falls back when the recorded URL is bad", {
 
   renv_tests_scope("bread")
