@@ -131,9 +131,13 @@ renv_graph_init <- function(remotes,
     if (!source %in% c("repository", "bioconductor"))
       next
 
-    # a strict record is upgraded within the repository it names
+    # a strict record is upgraded within the repository it names, whose
+    # latest version may be older than the one recorded
     latest <- catch(renv_restore_strict_latest(package, desc))
     if (inherits(latest, "error"))
+      next
+
+    if (!renv_version_gt(latest$Version, version))
       next
 
     # the package now comes from the repositories at the latest version, so a
@@ -1088,7 +1092,12 @@ renv_graph_pinned_record <- function(package, records, pinned = character()) {
 
   # explicit records from the caller, e.g. lockfile records or 'pkg@version'
   record <- records[[package]]
-  !is.null(record) && !is.function(record) && !is.null(record$Version)
+  if (is.null(record) || is.function(record))
+    return(FALSE)
+
+  # a strict record without a version, as in a retried restore, is still
+  # pinned to the repository it names
+  !is.null(record$Version) || !is.null(renv_restore_strict_repository(record))
 
 }
 

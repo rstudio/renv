@@ -845,19 +845,22 @@ test_that("strict restores upgrade a package within the recorded repository", {
   renv_tests_scope()
   renv_scope_binding(the, "install_pkg_type", "source")
 
-  # a repository with only toast 0.1.0
+  # a repository whose current toast is 0.0.1, with toast 0.1.0 archived
   repopath <- renv_scope_tempfile("renv-repos-")
   contrib <- file.path(repopath, "src/contrib")
-  ensure_directory(contrib)
-  archive <- file.path(renv_tests_repopath(), "src/contrib/Archive/toast/toast_0.1.0.tar.gz")
-  expect_true(file.copy(archive, to = contrib))
+  archive <- file.path(contrib, "Archive/toast")
+  ensure_directory(archive)
+  source <- file.path(renv_tests_repopath(), "src/contrib")
+  expect_true(file.copy(file.path(source, "toast_0.0.1.tar.gz"), to = contrib))
+  expect_true(file.copy(file.path(source, "Archive/toast/toast_0.1.0.tar.gz"), to = archive))
   tools::write_PACKAGES(contrib, type = "source")
 
   fmt <- if (renv_platform_windows()) "file:///%s" else "file://%s"
   repourl <- sprintf(fmt, renv_path_normalize(repopath))
 
   # breakfast requires toast (>= 1.0.0), so toast is upgraded to the latest
-  # version. the test repository has toast 1.0.0; the recorded one does not
+  # version. the test repository has toast 1.0.0; the recorded one has
+  # nothing newer than the recorded version, which is kept
   records <- list(
     toast = list(
       Package    = "toast",
@@ -878,6 +881,26 @@ test_that("strict restores upgrade a package within the recorded repository", {
   # without strict, toast comes from the test repository
   descriptions <- renv_graph_init("breakfast", records = records)
   expect_identical(descriptions$toast$Version, "1.0.0")
+
+})
+
+test_that("a strict record without a version is still pinned", {
+
+  renv_tests_scope()
+
+  # a retried restore keeps only the repository of a strict record
+  records <- list(
+    bread = list(
+      Package    = "bread",
+      Source     = "Repository",
+      Repository = "https://example.com/repo"
+    )
+  )
+
+  expect_false(renv_graph_pinned_record("bread", records))
+
+  renv_scope_restore(project = getwd(), strict = TRUE)
+  expect_true(renv_graph_pinned_record("bread", records))
 
 })
 

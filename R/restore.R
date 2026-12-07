@@ -241,13 +241,12 @@ restore <- function(project = NULL,
 
   # the graph resolved here is the one that gets installed, so it's resolved
   # as the graph of a restore of the whole lockfile is: from the normalized
-  # records, and with the strict setting in effect
+  # records, and with the strict setting in effect. the full restore state
+  # is set up below, once the packages to restore are known
   if (length(packages) && !is.null(requested)) {
     records <- renv_lockfile_records(renv_restore_normalize(lockfile))
-    descriptions <- local({
-      renv_scope_restore(project = project, records = records, strict = strict)
-      renv_graph_init(packages, records = records, project = project)
-    })
+    renv_scope_restore(project = project, records = records, strict = strict)
+    descriptions <- renv_graph_init(packages, records = records, project = project)
     packages <- setdiff(names(descriptions), exclude)
   }
   diff <- diff[intersect(names(diff), packages)]
