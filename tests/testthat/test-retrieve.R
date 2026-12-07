@@ -1571,3 +1571,60 @@ test_that("strict retrieval doesn't ask P3M for a record that names its reposito
   expect_identical(asked, "bread")
 
 })
+
+test_that("strict retrieval doesn't leave the repository a record names", {
+
+  # no repository has the package, so that every method is tried
+  renv_tests_scope(isolated = TRUE)
+  renv_scope_options(
+    pkgType            = "both",
+    repos              = c(NEXUS = "https://nexus.example.com/repository/cran"),
+    renv.nexus.enabled = TRUE
+  )
+
+  asked <- character()
+  local_mocked_bindings(
+    renv_p3m_enabled = function(type = NULL) FALSE,
+    renv_retrieve_git = function(record) {
+      asked <<- c(asked, "git")
+      FALSE
+    },
+    renv_retrieve_bioconductor_git = function(record) {
+      asked <<- c(asked, "bioconductor")
+      FALSE
+    },
+    renv_retrieve_repos_impl = function(record, type = NULL, name = NULL, repo = NULL, defer = FALSE) {
+      asked <<- c(asked, repo)
+      stop("not available")
+    }
+  )
+
+  # a record like the ones r-universe and Bioconductor produce
+  record <- list(
+    Package         = "bread",
+    Version         = "1.0.0",
+    Source          = "Repository",
+    Repository      = "file:///nonexistent/repo",
+    RemoteUrl       = "https://github.com/example/bread",
+    RemoteSha       = "0123456789abcdef0123456789abcdef01234567",
+    git_url         = "https://git.bioconductor.org/packages/bread",
+    git_last_commit = "0123456"
+  )
+
+  local({
+    renv_scope_restore(project = getwd(), strict = TRUE)
+    capture.output(status <- catch(renv_retrieve_repos(record)))
+    expect_s3_class(status, "error")
+    expect_false(any(c("git", "bioconductor") %in% asked))
+    expect_false(any(grepl("nexus.example.com", asked, fixed = TRUE)))
+    expect_true(any(grepl("nonexistent/repo", asked, fixed = TRUE)))
+  })
+
+  # without strict, the other sources are tried
+  asked <- character()
+  capture.output(status <- catch(renv_retrieve_repos(record)))
+  expect_s3_class(status, "error")
+  expect_true(all(c("git", "bioconductor") %in% asked))
+  expect_true(any(grepl("nexus.example.com", asked, fixed = TRUE)))
+
+})

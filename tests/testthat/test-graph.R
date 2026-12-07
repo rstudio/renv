@@ -808,6 +808,113 @@ test_that("strict restores don't take the recorded version from P3M", {
 
 })
 
+test_that("strict restores take the repository from the record, not its description", {
+
+  renv_tests_scope()
+  renv_scope_binding(the, "install_pkg_type", "source")
+  renv_scope_restore(project = getwd(), strict = TRUE)
+
+  # the test repository has bread 1.0.0, and described it; the record
+  # still names another repository
+  record <- list(
+    Package    = "bread",
+    Version    = "1.0.0",
+    Source     = "Repository",
+    Repository = "file:///nonexistent/repo"
+  )
+
+  desc <- record
+  desc$Repository <- "CRAN"
+  attr(desc, "record") <- record
+  expect_null(renv_graph_url_repository(desc))
+
+  # a record that names its repository by name is not strict, whatever
+  # URL its description carries
+  record$Repository <- "CRAN"
+  desc <- record
+  desc$Repository <- "file:///nonexistent/repo/src/contrib"
+  attr(desc, "record") <- record
+
+  info <- renv_graph_url_repository(desc)
+  expect_match(info$url, "bread_1.0.0.tar.gz", fixed = TRUE)
+
+})
+
+test_that("strict restores upgrade a package within the recorded repository", {
+
+  renv_tests_scope()
+  renv_scope_binding(the, "install_pkg_type", "source")
+
+  # a repository with only toast 0.1.0
+  repopath <- renv_scope_tempfile("renv-repos-")
+  contrib <- file.path(repopath, "src/contrib")
+  ensure_directory(contrib)
+  archive <- file.path(renv_tests_repopath(), "src/contrib/Archive/toast/toast_0.1.0.tar.gz")
+  expect_true(file.copy(archive, to = contrib))
+  tools::write_PACKAGES(contrib, type = "source")
+
+  fmt <- if (renv_platform_windows()) "file:///%s" else "file://%s"
+  repourl <- sprintf(fmt, renv_path_normalize(repopath))
+
+  # breakfast requires toast (>= 1.0.0), so toast is upgraded to the latest
+  # version. the test repository has toast 1.0.0; the recorded one does not
+  records <- list(
+    toast = list(
+      Package    = "toast",
+      Version    = "0.1.0",
+      Source     = "Repository",
+      Repository = repourl
+    )
+  )
+
+  local({
+    renv_scope_restore(project = getwd(), records = records, strict = TRUE)
+    descriptions <- suppressWarnings(renv_graph_init("breakfast", records = records))
+    expect_identical(descriptions$toast$Version, "0.1.0")
+    info <- renv_graph_url_repository(descriptions$toast)
+    expect_true(startsWith(info$url, repourl))
+  })
+
+  # without strict, toast comes from the test repository
+  descriptions <- renv_graph_init("breakfast", records = records)
+  expect_identical(descriptions$toast$Version, "1.0.0")
+
+})
+
+test_that("the latest entry's File is not used for another version", {
+
+  renv_tests_scope()
+
+  # only the last fallback can describe the requested version
+  full <- list(
+    Package    = "bread",
+    Version    = "2.0.0",
+    File       = "bread_2.0.0.tar.xz",
+    Repository = "https://example.com/src/contrib"
+  )
+
+  local_mocked_bindings(
+    renv_available_packages_entry = function(package, type = "source", repos = NULL, filter = NULL, ...) {
+      if (is.null(filter)) full else stop("version not available")
+    },
+    renv_available_packages_latest = function(package, ...) {
+      list(Package = package, Version = "2.0.0", Source = "Repository", Repository = "CRAN")
+    },
+    renv_graph_description_archive = function(record) stop("no archive")
+  )
+
+  record <- list(Package = "bread", Version = "1.0.0", Source = "Repository")
+  expect_warning(
+    desc <- renv_graph_description_repository(record),
+    "using dependencies from the latest version"
+  )
+
+  expect_identical(desc$Version, "1.0.0")
+  expect_null(desc$File)
+  expect_identical(renv_retrieve_repos_archive_name(desc, "source"), "bread_1.0.0.tar.gz")
+
+})
+
 test_that("strict restores don't take a version the recorded repository lacks from another", {
 
   renv_tests_scope()

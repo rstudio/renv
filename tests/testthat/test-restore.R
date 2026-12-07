@@ -581,6 +581,96 @@ test_that("restore(strict = TRUE) fails when the recorded repository lacks the v
 
 })
 
+test_that("restore(packages = ..., strict = TRUE) uses only the recorded repository", {
+
+  project <- renv_tests_scope("bread", isolated = TRUE)
+  init()
+
+  lockfile <- renv_lockfile_read("renv.lock")
+  expect_true(length(lockfile$R$Repositories) > 0L)
+
+  lockfile$Packages$bread$Repository <- "file:///nonexistent/repo"
+  remove("bread")
+
+  renv_scope_options(renv.config.cache.enabled = FALSE)
+  expect_error(
+    restore(lockfile = lockfile, packages = "bread", strict = TRUE, retry = FALSE)
+  )
+  expect_false(renv_package_installed("bread"))
+
+})
+
+test_that("restore(strict = TRUE) retries from the recorded repository only", {
+
+  project <- renv_tests_scope("bread", isolated = TRUE)
+  init()
+
+  # the lockfile's repositories have bread; the recorded one is unavailable
+  lockfile <- renv_lockfile_read("renv.lock")
+  expect_true(length(lockfile$R$Repositories) > 0L)
+
+  lockfile$Packages$bread$Repository <- "file:///nonexistent/repo"
+  remove("bread")
+
+  renv_scope_options(renv.config.cache.enabled = FALSE)
+  expect_error(restore(lockfile = lockfile, strict = TRUE, retry = TRUE))
+  expect_false(renv_package_installed("bread"))
+
+  # a repository with only bread 1.0.0, and no archive
+  repopath <- renv_scope_tempfile("renv-repos-")
+  contrib <- file.path(repopath, "src/contrib")
+  ensure_directory(contrib)
+  archive <- file.path(renv_tests_repopath(), "src/contrib/bread_1.0.0.tar.gz")
+  expect_true(file.copy(archive, to = contrib))
+  tools::write_PACKAGES(contrib, type = "source")
+
+  fmt <- if (renv_platform_windows()) "file:///%s" else "file://%s"
+  repourl <- sprintf(fmt, renv_path_normalize(repopath))
+
+  # the recorded version is not there, so the retry installs the newest
+  # version that repository has, and from that repository
+  lockfile$Packages$bread$Version <- "0.1.0"
+  lockfile$Packages$bread$Hash <- NULL
+  lockfile$Packages$bread$Repository <- repourl
+
+  suppressWarnings(restore(lockfile = lockfile, strict = TRUE, retry = TRUE))
+  expect_true(renv_package_installed("bread"))
+
+  desc <- renv_description_read(renv_package_find("bread"))
+  expect_identical(desc$Version, "1.0.0")
+  expect_identical(desc$RemoteRepos, repourl)
+
+})
+
+test_that("restore(strict = TRUE) picks a version from the recorded repository", {
+
+  project <- renv_tests_scope("bread", isolated = TRUE)
+  init()
+
+  # a repository with only bread 0.1.0; the lockfile's have bread 1.0.0
+  repopath <- renv_scope_tempfile("renv-repos-")
+  contrib <- file.path(repopath, "src/contrib")
+  ensure_directory(contrib)
+  archive <- file.path(renv_tests_repopath(), "src/contrib/Archive/bread/bread_0.1.0.tar.gz")
+  expect_true(file.copy(archive, to = contrib))
+  tools::write_PACKAGES(contrib, type = "source")
+
+  fmt <- if (renv_platform_windows()) "file:///%s" else "file://%s"
+  repourl <- sprintf(fmt, renv_path_normalize(repopath))
+
+  # a record without a version takes the latest one available
+  lockfile <- renv_lockfile_read("renv.lock")
+  lockfile$Packages$bread$Version <- NULL
+  lockfile$Packages$bread$Hash <- NULL
+  lockfile$Packages$bread$Repository <- repourl
+  remove("bread")
+
+  renv_scope_options(renv.config.cache.enabled = FALSE)
+  restore(lockfile = lockfile, strict = TRUE, retry = FALSE)
+  expect_identical(renv_package_version("bread"), "0.1.0")
+
+})
+
 test_that("restore(strict = FALSE) falls back when the recorded URL is bad", {
 
   renv_tests_scope("bread")

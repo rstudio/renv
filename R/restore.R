@@ -50,8 +50,11 @@ the$restore_state <- NULL
 #'
 #' @param strict Boolean; when `TRUE`, packages whose lockfile records contain
 #'   a repository URL in the `Repository` field are only retrieved from that
-#'   repository. If it is unavailable, the restore fails rather than falling
-#'   back to other configured repositories. A matching copy of the package in
+#'   repository. If it is unavailable, or does not have the package, the
+#'   restore fails rather than falling back to other configured repositories,
+#'   to Posit Package Manager, or to the package's sources on a Git host. When
+#'   another version of such a package is installed (see `retry`), that version
+#'   also comes from the recorded repository. A matching copy of the package in
 #'   the package cache or the package cellar is still used. This option has no
 #'   effect when pak is used to install packages (the `pak.enabled`
 #'   configuration option).
@@ -121,6 +124,12 @@ restore <- function(project = NULL,
 
   # insert overrides (if any)
   lockfile <- renv_lockfile_override(lockfile)
+
+  # versions are chosen for lockfile records from here on: by the repair
+  # below, and by the dependency graph when only some packages are restored.
+  # the strict setting decides where those versions may come from, so it's
+  # in effect before any is chosen; the full restore state is set up below
+  renv_scope_restore(project = project, strict = strict)
 
   # repair potential issues in the lockfile
   lockfile <- renv_lockfile_repair(lockfile)
@@ -235,6 +244,14 @@ restore <- function(project = NULL,
   } else {
     setdiff(requested, exclude)
   }
+
+  # transform binary repository URLs into source repository URLs
+  current  <- renv_restore_normalize(current)
+  lockfile <- renv_restore_normalize(lockfile)
+
+  # the graph resolved here is the one that gets installed, so it's resolved
+  # from the normalized records, like the graph of a restore of the whole
+  # lockfile
   if (length(packages) && !is.null(requested)) {
     records <- renv_lockfile_records(lockfile)
     descriptions <- renv_graph_init(packages, records = records, project = project)
@@ -247,10 +264,6 @@ restore <- function(project = NULL,
     writef("- The %s is already synchronized with the lockfile.", name)
     return(renv_restore_successful(diff, prompt, project))
   }
-
-  # transform binary repository URLs into source repository URLs
-  current  <- renv_restore_normalize(current)
-  lockfile <- renv_restore_normalize(lockfile)
 
   # the restore state carries the rebuild and strict settings, which the
   # preflight checks below consult as well; the dependency graph resolves
@@ -395,8 +408,14 @@ renv_restore_recover <- function(failed,
   defer(state$packages <- old)
 
   # failed packages resolve to the latest available version (no lockfile
-  # record = latest from repos); everything else keeps its lockfile record
-  records <- records[setdiff(names(records), failed)]
+  # record = latest from repos); everything else keeps its lockfile record.
+  # a strict record keeps the repository it names, without its version: the
+  # latest version of such a package is the latest one in that repository
+  for (package in intersect(failed, names(records))) {
+    record <- records[[package]]
+    records[[package]] <- if (!is.null(renv_restore_strict_repository(record)))
+      record[c("Package", "Source", "Repository")]
+  }
   descriptions <- catch(renv_graph_init(packages, records = records, project = project))
   if (inherits(descriptions, "error"))
     return(NULL)
@@ -420,6 +439,51 @@ renv_restore_report_version <- function(lockfile, fmt) {
 renv_restore_state <- function(key = NULL) {
   state <- the$restore_state
   if (is.null(key)) state else state[[key]]
+}
+
+# the repository a package must be retrieved from, or NULL when any will do.
+# with restore(strict = TRUE), a lockfile record that has a URL in its
+# 'Repository' field is only retrieved from that repository: other
+# repositories, P3M and the hosts a package's sources can be fetched from
+# are all left out, both when choosing a version and when downloading it.
+# the package cache and the cellar are still used.
+#
+# 'record' may be a description resolved by renv_graph_resolve(). the record
+# it was resolved from then decides, as a description's 'Repository' is
+# whatever the source that described the package put there
+renv_restore_strict_repository <- function(record) {
+
+  strict <- renv_restore_state(key = "strict") %||% FALSE
+  if (!strict)
+    return(NULL)
+
+  record <- attr(record, "record", exact = TRUE) %||% record
+  repository <- record[["Repository"]]
+  if (is.character(repository) && grepl("://", repository, fixed = TRUE))
+    renv_repos_baseurl(repository)
+
+}
+
+# the newest version of a package, to replace the version in 'record'. for a
+# strict record, that's the newest version in the repository it names, and
+# the record returned names that repository too, so that it stays strict
+renv_restore_strict_latest <- function(package, record) {
+
+  strict <- renv_restore_strict_repository(record)
+
+  latest <- renv_available_packages_latest(
+    package = package,
+    repos   = strict,
+    crandb  = is.null(strict),
+    p3m     = is.null(strict)
+  )
+
+  # a record from the cellar has no repository to name
+  if (!is.null(strict) && !is.null(latest[["Repository"]]))
+    latest[["Repository"]] <- strict
+
+  latest
+
 }
 
 renv_restore_begin <- function(project = NULL,
