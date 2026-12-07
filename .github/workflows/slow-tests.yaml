@@ -33,6 +33,14 @@ jobs:
         with:
           use-public-rspm: true
 
+      # testthat runs two test processes unless told otherwise, and the
+      # runner has four processors
+      - name: Run tests on every processor
+        run: |
+          line <- sprintf("TESTTHAT_CPUS=%i", parallel::detectCores())
+          cat(line, file = Sys.getenv("GITHUB_ENV"), sep = "\n", append = TRUE)
+        shell: Rscript {0}
+
       - uses: r-lib/actions/setup-r-dependencies@v2
         with:
           extra-packages: any::rcmdcheck
