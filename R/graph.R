@@ -131,13 +131,15 @@ renv_graph_init <- function(remotes,
     if (!source %in% c("repository", "bioconductor"))
       next
 
-    # a strict record is upgraded within the repository it names, whose
-    # latest version may be older than the one recorded
+    # a strict record is upgraded within the repository it names. the latest
+    # version there may be older than the one recorded, and is then only
+    # worth taking if it satisfies the requirements
     latest <- catch(renv_restore_strict_latest(package, desc))
     if (inherits(latest, "error"))
       next
 
-    if (!renv_version_gt(latest$Version, version))
+    newer <- renv_version_gt(latest$Version, version)
+    if (!newer && !renv_graph_compatible(latest$Version, reqs))
       next
 
     # the package now comes from the repositories at the latest version, so a
