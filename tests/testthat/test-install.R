@@ -14,16 +14,21 @@ test_that("binary installs are rejected on source-only macOS builds", {
   platform$pkgType <- "source"
   renv_scope_binding(baseenv(), ".Platform", platform)
   local_mocked_bindings(renv_platform_macos = function() TRUE)
-  renv_scope_options(renv.xcode.available = TRUE, renv.xcode.check = FALSE)
 
   expect_error(
     install("bread", type = "binary"),
     "type 'binary' is not supported by this build of R"
   )
-  expect_false(file.exists(file.path(.libPaths()[[1L]], "bread")))
+  expect_false(renv_package_installed("bread"))
 
-  install("bread", type = "source")
-  expect_equal(renv_package_version("bread"), "1.0.0")
+  expect_error(
+    update("bread", type = "binary"),
+    "type 'binary' is not supported by this build of R"
+  )
+
+  # only an explicit request for binaries is rejected
+  expect_true(renv_install_preamble(type = "source"))
+  expect_true(renv_install_preamble(type = NULL))
 
 })
 

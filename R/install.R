@@ -130,6 +130,7 @@ install <- function(packages = NULL,
 {
   renv_consent_check()
   renv_scope_error_handler()
+  renv_install_preamble(type = type)
 
   # allow user to provide additional package names as part of '...'
   if (!missing(...)) {
@@ -164,10 +165,6 @@ install <- function(packages = NULL,
 
   # check for explicitly-provided type -- we handle this specially for PPM
   if (!is.null(type)) {
-    if (identical(type, "binary") && renv_platform_macos() &&
-        identical(.Platform$pkgType, "source"))
-      stopf("type 'binary' is not supported by this build of R. Use type = 'source'.")
-
     renv_scope_binding(the, "install_pkg_type", type)
     renv_scope_options(pkgType = type)
   }
@@ -850,6 +847,19 @@ renv_install_test_impl <- function(package, spec) {
 renv_install_package_options <- function(package) {
   options <- getOption("renv.install.package.options")
   options[[package]]
+}
+
+# checks run before install() or update() do any work
+renv_install_preamble <- function(type = NULL) {
+
+  # builds of R on macOS without binary package support (e.g. Homebrew R)
+  # can't install binaries; fail the way install.packages() does (#1945)
+  srconly <- renv_platform_macos() && identical(.Platform$pkgType, "source")
+  if (srconly && identical(type, "binary"))
+    stopf("type 'binary' is not supported by this build of R. Use type = 'source'.")
+
+  invisible(TRUE)
+
 }
 
 renv_install_postamble <- function(packages) {
