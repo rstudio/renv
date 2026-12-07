@@ -2,6 +2,12 @@
 
 ## renv (development version)
 
+- On macOS, `renv::install(type = "binary")` and
+  `renv::update(type = "binary")` now fail early when the build of R
+  only supports source packages. The error suggests using
+  `type = "source"`.
+  ([\#1945](https://github.com/rstudio/renv/issues/1945))
+
 - Clarified that `renv::restore(strict = TRUE)` restricts repository
   lookups and can still restore packages from the cache or cellar.
   ([\#2524](https://github.com/rstudio/renv/issues/2524))
