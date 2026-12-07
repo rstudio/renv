@@ -385,7 +385,21 @@ renv_graph_description_repository <- function(record, cache = FALSE) {
   # NOTE: renv_available_packages_latest only returns limited fields
   # (Package, Version, etc.) -- no Depends/Imports/LinkingTo, so these
   # records are supplemented from their package DESCRIPTION below
-  latest <- catch(renv_available_packages_latest(package, type = type))
+  #
+  # a strict record is only retrieved from the repository it names, so only
+  # that repository is asked here. a record found anywhere else names that
+  # other repository, and renv_graph_url_repository() then retrieves it from
+  # there. crandb is left out for the same reason: it names a version without
+  # knowing whether the recorded repository has it
+  # https://github.com/rstudio/renv/issues/2548
+  latest <- catch(
+    renv_available_packages_latest(
+      package = package,
+      type    = type,
+      repos   = repos,
+      crandb  = is.null(repos)
+    )
+  )
 
   # with no version requested, the cellar's newest version is used unless a
   # repository has one at least as new. that version may be a binary, which
