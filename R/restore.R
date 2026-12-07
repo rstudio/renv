@@ -48,10 +48,13 @@ the$restore_state <- NULL
 #'  as the recursive dependency of another package being restored, your
 #'  request will be ignored.
 #'
-#' @param strict Boolean; when `TRUE`, repository lookups for packages whose
-#'   lockfile records contain a URL in the `Repository` field use only that
-#'   repository. A matching copy from the package cache or package cellar can
-#'   still be used. This option applies to the built-in installer.
+#' @param strict Boolean; when `TRUE`, packages whose lockfile records contain
+#'   a repository URL in the `Repository` field are only retrieved from that
+#'   repository. If it is unavailable, the restore fails rather than falling
+#'   back to other configured repositories. A matching copy of the package in
+#'   the package cache or the package cellar is still used. This option has no
+#'   effect when pak is used to install packages (the `pak.enabled`
+#'   configuration option).
 #'
 #' @param retry Whether to retry packages that fail to install by attempting to
 #'   install the latest available versions instead. This is helpful when

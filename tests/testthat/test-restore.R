@@ -503,8 +503,13 @@ test_that("restore(strict = TRUE) can use a package from the cellar", {
   archive <- file.path(renv_tests_repopath(), "src/contrib/bread_1.0.0.tar.gz")
   expect_true(file.copy(archive, to = cellar))
 
+  # restore() uses the repositories recorded in the lockfile, so clear
+  # those as well; otherwise the test repository can supply the package
+  lockfile$R$Repositories <- list()
+
   renv_scope_options(repos = character(), renv.config.cache.enabled = FALSE)
-  restore(lockfile = lockfile, strict = TRUE, retry = FALSE)
+  records <- restore(lockfile = lockfile, strict = TRUE, retry = FALSE)
+  expect_identical(records$bread$Source, "Cellar")
   expect_true(renv_package_installed("bread"))
 
 })

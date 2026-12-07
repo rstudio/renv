@@ -62,10 +62,13 @@ an alternate way override.}
 the target library? Use \code{clean = TRUE} if you'd like the library state
 to exactly reflect the lockfile contents after \code{restore()}.}
 
-\item{strict}{Boolean; when \code{TRUE}, repository lookups for packages whose
-lockfile records contain a URL in the \code{Repository} field use only that
-repository. A matching copy from the package cache or package cellar can
-still be used. This option applies to the built-in installer.}
+\item{strict}{Boolean; when \code{TRUE}, packages whose lockfile records contain
+a repository URL in the \code{Repository} field are only retrieved from that
+repository. If it is unavailable, the restore fails rather than falling
+back to other configured repositories. A matching copy of the package in
+the package cache or the package cellar is still used. This option has no
+effect when pak is used to install packages (the \code{pak.enabled}
+configuration option).}
 
 \item{transactional}{Whether or not to use a 'transactional' restore.
 See \strong{Transactional Restore} for more details. When \code{NULL} (the default),
