@@ -35,7 +35,7 @@ jobs:
 
           # use 4.2 to check with rtools42's older compiler; Posit Package
           # Manager no longer serves Windows binaries for R 4.1
-          - {os: windows-latest, r: '4.2'}
+          - {os: windows-latest, r: '4.2', rtools: '42'}
 
           # Windows on ARM: binaries are served as ZIP files but installed
           # via untar() on some builds of R, and public RSPM has no binaries,
@@ -44,7 +44,7 @@ jobs:
           # pak accepts the cached library (it only trusts installed source
           # packages whose DESCRIPTION says 'Repository: CRAN') rather than
           # rebuilding every package on every run
-          - {os: windows-11-arm, r: 'release', cran: 'https://cloud.r-project.org'}
+          - {os: windows-11-arm, r: 'release', cran: 'https://cloud.r-project.org', rtools: '45-aarch64'}
 
           - {os: ubuntu-latest,   r: 'devel', http-user-agent: 'release'}
           - {os: ubuntu-latest,   r: 'release'}
@@ -62,12 +62,68 @@ jobs:
 
       - uses: r-lib/actions/setup-pandoc@v2
 
+      # the Windows runners come with Rtools for the current R on x86_64 only.
+      # for any other, setup-r spends two to three minutes on its installer,
+      # unless Rtools is already at its usual place on C:. a copy kept in the
+      # cache is restored in well under a minute; it goes to D:, the faster
+      # drive, and is linked from C:.
+      #
+      # 'rtools' in the matrix must name the Rtools that setup-r would
+      # install; when it names another, setup-r installs Rtools as before
+      - name: Restore Rtools (Windows)
+        id: rtools
+        if: matrix.config.rtools
+        uses: actions/cache/restore@v6
+        with:
+          path: D:\rtools${{ matrix.config.rtools }}
+          key: rtools-${{ matrix.config.rtools }}-1
+
+      - name: Link Rtools into drive C (Windows)
+        if: steps.rtools.outputs.cache-hit == 'true'
+        run: |
+          $rtools = '${{ matrix.config.rtools }}'
+          New-Item -ItemType Junction -Path "C:\rtools$rtools" -Target "D:\rtools$rtools" | Out-Null
+        shell: pwsh
+
       - uses: r-lib/actions/setup-r@v2
         with:
           r-version: ${{ matrix.config.r }}
           http-user-agent: ${{ matrix.config.http-user-agent }}
           cran: ${{ matrix.config.cran }}
           use-public-rspm: true
+
+      # a copy is close to a gigabyte, and one saved for a pull request can't
+      # be used by another, so only runs for a push save one. pacman's keyring
+      # is left out: its agent is still running after the install, and the
+      # files it holds make the save fail
+      - name: Copy Rtools to drive D (Windows)
+        id: rtools-copy
+        if: matrix.config.rtools && steps.rtools.outputs.cache-hit != 'true' && github.event_name == 'push'
+        run: |
+          $rtools = '${{ matrix.config.rtools }}'
+          $source = "C:\rtools$rtools"
+          if (-not (Test-Path $source)) {
+            Write-Output "::warning::Rtools was not installed at $source; not saving it"
+            exit 0
+          }
+
+          robocopy $source "D:\rtools$rtools" /E /MT:16 /R:1 /W:1 /XD "$source\etc\pacman.d\gnupg" /NFL /NDL /NP
+
+          # robocopy's exit status says what it copied; 8 and up are failures
+          if ($LASTEXITCODE -ge 8) {
+            throw "robocopy failed with status $LASTEXITCODE"
+          }
+
+          Add-Content -Path $env:GITHUB_OUTPUT -Value 'copied=true'
+          exit 0
+        shell: pwsh
+
+      - name: Save Rtools (Windows)
+        if: steps.rtools-copy.outputs.copied == 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: D:\rtools${{ matrix.config.rtools }}
+          key: ${{ steps.rtools.outputs.cache-primary-key }}
 
       # testthat runs two test processes unless told otherwise, and the
       # runners have three or four processors
