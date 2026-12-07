@@ -467,6 +467,41 @@ test_that("an explicit binary cellar listing identifies tarballs by contents", {
 
 })
 
+test_that("an unreadable archive doesn't hide the binaries in the cellar", {
+
+  skip_on_cran()
+  skip_on_os("windows")
+  renv_tests_scope()
+
+  cellar <- renv_scope_tempfile("renv-cellar-2525-")
+  ensure_directory(cellar)
+  renv_scope_envvars(RENV_PATHS_CELLAR = cellar)
+
+  # Use a binary type that shares its archive extension with source packages.
+  platform <- .Platform
+  platform$pkgType <- "linux.binary"
+  renv_scope_binding(baseenv(), ".Platform", platform)
+
+  # the 'Meta' directory is what marks an archive as a binary package
+  root <- renv_scope_tempfile("renv-binary-2525-")
+  ensure_directory(file.path(root, "skeleton/Meta"))
+  writeLines("Package: skeleton", con = file.path(root, "skeleton/DESCRIPTION"))
+  saveRDS(list(), file = file.path(root, "skeleton/Meta/package.rds"))
+
+  renv_scope_wd(root)
+  binary <- file.path(cellar, "skeleton_1.0.0.tar.gz")
+  tar(tarfile = binary, files = "skeleton", compression = "gzip")
+  expect_equal(renv_package_type(binary), "binary")
+
+  dangling <- file.path(cellar, "dangling_1.0.0.tar.gz")
+  file.symlink(file.path(cellar, "missing.tar.gz"), dangling)
+  expect_error(renv_package_type(dangling, quiet = TRUE))
+
+  listing <- renv_available_packages_cellar("binary")
+  expect_equal(listing$File, basename(binary))
+
+})
+
 test_that("binary requests can use cellar sources on source-only platforms", {
 
   skip_on_cran()
@@ -475,6 +510,10 @@ test_that("binary requests can use cellar sources on source-only platforms", {
   platform <- .Platform
   platform$pkgType <- "source"
   renv_scope_binding(baseenv(), ".Platform", platform)
+
+  # a source-only build of R on macOS rejects type = "binary" outright;
+  # this is about the builds that accept it (#2546)
+  local_mocked_bindings(renv_platform_macos = function() FALSE)
 
   cellar <- renv_scope_tempfile("renv-cellar-2525-")
   ensure_directory(cellar)

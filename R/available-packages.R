@@ -886,7 +886,7 @@ renv_available_packages_cellar <- function(type, project = NULL) {
   if (identical(type, "binary") && !identical(.Platform$pkgType, "source")) {
     shared <- which(keep$Ext %in% renv_package_extensions("source"))
     binary <- rep(TRUE, nrow(keep))
-    binary[shared] <- map_chr(keep$Path[shared], renv_package_type, quiet = TRUE) == "binary"
+    binary[shared] <- renv_available_packages_cellar_binary(keep$Path[shared])
     keep <- keep[binary, ]
   }
 
@@ -905,6 +905,26 @@ renv_available_packages_cellar <- function(type, project = NULL) {
     Repository = repository,
     File       = basename(keep$Path)
   )
+
+}
+
+# which of these archives hold binary packages? each archive has to be read
+# to tell, and the cellar is listed many times in one operation (e.g. once
+# for each package whose source snapshot() has to guess), so the answer is
+# kept for the rest of that operation
+renv_available_packages_cellar_binary <- function(paths) {
+  dynamic(
+    key   = list(paths = paths),
+    value = map_lgl(paths, renv_available_packages_cellar_binary_impl)
+  )
+}
+
+renv_available_packages_cellar_binary_impl <- function(path) {
+
+  # an entry that can't be read (e.g. a dangling symlink) is left out of the
+  # listing, so that it doesn't hide the other packages in the cellar
+  type <- catch(renv_package_type(path, quiet = TRUE))
+  identical(type, "binary")
 
 }
 
