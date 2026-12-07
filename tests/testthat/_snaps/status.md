@@ -41,6 +41,45 @@
        egg     n         y        y   
        oatmeal n         y        ?   
       
+      Use `renv::restore()` to install the packages recorded in the lockfile.
+      Use `renv::install()` to install the packages not recorded in the lockfile,
+      then `renv::snapshot()` to record them.
+      
+      See `?renv::status` for advice on resolving these issues.
+
+# suggests restore() for missing packages recorded in the lockfile
+
+    Code
+      . <- status()
+    Output
+      The following package(s) are used in this project, but are not installed:
+      - egg
+      Use `renv::restore()` to install the packages recorded in the lockfile.
+      
+      See `?renv::status` for advice on resolving these issues.
+
+# suggests install() for missing packages not in the lockfile
+
+    Code
+      . <- status()
+    Output
+      The following package(s) are used in this project, but are not installed:
+      - egg
+      Use `renv::install()` to install the packages not recorded in the lockfile,
+      then `renv::snapshot()` to record them.
+      
+      See `?renv::status` for advice on resolving these issues.
+
+# does not suggest restore() for a missing package that is not used
+
+    Code
+      . <- status()
+    Output
+      The following package(s) are in an inconsistent state:
+      
+       package installed recorded used
+       egg     n         y        n   
+      
       See `?renv::status` for advice on resolving these issues.
 
 # reports synchronisation problems with installed packages
@@ -85,6 +124,8 @@
     Output
       The following package(s) are used in this project, but are not installed:
       - breakfast
+      Use `renv::install()` to install the packages not recorded in the lockfile,
+      then `renv::snapshot()` to record them.
       
       The following package(s) are out of sync [lockfile != library]:
       
