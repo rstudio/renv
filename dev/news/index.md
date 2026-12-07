@@ -219,12 +219,12 @@
   found.
 
 - Fixed an issue on macOS and Windows where installing a package could
-  fail with “worker failed to start” after a minute’s wait, and
-  downloads could pause for 30 seconds. renv talks to the R processes it
-  starts over a port chosen at random, and could choose one that another
-  program was already listening on at `127.0.0.1`, such as a local proxy
-  or an IDE; those processes then connected to that program instead of
-  to renv.
+  fail with “worker failed to start” after a minute’s wait. renv talks
+  to the R processes it starts over a port chosen at random, and could
+  choose one that another program was already listening on at
+  `127.0.0.1`, such as a local proxy or an IDE; those processes then
+  connected to that program instead of to renv. On macOS, renv no longer
+  chooses such a port, which also avoids a 30 second pause in downloads.
 
 - Fixed an issue where a time limit set with
   [`setTimeLimit()`](https://rdrr.io/r/base/setTimeLimit.html) could be
