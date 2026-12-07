@@ -70,6 +70,18 @@
       
       See `?renv::status` for advice on resolving these issues.
 
+# does not suggest restore() for a missing package that is not used
+
+    Code
+      . <- status()
+    Output
+      The following package(s) are in an inconsistent state:
+      
+       package installed recorded used
+       egg     n         y        n   
+      
+      See `?renv::status` for advice on resolving these issues.
+
 # reports synchronisation problems with installed packages
 
     Code

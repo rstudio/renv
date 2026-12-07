@@ -58,6 +58,17 @@ test_that("suggests install() for missing packages not in the lockfile", {
 
 })
 
+test_that("does not suggest restore() for a missing package that is not used", {
+
+  renv_tests_scope()
+  init()
+
+  record("egg")
+
+  expect_snapshot(. <- status())
+
+})
+
 test_that("reports synchronisation problems with installed packages", {
 
   renv_tests_scope()

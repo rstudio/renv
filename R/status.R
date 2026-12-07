@@ -280,8 +280,12 @@ renv_status_check_consistent_advice <- function(issues) {
 
   missing <- !issues$installed
 
+  # a recorded package that is not used should leave the lockfile instead, but
+  # usage is only known once every used package is installed
+  needed <- issues$used | any(issues$used & missing)
+
   c(
-    if (any(missing & issues$recorded))
+    if (any(missing & needed & issues$recorded))
       "Use `renv::restore()` to install the packages recorded in the lockfile.",
     if (any(missing & !issues$recorded))
       c(
