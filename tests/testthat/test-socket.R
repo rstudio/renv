@@ -276,7 +276,7 @@ test_that("renv_socket_server passes over a port that is taken", {
 test_that("renv_socket_port_taken finds a listener on 127.0.0.1", {
 
   skip_on_cran()
-  skip_if_not(renv_platform_macos() || renv_platform_windows())
+  skip_if_not(renv_platform_macos())
 
   port <- renv_tests_loopback_listener()
   expect_true(renv_socket_port_taken(port))
@@ -298,7 +298,9 @@ test_that("only macOS and Windows open a port whose connections go to another li
   port <- renv_tests_loopback_listener()
 
   # renv_socket_port_taken() checks nothing here, which is sound only while
-  # serverSocket() refuses such a port, or receives the connections made to it
+  # serverSocket() refuses such a port, or receives the connections made to it.
+  # it checks nothing on Windows either, but for its cost: such a port is
+  # opened there, so this doesn't hold
   socket <- catch(serverSocket(port))
   if (inherits(socket, "error")) {
     succeed()

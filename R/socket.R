@@ -46,8 +46,11 @@ renv_socket_server <- function(min = 49152, max = 65535) {
 # that process, and our clients never reach us
 renv_socket_port_taken <- function(port) {
 
-  # only macOS and Windows are known to let serverSocket() open such a port
-  if (!renv_platform_macos() && !renv_platform_windows())
+  # Windows isn't checked: connecting to a port nobody listens on takes the
+  # whole timeout there, for every server we start. a server whose port is
+  # taken is instead replaced once no worker has reached it (see
+  # renv_graph_install()), and a download falls back to reading from a pipe
+  if (!renv_platform_macos())
     return(FALSE)
 
   client <- catch(
