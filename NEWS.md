@@ -1,8 +1,13 @@
 # renv (development version)
 
-* Fixed an issue where `renv::restore(strict = TRUE)` could install a package
-  from another of the lockfile's repositories when the repository recorded
-  for that package was unavailable. (#2548)
+* Fixed several issues where `renv::restore(strict = TRUE)` could install a
+  package from somewhere other than the repository recorded for it: from
+  another configured repository, from Posit Package Manager, or from the
+  package's sources on a Git host, when the recorded repository was
+  unavailable or did not have the recorded version. This also holds when
+  `packages` is used, when a failed package is retried, and when a newer
+  version of a package is chosen to satisfy a dependency.
+  (#2548, #2550, #2551)
 
 * `renv::status()` now says how to install the packages a project uses but
   does not have installed: with `renv::restore()` for packages recorded in the
