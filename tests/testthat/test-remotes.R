@@ -5,6 +5,9 @@ test_that("archive remote references preserve their full URLs", {
     "https://mirror.example:8443/bread.tar.gz",
     "https://mirror.example/bread.tar.gz?tag=a:b",
     "http://[::1]:8765/bread.tar.gz",
+    "https://user@mirror.example:8443/bread.tar.gz",
+    "https://user:pw@mirror.example:8443/bread.tar.gz",
+    "https://mirror.example/bread.tar.gz?sig=a@b:c",
     "file:///tmp/bread.tar.gz",
     "file:///C:/temp/bread.tar.gz"
   )
