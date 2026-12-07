@@ -5,6 +5,10 @@
   lockfile, and with `renv::install()` followed by `renv::snapshot()` for
   packages that are not. (#2201)
 
+* On macOS, `renv::install(type = "binary")` and `renv::update(type = "binary")`
+  now fail early when the build of R only supports source packages. The error
+  suggests using `type = "source"`. (#1945)
+
 * Clarified that `renv::restore(strict = TRUE)` restricts repository lookups
   and can still restore packages from the cache or cellar. (#2524)
 

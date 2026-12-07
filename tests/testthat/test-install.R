@@ -7,6 +7,31 @@ test_that("install works when DESCRIPTION contains no dependencies", {
   expect_length(install(), 0L)
 })
 
+test_that("binary installs are rejected on source-only macOS builds", {
+
+  renv_tests_scope()
+  platform <- .Platform
+  platform$pkgType <- "source"
+  renv_scope_binding(baseenv(), ".Platform", platform)
+  local_mocked_bindings(renv_platform_macos = function() TRUE)
+
+  expect_error(
+    install("bread", type = "binary"),
+    "type 'binary' is not supported by this build of R"
+  )
+  expect_false(renv_package_installed("bread"))
+
+  expect_error(
+    update("bread", type = "binary"),
+    "type 'binary' is not supported by this build of R"
+  )
+
+  # only an explicit request for binaries is rejected
+  expect_true(renv_install_preamble(type = "source"))
+  expect_true(renv_install_preamble(type = NULL))
+
+})
+
 test_that("requested version in DESCRIPTION file is honored", {
 
   renv_tests_scope()
