@@ -285,12 +285,11 @@ renv_remotes_parse_url <- function(spec) {
     "^",
     "(?:([[:alpha:]][[:alnum:].]*[[:alnum:]])=)?",  # optional package name
     "(url)::",                                      # type (required for URL remotes)
-    "((https?)://([^:]+))",                         # url, protocol, path
-    "(?::([^@#:]+))?",                              # optional subdir
+    "((https?|file)://(.+))",                       # complete archive URL
     "$"
   )
 
-  fields <- c("spec", "package", "type", "url", "protocol", "path", "subdir")
+  fields <- c("spec", "package", "type", "url", "protocol", "path")
   remote <- renv_remotes_parse_impl(spec, pattern, fields)
   if (!nzchar(remote$url))
     stopf("'%s' is not a valid remote", spec)
@@ -330,6 +329,15 @@ renv_remotes_parse_finalize_github <- function(remote) {
 
 renv_remotes_parse <- function(spec) {
 
+  # the 'url::' prefix is unambiguous, so check for it first: a URL can
+  # contain almost anything, and the other parsers would otherwise claim
+  # some of them (e.g. 'user@host:port' looks like a git ssh remote)
+  remote <- catch(renv_remotes_parse_url(spec))
+  if (!inherits(remote, "error")) {
+    remote$type <- remote$type %||% "url"
+    return(remote)
+  }
+
   remote <- catch(renv_remotes_parse_repos(spec))
   if (!inherits(remote, "error")) {
     remote$type <- "repository"
@@ -345,12 +353,6 @@ renv_remotes_parse <- function(spec) {
   remote <- catch(renv_remotes_parse_gitssh(spec))
   if (!inherits(remote, "error")) {
     remote$type <- remote$type %||% "git"
-    return(remote)
-  }
-
-  remote <- catch(renv_remotes_parse_url(spec))
-  if (!inherits(remote, "error")) {
-    remote$type <- remote$type %||% "url"
     return(remote)
   }
 
