@@ -1,5 +1,8 @@
 # renv (development version)
 
+* Clarified that `renv::restore(strict = TRUE)` restricts repository lookups
+  and can still restore packages from the cache or cellar. (#2524)
+
 * `renv::restore()` now preserves ports and colons in package archive URLs
   recorded as `url::` references. These references also support `file://` URLs.
   (#2542)
