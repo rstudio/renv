@@ -207,8 +207,16 @@ renv_lockfile_create_impl <- function(project, type, libpaths, packages, exclude
     project  = project
   )
 
-  # check for missing packages
-  ignored <- c(renv_project_ignored_packages(project), renv_packages_base(), exclude, "renv")
+  # check for missing packages; renv installs pak itself when it's needed,
+  # so there's nothing for the user to do if it isn't installed yet
+  ignored <- c(
+    renv_project_ignored_packages(project),
+    renv_packages_base(),
+    exclude,
+    "renv",
+    if (config$pak.enabled()) "pak"
+  )
+
   missing <- setdiff(packages, c(names(records), ignored))
 
   # cancel automatic snapshots if we have missing packages

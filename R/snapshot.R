@@ -1135,6 +1135,13 @@ renv_snapshot_dependencies <- function(project, type = NULL, dev = FALSE) {
   if (!renv_tests_running())
     packages <- unique(c(packages, "renv"))
 
+  # when pak is enabled, the version of pak in use is part of the project's
+  # state: restore() installs the version recorded in the lockfile. pak need
+  # not be installed yet, as renv installs it the first time it's needed
+  # https://github.com/rstudio/renv/issues/2168
+  if (config$pak.enabled())
+    packages <- unique(c(packages, "pak"))
+
   packages
 
 }

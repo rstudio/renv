@@ -1121,3 +1121,99 @@ test_that("a rebuilt package replaces its cache entry with pak (#1846)", {
   expect_equal(renv_file_type(bread), "symlink")
 
 })
+
+# an installed copy of pak, as far as snapshot() and status() can tell
+renv_tests_pak_stub <- function(library = renv_libpaths_active()) {
+
+  path <- file.path(library, "pak")
+  ensure_directory(path)
+
+  contents <- heredoc("
+    Package: pak
+    Version: 99.99.99
+    Repository: CRAN
+  ")
+
+  writeLines(contents, con = file.path(path, "DESCRIPTION"))
+
+}
+
+test_that("snapshot() records pak when pak is enabled (#2168)", {
+
+  renv_tests_scope("bread")
+  init()
+  renv_tests_pak_stub()
+
+  renv_scope_options(renv.config.pak.enabled = FALSE)
+  lockfile <- snapshot(lockfile = NULL)
+  expect_null(renv_lockfile_records(lockfile)[["pak"]])
+
+  renv_scope_options(renv.config.pak.enabled = TRUE)
+  lockfile <- snapshot(lockfile = NULL)
+  expect_equal(renv_lockfile_records(lockfile)[["pak"]]$Version, "99.99.99")
+
+  # a project can opt out
+  renv_scope_options(renv.settings = list(ignored.packages = "pak"))
+  lockfile <- snapshot(lockfile = NULL)
+  expect_null(renv_lockfile_records(lockfile)[["pak"]])
+
+})
+
+test_that("snapshot() doesn't ask for pak when pak is enabled but not installed (#2168)", {
+
+  renv_tests_scope("bread")
+  init()
+
+  reported <- NULL
+  local_mocked_bindings(
+    renv_snapshot_report_missing = function(missing, type) reported <<- missing
+  )
+
+  renv_scope_options(renv.config.pak.enabled = TRUE)
+  lockfile <- snapshot(lockfile = NULL)
+
+  expect_length(reported, 0L)
+  expect_named(renv_lockfile_records(lockfile), "bread")
+
+})
+
+test_that("status() expects pak in the lockfile once pak is installed (#2168)", {
+
+  renv_tests_scope("bread")
+  init()
+  renv_scope_options(renv.config.pak.enabled = TRUE)
+
+  # pak is installed on demand, so a project which hasn't needed it yet
+  # is still synchronized
+  expect_true(quietly(status())$synchronized)
+
+  renv_tests_pak_stub()
+  expect_false(quietly(status())$synchronized)
+
+  snapshot()
+  expect_true(quietly(status())$synchronized)
+
+  # and a project whose lockfile records pak needs it to be installed
+  unlink(file.path(renv_libpaths_active(), "pak"), recursive = TRUE)
+  expect_false(quietly(status())$synchronized)
+
+})
+
+test_that("hydrate() leaves pak to be installed on demand (#2168)", {
+
+  renv_tests_scope("bread")
+  renv_scope_options(renv.config.pak.enabled = TRUE)
+
+  requested <- NULL
+  local_mocked_bindings(
+    renv_pak_init = function(...) invisible(NULL),
+    renv_pak_install = function(packages, ...) {
+      requested <<- packages
+      invisible(NULL)
+    }
+  )
+
+  quietly(hydrate(prompt = FALSE, report = FALSE))
+  expect_equal(requested, "bread")
+
+})
