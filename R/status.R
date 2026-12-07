@@ -274,8 +274,8 @@ renv_status_check_consistent <- function(lockfile, library, used) {
 
 }
 
-# restore() and install() are suggested in this order because install(),
-# called without arguments, keeps the versions restore() put in the library
+# restore() is suggested before install() so that install(), called without
+# arguments, can reuse the versions restore() put in the library
 renv_status_check_consistent_advice <- function(issues) {
 
   missing <- !issues$installed

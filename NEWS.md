@@ -1,9 +1,9 @@
 # renv (development version)
 
-* `renv::status()` now says how to install the missing packages it reports:
-  with `renv::restore()` for packages recorded in the lockfile, and with
-  `renv::install()` followed by `renv::snapshot()` for packages that are not.
-  (#2201)
+* `renv::status()` now says how to install the packages a project uses but
+  does not have installed: with `renv::restore()` for packages recorded in the
+  lockfile, and with `renv::install()` followed by `renv::snapshot()` for
+  packages that are not. (#2201)
 
 * Clarified that `renv::restore(strict = TRUE)` restricts repository lookups
   and can still restore packages from the cache or cellar. (#2524)
