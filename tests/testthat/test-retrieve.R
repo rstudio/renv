@@ -1534,3 +1534,40 @@ test_that("Path entries shape the download URL but not the file name", {
   expect_true(file.exists(result[["pathpkg"]]))
 
 })
+
+test_that("strict retrieval doesn't ask P3M for a record that names its repository", {
+
+  renv_tests_scope(isolated = TRUE)
+  renv_scope_options(pkgType = "both")
+
+  asked <- character()
+  local_mocked_bindings(
+    renv_p3m_enabled = function(type = NULL) TRUE,
+    renv_retrieve_repos_p3m = function(record) {
+      asked <<- c(asked, record$Package)
+      FALSE
+    }
+  )
+
+  record <- list(
+    Package    = "bread",
+    Version    = "1.0.0",
+    Source     = "Repository",
+    Repository = "file:///nonexistent/repo"
+  )
+
+  # the recorded repository is unavailable, so every method fails
+  # https://github.com/rstudio/renv/issues/2551
+  local({
+    renv_scope_restore(project = getwd(), strict = TRUE)
+    capture.output(status <- catch(renv_retrieve_repos(record)))
+    expect_s3_class(status, "error")
+    expect_identical(asked, character())
+  })
+
+  # without strict, P3M is asked
+  capture.output(status <- catch(renv_retrieve_repos(record)))
+  expect_s3_class(status, "error")
+  expect_identical(asked, "bread")
+
+})

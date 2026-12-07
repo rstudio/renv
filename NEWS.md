@@ -1,5 +1,9 @@
 # renv (development version)
 
+* Fixed an issue where `renv::restore(strict = TRUE)` could install a binary
+  package from Posit Package Manager when the repository recorded for that
+  package was unavailable. (#2551)
+
 * On macOS, `renv::install(type = "binary")` and `renv::update(type = "binary")`
   now fail early when the build of R only supports source packages. The error
   suggests using `type = "source"`. (#1945)

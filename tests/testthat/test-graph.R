@@ -775,6 +775,39 @@ test_that("strict restores retrieve from the recorded repository, not P3M", {
 
 })
 
+test_that("strict restores don't take the recorded version from P3M", {
+
+  renv_tests_scope()
+
+  # P3M has the recorded version as its newest, and no repository has it;
+  # the test repository stands in for P3M
+  p3murl <- contrib.url(getOption("repos")[[1L]], type = "source")
+  renv_scope_options(pkgType = "both", repos = character())
+
+  local_mocked_bindings(
+    renv_p3m_enabled = function(type = NULL) TRUE,
+    renv_available_packages_latest_p3m = function(package, type = NULL, repos = NULL) {
+      record <- list(Package = package, Version = "1.0.0", Source = "Repository", Repository = "P3M")
+      renv_record_tag(record, type = "source", url = p3murl, name = "P3M")
+    }
+  )
+
+  desc <- list(
+    Package    = "bread",
+    Version    = "1.0.0",
+    Source     = "Repository",
+    Repository = "file:///nonexistent/repo"
+  )
+
+  info <- renv_graph_url_repository(desc)
+  expect_equal(info$reponame, "P3M")
+
+  # https://github.com/rstudio/renv/issues/2551
+  renv_scope_restore(project = getwd(), strict = TRUE)
+  expect_null(renv_graph_url_repository(desc))
+
+})
+
 # adjacency graph ----
 
 test_that("renv_graph_adjacency computes correct structure for chain", {

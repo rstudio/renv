@@ -1462,7 +1462,16 @@ renv_graph_url_repository <- function(desc) {
     when(strict, baseurl, augmented)
   }
 
-  record <- catch(renv_available_packages_latest(package, repos = repos))
+  # P3M is not the repository a strict record names, so it's not asked for one
+  # https://github.com/rstudio/renv/issues/2551
+  record <- catch(
+    renv_available_packages_latest(
+      package = package,
+      repos   = repos,
+      p3m     = !renv_graph_url_repository_strict(desc)
+    )
+  )
+
   if (inherits(record, "error"))
     return(NULL)
 

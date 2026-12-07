@@ -1107,8 +1107,10 @@ renv_retrieve_repos <- function(record) {
     # also try fallback binary locations (for Nexus)
     methods$push(renv_retrieve_repos_binary_fallback)
 
-    # if p3m is enabled, check those binaries as well
-    if (renv_p3m_enabled())
+    # if p3m is enabled, check those binaries as well; a strict record is
+    # only retrieved from the repository it names
+    # https://github.com/rstudio/renv/issues/2551
+    if (renv_p3m_enabled() && !renv_graph_url_repository_strict(record))
       methods$push(renv_retrieve_repos_p3m)
 
   }
