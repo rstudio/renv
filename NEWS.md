@@ -1,5 +1,9 @@
 # renv (development version)
 
+* Fixed an issue where `renv::restore(strict = TRUE)` could install a package
+  from another of the lockfile's repositories when the repository recorded
+  for that package was unavailable. (#2548)
+
 * Clarified that `renv::restore(strict = TRUE)` restricts repository lookups
   and can still restore packages from the cache or cellar. (#2524)
 
