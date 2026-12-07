@@ -87,11 +87,6 @@ hydrate <- function(packages = NULL,
   # remove 'renv' since it's managed separately
   deps$renv <- NULL
 
-  # pak is hydrated like any other package when it's available, but renv
-  # installs it itself when it's needed, so don't ask for it otherwise
-  if (config$pak.enabled() && identical(deps$pak, ""))
-    deps$pak <- NULL
-
   # figure out required packages which aren't installed
   missing <- deps[!nzchar(deps)]
 

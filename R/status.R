@@ -184,17 +184,14 @@ status <- function(project = NULL,
   renv_lockfile_records(lockfile) <- omit(renv_lockfile_records(lockfile), ignored)
   renv_lockfile_records(library) <- omit(renv_lockfile_records(library), ignored)
 
-  # renv installs pak itself when it's needed, so a project with pak enabled
-  # that has neither installed nor recorded pak yet isn't missing anything
-  if (config$pak.enabled()) {
-    known <- c(
-      names(renv_lockfile_records(library)),
-      names(renv_lockfile_records(lockfile))
-    )
+  # a project whose lockfile records pak needs it installed, just as one
+  # which has it installed needs it recorded
+  known <- c(
+    names(renv_lockfile_records(library)),
+    names(renv_lockfile_records(lockfile))
+  )
 
-    if (!"pak" %in% known)
-      packages <- setdiff(packages, "pak")
-  }
+  packages <- union(packages, renv_pak_dependency("pak" %in% known))
 
   synchronized <- all(
     renv_status_check_consistent(lockfile, library, packages),

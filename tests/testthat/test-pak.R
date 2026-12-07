@@ -1199,21 +1199,13 @@ test_that("status() expects pak in the lockfile once pak is installed (#2168)", 
 
 })
 
-test_that("hydrate() leaves pak to be installed on demand (#2168)", {
+test_that("status() reports a missing pak that the project itself uses (#2168)", {
 
   renv_tests_scope("bread")
+  init()
   renv_scope_options(renv.config.pak.enabled = TRUE)
 
-  requested <- NULL
-  local_mocked_bindings(
-    renv_pak_init = function(...) invisible(NULL),
-    renv_pak_install = function(packages, ...) {
-      requested <<- packages
-      invisible(NULL)
-    }
-  )
-
-  quietly(hydrate(prompt = FALSE, report = FALSE))
-  expect_equal(requested, "bread")
+  writeLines("library(pak)", con = "script.R")
+  expect_false(quietly(status())$synchronized)
 
 })
