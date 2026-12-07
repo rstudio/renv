@@ -1,5 +1,30 @@
 # renv (development version)
 
+* Fixed several issues where `renv::restore(strict = TRUE)` could install a
+  package from somewhere other than the repository recorded for it: from
+  another configured repository, from Posit Package Manager, or from the
+  package's sources on a Git host, when the recorded repository was
+  unavailable or did not have the recorded version. This also holds when
+  `packages` is used, when a failed package is retried, and when a newer
+  version of a package is chosen to satisfy a dependency.
+  (#2548, #2550, #2551)
+
+* `renv::status()` now says how to install the packages a project uses but
+  does not have installed: with `renv::restore()` for packages recorded in the
+  lockfile, and with `renv::install()` followed by `renv::snapshot()` for
+  packages that are not. (#2201)
+
+* On macOS, `renv::install(type = "binary")` and `renv::update(type = "binary")`
+  now fail early when the build of R only supports source packages. The error
+  suggests using `type = "source"`. (#1945)
+
+* Clarified that `renv::restore(strict = TRUE)` restricts repository lookups
+  and can still restore packages from the cache or cellar. (#2524)
+
+* `renv::restore()` now preserves ports and colons in package archive URLs
+  recorded as `url::` references. These references also support `file://` URLs.
+  (#2542)
+
 * Fixed an issue where a package installed from the URL of a package archive
   could be linked from the package cache when the same version was later
   requested from a package repository. The package was then recorded in the
@@ -133,11 +158,12 @@
   that could not be found.
 
 * Fixed an issue on macOS and Windows where installing a package could fail
-  with "worker failed to start" after a minute's wait, and downloads could
-  pause for 30 seconds. renv talks to the R processes it starts over a port
-  chosen at random, and could choose one that another program was already
-  listening on at `127.0.0.1`, such as a local proxy or an IDE; those
-  processes then connected to that program instead of to renv.
+  with "worker failed to start" after a minute's wait. renv talks to the R
+  processes it starts over a port chosen at random, and could choose one that
+  another program was already listening on at `127.0.0.1`, such as a local
+  proxy or an IDE; those processes then connected to that program instead of
+  to renv. On macOS, renv no longer chooses such a port, which also avoids a
+  30 second pause in downloads.
 
 * Fixed an issue where a time limit set with `setTimeLimit()` could be lost
   while renv waited for a lock held by another R session, so that the wait

@@ -69,6 +69,25 @@ jobs:
           cran: ${{ matrix.config.cran }}
           use-public-rspm: true
 
+      # testthat runs two test processes unless told otherwise, and the
+      # runners have three or four processors
+      - name: Run tests on every processor
+        run: |
+          line <- sprintf("TESTTHAT_CPUS=%i", parallel::detectCores())
+          cat(line, file = Sys.getenv("GITHUB_ENV"), sep = "\n", append = TRUE)
+        shell: Rscript {0}
+
+      # the tests do nearly all of their work in the temporary directory,
+      # and the C: drive of GitHub's Windows runners is much slower than D:
+      - name: Use a temporary directory on drive D (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          if (Test-Path 'D:\') {
+            New-Item -ItemType Directory -Force -Path 'D:\Temp' | Out-Null
+            Add-Content -Path $env:GITHUB_ENV -Value 'TMPDIR=D:\Temp'
+          }
+        shell: pwsh
+
       # setup-r-dependencies never caches pak, and CRAN has no Windows ARM
       # binaries, so pak (one of renv's Suggests) would be built from source
       # on every run. That build downloads a file from GitHub, which often

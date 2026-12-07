@@ -188,9 +188,10 @@ renv_retrieve_impl_one <- function(package) {
     source %in% c("repository", "bioconductor") &&
     is.null(record$Version)
 
+  # a strict record takes the latest version in the repository it names
   if (uselatest) {
     record <- withCallingHandlers(
-      renv_available_packages_latest(package),
+      renv_restore_strict_latest(package, record),
       error = function(err) stopf("package '%s' is not available", package)
     )
   }
@@ -1096,6 +1097,12 @@ renv_retrieve_repos <- function(record) {
     pkgtype %in% c("both", "binary") ||
     grepl("binary", pkgtype, fixed = TRUE)
 
+  # a strict record is only retrieved from the repository it names. the
+  # repository methods below look only there; P3M and the git hosts a
+  # package's sources could be fetched from are other places
+  # https://github.com/rstudio/renv/issues/2551
+  strict <- renv_restore_strict_repository(record)
+
   # collect list of 'methods' for retrieval
   methods <- stack(mode = "list")
 
@@ -1115,7 +1122,7 @@ renv_retrieve_repos <- function(record) {
     methods$push(renv_retrieve_repos_binary_fallback)
 
     # if p3m is enabled, check those binaries as well
-    if (renv_p3m_enabled())
+    if (renv_p3m_enabled() && is.null(strict))
       methods$push(renv_retrieve_repos_p3m)
 
   }
@@ -1132,7 +1139,7 @@ renv_retrieve_repos <- function(record) {
     # if this is a package from r-universe, try restoring from github
     # (currently inferred from presence for RemoteUrl field)
     unifields <- c("RemoteUrl", "RemoteSha")
-    if (all(unifields %in% names(record)))
+    if (is.null(strict) && all(unifields %in% names(record)))
       methods$push(renv_retrieve_git)
     else
       methods$push(renv_retrieve_repos_archive)
@@ -1142,7 +1149,7 @@ renv_retrieve_repos <- function(record) {
     # the package was built from
     # https://github.com/rstudio/renv/issues/2370
     biocfields <- c("git_url", "git_last_commit")
-    if (all(biocfields %in% names(record)))
+    if (is.null(strict) && all(biocfields %in% names(record)))
       methods$push(renv_retrieve_bioconductor_git)
 
   }
@@ -1304,7 +1311,8 @@ renv_retrieve_repos_binary <- function(record) {
 
 renv_retrieve_repos_binary_fallback <- function(record) {
 
-  for (repo in getOption("repos")) {
+  repos <- renv_restore_strict_repository(record) %||% getOption("repos")
+  for (repo in repos) {
     if (renv_nexus_enabled(repo)) {
       repourl <- contrib.url(repo, type = "binary")
       status <- catch(renv_retrieve_repos_impl(record, "binary", repo = repourl, defer = TRUE))
@@ -1323,7 +1331,8 @@ renv_retrieve_repos_source <- function(record) {
 
 renv_retrieve_repos_source_fallback <- function(record, repo) {
 
-  for (repo in getOption("repos")) {
+  repos <- renv_restore_strict_repository(record) %||% getOption("repos")
+  for (repo in repos) {
     if (renv_nexus_enabled(repo)) {
       repourl <- contrib.url(repo, type = "source")
       status <- catch(renv_retrieve_repos_impl(record, "source", repo = repourl, defer = TRUE))
@@ -1336,24 +1345,35 @@ renv_retrieve_repos_source_fallback <- function(record, repo) {
 
 }
 
+# the repositories whose archives may have this record, in the order to try
+renv_retrieve_repos_archive_repos <- function(record) {
+
+  # a strict record's archive is the one in the repository it names
+  strict <- renv_restore_strict_repository(record)
+  if (!is.null(strict))
+    return(strict)
+
+  # otherwise, the recorded repository is tried first
+  repos <- getOption("repos")
+  repository <- record[["Repository"]]
+  if (!is.character(repository))
+    return(repos)
+
+  if (grepl("://", repository, fixed = TRUE))
+    return(c(repository, repos))
+
+  # 'repos' may have no names at all
+  matches <- names(repos) %in% repository
+  if (!any(matches))
+    return(repos)
+
+  c(repos[matches], repos[!matches])
+
+}
+
 renv_retrieve_repos_archive <- function(record) {
 
-  # get the current repositories
-  repos <- getOption("repos")
-
-  # if this record has a repository recorded, use or prefer it;
-  # in strict mode with a URL-valued Repository, use only that repository
-  repository <- record[["Repository"]]
-  strict <- renv_restore_state(key = "strict") %||% FALSE
-  if (is.character(repository)) {
-    names(repository) <- names(repository) %||% repository
-    if (grepl("://", repository, fixed = TRUE)) {
-      repos <- when(strict, repository, c(repository, repos))
-    } else if (!strict && repository %in% names(repos)) {
-      matches <- names(repos) == repository
-      repos <- c(repos[matches], repos[!matches])
-    }
-  }
+  repos <- renv_retrieve_repos_archive_repos(record)
 
   for (repo in repos) {
 
@@ -1477,11 +1497,8 @@ renv_retrieve_repos_impl <- function(record,
   # if we weren't provided a repository for this package, try to find it
   if (is.null(repo)) {
 
-    # in strict mode with a URL-valued Repository, search only that repository
-    repository <- record[["Repository"]]
-    strict <- renv_restore_state(key = "strict") %||% FALSE
-    repos <- if (strict && is.character(repository) && grepl("://", repository, fixed = TRUE))
-      renv_repos_baseurl(repository)
+    # a strict record is only looked for in the repository it names
+    repos <- renv_restore_strict_repository(record)
 
     entry <- catch(
       renv_available_packages_entry(
@@ -1489,7 +1506,7 @@ renv_retrieve_repos_impl <- function(record,
         type    = type,
         filter  = version,
         repos   = repos,
-        prefer  = record[["Repository"]]
+        prefer  = if (is.null(repos)) record[["Repository"]]
       )
     )
 

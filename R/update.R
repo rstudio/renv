@@ -328,6 +328,7 @@ update <- function(packages = NULL,
   renv_consent_check()
   renv_scope_error_handler()
   renv_dots_check(...)
+  renv_install_preamble(type = type)
 
   project <- renv_project_resolve(project)
   renv_project_lock(project = project)

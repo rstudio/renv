@@ -1534,3 +1534,127 @@ test_that("Path entries shape the download URL but not the file name", {
   expect_true(file.exists(result[["pathpkg"]]))
 
 })
+
+test_that("strict retrieval doesn't ask P3M for a record that names its repository", {
+
+  # no repository has the package, so that every method is tried
+  renv_tests_scope(isolated = TRUE)
+  renv_scope_options(pkgType = "both", repos = character())
+
+  asked <- character()
+  local_mocked_bindings(
+    renv_p3m_enabled = function(type = NULL) TRUE,
+    renv_retrieve_repos_p3m = function(record) {
+      asked <<- c(asked, record$Package)
+      FALSE
+    }
+  )
+
+  record <- list(
+    Package    = "bread",
+    Version    = "1.0.0",
+    Source     = "Repository",
+    Repository = "file:///nonexistent/repo"
+  )
+
+  # https://github.com/rstudio/renv/issues/2551
+  local({
+    renv_scope_restore(project = getwd(), strict = TRUE)
+    capture.output(status <- catch(renv_retrieve_repos(record)))
+    expect_s3_class(status, "error")
+    expect_identical(asked, character())
+  })
+
+  # without strict, P3M is asked
+  capture.output(status <- catch(renv_retrieve_repos(record)))
+  expect_s3_class(status, "error")
+  expect_identical(asked, "bread")
+
+})
+
+test_that("archives are looked for in the recorded repository first", {
+
+  record <- list(Package = "bread", Version = "1.0.0", Repository = "B")
+
+  renv_scope_options(repos = c(A = "https://a.example.com", B = "https://b.example.com"))
+  expect_identical(
+    renv_retrieve_repos_archive_repos(record),
+    c(B = "https://b.example.com", A = "https://a.example.com")
+  )
+
+  # the repositories may have other names, or none
+  record$Repository <- "CRAN"
+  expect_identical(renv_retrieve_repos_archive_repos(record), getOption("repos"))
+
+  renv_scope_options(repos = "https://a.example.com")
+  expect_identical(renv_retrieve_repos_archive_repos(record), "https://a.example.com")
+
+  record$Repository <- "https://c.example.com"
+  expect_identical(
+    renv_retrieve_repos_archive_repos(record),
+    c("https://c.example.com", "https://a.example.com")
+  )
+
+  local({
+    renv_scope_restore(project = getwd(), strict = TRUE)
+    expect_identical(renv_retrieve_repos_archive_repos(record), "https://c.example.com")
+  })
+
+})
+
+test_that("strict retrieval doesn't leave the repository a record names", {
+
+  # no repository has the package, so that every method is tried
+  renv_tests_scope(isolated = TRUE)
+  renv_scope_options(
+    pkgType            = "both",
+    repos              = c(NEXUS = "https://nexus.example.com/repository/cran"),
+    renv.nexus.enabled = TRUE
+  )
+
+  asked <- character()
+  local_mocked_bindings(
+    renv_p3m_enabled = function(type = NULL) FALSE,
+    renv_retrieve_git = function(record) {
+      asked <<- c(asked, "git")
+      FALSE
+    },
+    renv_retrieve_bioconductor_git = function(record) {
+      asked <<- c(asked, "bioconductor")
+      FALSE
+    },
+    renv_retrieve_repos_impl = function(record, type = NULL, name = NULL, repo = NULL, defer = FALSE) {
+      asked <<- c(asked, repo)
+      stop("not available")
+    }
+  )
+
+  # a record like the ones r-universe and Bioconductor produce
+  record <- list(
+    Package         = "bread",
+    Version         = "1.0.0",
+    Source          = "Repository",
+    Repository      = "file:///nonexistent/repo",
+    RemoteUrl       = "https://github.com/example/bread",
+    RemoteSha       = "0123456789abcdef0123456789abcdef01234567",
+    git_url         = "https://git.bioconductor.org/packages/bread",
+    git_last_commit = "0123456"
+  )
+
+  local({
+    renv_scope_restore(project = getwd(), strict = TRUE)
+    capture.output(status <- catch(renv_retrieve_repos(record)))
+    expect_s3_class(status, "error")
+    expect_false(any(c("git", "bioconductor") %in% asked))
+    expect_false(any(grepl("nexus.example.com", asked, fixed = TRUE)))
+    expect_true(any(grepl("nonexistent/repo", asked, fixed = TRUE)))
+  })
+
+  # without strict, the other sources are tried
+  asked <- character()
+  capture.output(status <- catch(renv_retrieve_repos(record)))
+  expect_s3_class(status, "error")
+  expect_true(all(c("git", "bioconductor") %in% asked))
+  expect_true(any(grepl("nexus.example.com", asked, fixed = TRUE)))
+
+})

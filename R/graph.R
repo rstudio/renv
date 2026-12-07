@@ -131,8 +131,15 @@ renv_graph_init <- function(remotes,
     if (!source %in% c("repository", "bioconductor"))
       next
 
-    latest <- catch(renv_available_packages_latest(package))
+    # a strict record is upgraded within the repository it names. the latest
+    # version there may be older than the one recorded, and is then only
+    # worth taking if it satisfies the requirements
+    latest <- catch(renv_restore_strict_latest(package, desc))
     if (inherits(latest, "error"))
+      next
+
+    newer <- renv_version_gt(latest$Version, version)
+    if (!newer && !renv_graph_compatible(latest$Version, reqs))
       next
 
     # the package now comes from the repositories at the latest version, so a
@@ -350,12 +357,10 @@ renv_graph_description_repository <- function(record, cache = FALSE) {
   type <- the$install_pkg_type %||% "source"
 
   # try available packages entry (returns full fields including Imports, Depends);
-  # we need these fields for dependency graph resolution;
-  # in strict mode with a URL-valued Repository, search only that repository
-  repository <- record[["Repository"]]
-  strict <- renv_restore_state(key = "strict") %||% FALSE
-  repos <- if (strict && is.character(repository) && grepl("://", repository, fixed = TRUE))
-    renv_repos_baseurl(repository)
+  # we need these fields for dependency graph resolution.
+  # a strict record is only looked for in the repository it names, here and
+  # in the repository lookups below
+  repos <- renv_restore_strict_repository(record)
 
   entry <- catch(
     renv_available_packages_entry(
@@ -363,7 +368,7 @@ renv_graph_description_repository <- function(record, cache = FALSE) {
       type    = type,
       filter  = version,
       repos   = repos,
-      prefer  = record[["Repository"]]
+      prefer  = if (is.null(repos)) record[["Repository"]]
     )
   )
 
@@ -385,7 +390,19 @@ renv_graph_description_repository <- function(record, cache = FALSE) {
   # NOTE: renv_available_packages_latest only returns limited fields
   # (Package, Version, etc.) -- no Depends/Imports/LinkingTo, so these
   # records are supplemented from their package DESCRIPTION below
-  latest <- catch(renv_available_packages_latest(package, type = type))
+  #
+  # for a strict record, crandb and P3M are left out as well: each names a
+  # version without knowing whether the recorded repository has it
+  # https://github.com/rstudio/renv/issues/2548
+  latest <- catch(
+    renv_available_packages_latest(
+      package = package,
+      type    = type,
+      repos   = repos,
+      crandb  = is.null(repos),
+      p3m     = is.null(repos)
+    )
+  )
 
   # with no version requested, the cellar's newest version is used unless a
   # repository has one at least as new. that version may be a binary, which
@@ -476,13 +493,29 @@ renv_graph_description_repository <- function(record, cache = FALSE) {
   # the latest entry's full fields with the requested version substituted. this
   # may report stale dependency constraints if they changed between versions,
   # so warn that the resolved dependencies may be inaccurate.
+  #
+  # the entry of a strict record comes from the repository it names. an entry
+  # from another repository would carry that repository's URL
+  # https://github.com/rstudio/renv/issues/2550
   if (!is.null(version) && !inherits(latest, "error")) {
-    full <- catch(renv_available_packages_entry(package, type = type))
+
+    full <- catch(
+      renv_available_packages_entry(
+        package = package,
+        type    = type,
+        repos   = repos
+      )
+    )
+
     if (!inherits(full, "error")) {
       fmt <- "could not resolve dependencies for %s %s; using dependencies from the latest version (%s) instead"
       warningf(fmt, package, version, full$Version)
       desc <- as.list(full)
       desc$Version <- version
+
+      # 'File' names the archive of the latest version, not the requested one
+      desc$File <- NULL
+
       return(desc)
     }
   }
@@ -629,20 +662,8 @@ renv_graph_description_archive <- function(record) {
   # resolve the source tarball name for this specific package + version
   name <- renv_retrieve_repos_archive_name(record, type = "source")
 
-  # determine the repositories to search; prefer a recorded Repository,
-  # mirroring renv_retrieve_repos_archive() so we look where retrieve will
-  repos <- getOption("repos")
-  repository <- record[["Repository"]]
-  strict <- renv_restore_state(key = "strict") %||% FALSE
-  if (is.character(repository)) {
-    names(repository) <- names(repository) %||% repository
-    if (grepl("://", repository, fixed = TRUE)) {
-      repos <- when(strict, repository, c(repository, repos))
-    } else if (!strict && repository %in% names(repos)) {
-      matches <- names(repos) == repository
-      repos <- c(repos[matches], repos[!matches])
-    }
-  }
+  # look where retrieval will look for the archive
+  repos <- renv_retrieve_repos_archive_repos(record)
 
   # download to the shared sources path, under the name the later retrieve of
   # this same record will look for, so it reuses the tarball rather than
@@ -1072,7 +1093,12 @@ renv_graph_pinned_record <- function(package, records, pinned = character()) {
 
   # explicit records from the caller, e.g. lockfile records or 'pkg@version'
   record <- records[[package]]
-  !is.null(record) && !is.function(record) && !is.null(record$Version)
+  if (is.null(record) || is.function(record))
+    return(FALSE)
+
+  # a strict record without a version, as in a retried restore, is still
+  # pinned to the repository it names
+  !is.null(record$Version) || !is.null(renv_restore_strict_repository(record))
 
 }
 
@@ -1449,19 +1475,29 @@ renv_graph_url_repository <- function(desc) {
   # NeedsCompilation checks, and toolchain availability
   #
   # include custom repository URL (if any) so packages only
-  # available on non-standard repositories can be found;
-  # in strict mode, use only the recorded URL
+  # available on non-standard repositories can be found.
+  #
+  # a strict record is only looked for in the repository it names. P3M and
+  # crandb are not that repository, so neither is asked
+  # https://github.com/rstudio/renv/issues/2551
+  pinned <- renv_restore_strict_repository(desc)
   repository <- desc[["Repository"]]
-  strict <- renv_restore_state(key = "strict") %||% FALSE
-  repos <- if (is.character(repository) && grepl("://", repository, fixed = TRUE)) {
+  repos <- pinned %||% if (is.character(repository) && grepl("://", repository, fixed = TRUE)) {
     baseurl <- renv_repos_baseurl(repository)
     current <- getOption("repos")
     matches <- any(renv_repos_matches(baseurl, current))
-    augmented <- when(matches, current, c(baseurl, current))
-    when(strict, baseurl, augmented)
+    when(matches, current, c(baseurl, current))
   }
 
-  record <- catch(renv_available_packages_latest(package, repos = repos))
+  record <- catch(
+    renv_available_packages_latest(
+      package = package,
+      repos   = repos,
+      crandb  = is.null(pinned),
+      p3m     = is.null(pinned)
+    )
+  )
+
   if (inherits(record, "error"))
     return(NULL)
 
@@ -1484,13 +1520,16 @@ renv_graph_url_repository <- function(desc) {
   else
     tagtype
 
+  # a strict record's version is only looked for in the repository it names
+  # https://github.com/rstudio/renv/issues/2550
   for (type in types) {
 
     entry <- catch(renv_available_packages_entry(
       package = package,
       type    = type,
+      repos   = pinned,
       filter  = version,
-      prefer  = desc[["Repository"]]
+      prefer  = if (is.null(pinned)) desc[["Repository"]]
     ))
 
     if (!inherits(entry, "error")) {
@@ -1540,8 +1579,8 @@ renv_graph_url_repository_p3m <- function(desc) {
   if (!renv_p3m_enabled(the$install_pkg_type))
     return(NULL)
 
-  # in strict mode, records naming a repository are only retrieved from it
-  if (renv_graph_url_repository_strict(desc))
+  # a strict record is only retrieved from the repository it names
+  if (!is.null(renv_restore_strict_repository(desc)))
     return(NULL)
 
   # a failure to refresh or read the P3M database shouldn't abort
@@ -1564,13 +1603,6 @@ renv_graph_url_repository_p3m <- function(desc) {
     reponame = "P3M"
   )
 
-}
-
-# is this record restricted to the repository it names? see restore(strict = TRUE)
-renv_graph_url_repository_strict <- function(desc) {
-  repository <- desc[["Repository"]]
-  strict <- renv_restore_state(key = "strict") %||% FALSE
-  strict && is.character(repository) && grepl("://", repository, fixed = TRUE)
 }
 
 # the package types to search, in preference order, when the record we're

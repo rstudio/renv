@@ -398,7 +398,8 @@ renv_available_packages_latest_repos_impl <- function(package, type, repos) {
 renv_available_packages_latest <- function(package,
                                            type = NULL,
                                            repos = NULL,
-                                           crandb = TRUE)
+                                           crandb = TRUE,
+                                           p3m = TRUE)
 {
   # the sources consulted for this lookup, in strict precedence order: the
   # first one to name a version wins, and the configured repositories always
@@ -424,9 +425,12 @@ renv_available_packages_latest <- function(package,
   # the repositories being asked about. that is useful when looking for a
   # version to install, but not when asking whether those repositories provide
   # a package; callers asking the latter must pass 'crandb = FALSE'
+  #
+  # P3M is not one of the repositories being asked about either. callers that
+  # may only use those repositories must pass 'p3m = FALSE'
   methods <- list(
     renv_available_packages_latest_repos,
-    if (renv_p3m_enabled(type))
+    if (p3m && renv_p3m_enabled(type))
       renv_available_packages_latest_p3m,
     if (crandb)
       renv_available_packages_latest_crandb,
