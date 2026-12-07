@@ -2,6 +2,17 @@
 
 ## renv (development version)
 
+- [`renv::status()`](https://rstudio.github.io/renv/dev/reference/status.md)
+  now says how to install the packages a project uses but does not have
+  installed: with
+  [`renv::restore()`](https://rstudio.github.io/renv/dev/reference/restore.md)
+  for packages recorded in the lockfile, and with
+  [`renv::install()`](https://rstudio.github.io/renv/dev/reference/install.md)
+  followed by
+  [`renv::snapshot()`](https://rstudio.github.io/renv/dev/reference/snapshot.md)
+  for packages that are not.
+  ([\#2201](https://github.com/rstudio/renv/issues/2201))
+
 - On macOS, `renv::install(type = "binary")` and
   `renv::update(type = "binary")` now fail early when the build of R
   only supports source packages. The error suggests using
