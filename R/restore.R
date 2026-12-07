@@ -49,11 +49,12 @@ the$restore_state <- NULL
 #'  request will be ignored.
 #'
 #' @param strict Boolean; when `TRUE`, packages whose lockfile records contain
-#'   a repository URL in the `Repository` field will only be retrieved from
-#'   that exact repository. If the recorded repository is unavailable, the
-#'   restore will fail rather than falling back to other configured
-#'   repositories. This can be useful when you need to ensure that packages
-#'   are installed from a specific source (e.g. an internal package repository).
+#'   a repository URL in the `Repository` field are only retrieved from that
+#'   repository. If it is unavailable, the restore fails rather than falling
+#'   back to other configured repositories. A matching copy of the package in
+#'   the package cache or the package cellar is still used. This option has no
+#'   effect when pak is used to install packages (the `pak.enabled`
+#'   configuration option).
 #'
 #' @param retry Whether to retry packages that fail to install by attempting to
 #'   install the latest available versions instead. This is helpful when

@@ -489,6 +489,31 @@ test_that("restore(strict = TRUE) uses only the recorded repository URL", {
 
 })
 
+test_that("restore(strict = TRUE) can use a package from the cellar", {
+
+  project <- renv_tests_scope("bread", isolated = TRUE)
+  init()
+
+  lockfile <- renv_lockfile_read("renv.lock")
+  lockfile$Packages$bread$Repository <- "file:///nonexistent/repo"
+  remove("bread")
+
+  cellar <- renv_paths_renv("cellar", project = project)
+  ensure_directory(cellar)
+  archive <- file.path(renv_tests_repopath(), "src/contrib/bread_1.0.0.tar.gz")
+  expect_true(file.copy(archive, to = cellar))
+
+  # restore() uses the repositories recorded in the lockfile, so clear
+  # those as well; otherwise the test repository can supply the package
+  lockfile$R$Repositories <- list()
+
+  renv_scope_options(repos = character(), renv.config.cache.enabled = FALSE)
+  records <- restore(lockfile = lockfile, strict = TRUE, retry = FALSE)
+  expect_identical(records$bread$Source, "Cellar")
+  expect_true(renv_package_installed("bread"))
+
+})
+
 test_that("restore(strict = FALSE) falls back when the recorded URL is bad", {
 
   renv_tests_scope("bread")
