@@ -514,6 +514,36 @@ test_that("restore(strict = TRUE) can use a package from the cellar", {
 
 })
 
+test_that("restore(strict = TRUE) does not fall back to the lockfile's repositories", {
+
+  project <- renv_tests_scope("bread", isolated = TRUE)
+  init()
+
+  # the lockfile's repositories have the recorded version of bread
+  lockfile <- renv_lockfile_read("renv.lock")
+  expect_true(length(lockfile$R$Repositories) > 0L)
+
+  lockfile$Packages$bread$Repository <- "file:///nonexistent/repo"
+  remove("bread")
+
+  # https://github.com/rstudio/renv/issues/2548
+  renv_scope_options(renv.config.cache.enabled = FALSE)
+  expect_error(restore(lockfile = lockfile, strict = TRUE, retry = FALSE))
+  expect_false(renv_package_installed("bread"))
+
+  # crandb naming the recorded version as the newest doesn't change that
+  renv_scope_options(renv.config.crandb.enabled = TRUE)
+  local_mocked_bindings(
+    renv_available_packages_crandb_query = function(package) {
+      list(versions = list("1.0.0" = list(Package = package, Version = "1.0.0")))
+    }
+  )
+
+  expect_error(restore(lockfile = lockfile, strict = TRUE, retry = FALSE))
+  expect_false(renv_package_installed("bread"))
+
+})
+
 test_that("restore(strict = FALSE) falls back when the recorded URL is bad", {
 
   renv_tests_scope("bread")
