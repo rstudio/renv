@@ -600,7 +600,7 @@ test_that("renv_pak_init() falls back to the latest pak if the recorded version 
   fallback <- FALSE
   local_mocked_bindings(
     install               = function(...) stop("simulated installation failure"),
-    renv_pak_available    = function() FALSE,
+    renv_pak_available    = function(...) FALSE,
     renv_pak_stream       = function() "stable",
     renv_pak_init_impl    = function(...) fallback <<- TRUE,
     renv_namespace_load   = function(...) invisible(NULL),

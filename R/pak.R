@@ -105,15 +105,13 @@ renv_pak_init_record <- function(record, force = FALSE, project = NULL) {
   if (!force && renv_pak_record_installed(record))
     return(invisible(NULL))
 
-  # the pak in use now is the one to fall back to if the recorded one can't
-  # be installed. it may have been loaded from a library which isn't on the
-  # library paths, so remember where it came from
-  usable <- !force && renv_pak_available()
+  # if another version of pak is already loaded, try to unload it, so that
+  # the version we're about to install can be loaded in its place. it may
+  # have been loaded from a library which isn't on the library paths, so
+  # remember where it came from
   origin <- if (isNamespaceLoaded("pak"))
     dirname(renv_namespace_path("pak"))
 
-  # if another version of pak is already loaded, try to unload it, so that
-  # the version we're about to install can be loaded in its place
   if (!is.null(origin))
     catch(renv_namespace_unload("pak"))
 
@@ -140,13 +138,17 @@ renv_pak_init_record <- function(record, force = FALSE, project = NULL) {
   if (inherits(status, "error")) {
     fmt <- "- Failed to install pak %s as recorded in the lockfile (%s)."
     caution(fmt, record[["Version"]], conditionMessage(status))
-    if (usable) {
-      caution("- Falling back to the installed version of pak.")
-      if (!is.null(origin))
-        loadNamespace("pak", lib.loc = origin)
-    } else {
+
+    # without a pak in the library paths, the pak that was loaded is the
+    # installed one, if it's one renv can use
+    if (!force && !renv_pak_available() && renv_pak_available(origin))
+      loadNamespace("pak", lib.loc = origin)
+
+    if (force || !renv_pak_available()) {
       caution("- Falling back to the latest available version of pak.")
       renv_pak_init_impl(renv_pak_stream(), project)
+    } else {
+      caution("- Falling back to the installed version of pak.")
     }
   }
 
@@ -175,9 +177,9 @@ renv_pak_stream <- function() {
 
 }
 
-renv_pak_available <- function() {
+renv_pak_available <- function(lib.loc = NULL) {
   tryCatch(
-    packageVersion("pak") >= the$pak_minver,
+    packageVersion("pak", lib.loc = lib.loc) >= the$pak_minver,
     error = function(e) FALSE
   )
 }
