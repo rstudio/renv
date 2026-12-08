@@ -277,6 +277,63 @@ test_that("restore() translates gitlab remotes for pak (#2180)", {
 
 })
 
+test_that("restore() describes a package pak installed as the lockfile does (#2566)", {
+
+  skip_on_cran()
+  skip_on_windows()
+  skip_if_not_installed("pak")
+  pak <- renv_namespace_load("pak")
+  renv_scope_options(renv.config.pak.enabled = TRUE)
+  renv_scope_options(renv.config.cache.enabled = FALSE)
+  renv_tests_scope()
+
+  # as recorded after pak::pkg_install("kevinushey/skeleton")
+  record <- list(
+    Package        = "skeleton",
+    Version        = "1.0.1",
+    Source         = "GitHub",
+    RemoteType     = "github",
+    RemoteHost     = "api.github.com",
+    RemoteUsername = "kevinushey",
+    RemoteRepo     = "skeleton",
+    RemotePkgRef   = "kevinushey/skeleton",
+    RemoteSha      = "62dd94955465c543469ec168b52e08d9e19124b2"
+  )
+
+  # pak describes what it installs by the remote it was given
+  path <- file.path(renv_libpaths_active(), "skeleton")
+  local_mocked_bindings(
+    .package = "pak",
+    pkg_install = function(pkg, ...) {
+
+      installed <- record
+      installed$Source <- NULL
+      installed$RemotePkgRef <- unname(pkg)
+      installed$RemoteRef <- record$RemoteSha
+
+      ensure_directory(path)
+      renv_dcf_write(installed, file = file.path(path, "DESCRIPTION"))
+      invisible(data.frame(package = "skeleton", type = "github"))
+
+    }
+  )
+
+  renv_pak_restore(list(Packages = list(skeleton = record)))
+
+  installed <- renv_snapshot_description(path = path)
+  expect_equal(installed$RemoteSha, record$RemoteSha)
+  expect_equal(installed$RemotePkgRef, record$RemotePkgRef)
+  expect_null(renv_lockfile_diff_record(installed, record))
+
+  # the same goes for a package asked for by its record, as repair() does
+  local_mocked_bindings(renv_pak_init = function(...) invisible(NULL))
+  quietly(install(list(record)))
+
+  installed <- renv_snapshot_description(path = path)
+  expect_null(renv_lockfile_diff_record(installed, record))
+
+})
+
 test_that("install() does not upgrade transitively-pulled recommended packages (#2329)", {
 
   skip_on_cran()
