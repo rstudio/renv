@@ -975,11 +975,18 @@ renv_retrieve_cellar_find <- function(record, project = NULL) {
   parsed <- renv_package_filename_filter(parsed)
   parsed <- parsed[parsed$Package == package & parsed$Version == version, ]
 
-  # prefer binaries over sources; order() is stable, so earlier
-  # directories still win among candidates of the same type
-  if (nrow(parsed)) {
-    types <- map_chr(parsed$Path, renv_package_type, quiet = TRUE)
-    idx <- order(types != "binary")[[1L]]
+  # require binaries on builds with a binary type when explicitly requested.
+  # earlier directories still win among candidates of the same type
+  types <- map_chr(parsed$Path, renv_package_type, quiet = TRUE)
+  strict <- !identical(.Platform$pkgType, "source") &&
+    grepl("\\bbinary\\b", the$install_pkg_type %||% "")
+  candidates <- if (strict)
+    which(types == "binary")
+  else
+    order(types != "binary")
+
+  if (length(candidates)) {
+    idx <- candidates[[1L]]
     return(named(parsed$Path[[idx]], types[[idx]]))
   }
 

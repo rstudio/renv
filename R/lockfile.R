@@ -194,11 +194,18 @@ renv_lockfile_create_impl <- function(project, type, libpaths, packages, exclude
   lockfile <- renv_lockfile_init(project)
 
   # compute the project's top-level package dependencies
-  packages <- packages %||% renv_snapshot_dependencies(
-    project = project,
-    type = type,
-    dev = dev
-  )
+  if (is.null(packages)) {
+
+    packages <- renv_snapshot_dependencies(
+      project = project,
+      type = type,
+      dev = dev
+    )
+
+    installed <- renv_package_installed("pak", lib.loc = libpaths)
+    packages <- union(packages, renv_pak_dependency(installed))
+
+  }
 
   # expand the recursive dependencies of these packages
   records <- renv_snapshot_packages(

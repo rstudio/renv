@@ -9,6 +9,14 @@
   Package Manager when the repositories have none, whose dependencies were
   previously left out. (#2520)
 
+* When pak integration is enabled (via the `renv.config.pak.enabled` option),
+  `renv::snapshot()` now records the installed version of `pak` in the
+  lockfile, as it does for `renv` itself. `renv::restore()` then installs and
+  uses that version of `pak` when possible. `renv::status()` reports a
+  project as out of sync until the installed version of `pak` is recorded.
+  Add `pak` to the `ignored.packages` project setting to keep it out of the
+  lockfile. (#2168)
+
 * Fixed several issues where `renv::restore(strict = TRUE)` could install a
   package from somewhere other than the repository recorded for it: from
   another configured repository, from Posit Package Manager, or from the
@@ -56,6 +64,11 @@
 * Fixed an issue where `renv::install()` did not install the dependencies
   of a package given as the URL of a package archive, so that the
   installation failed when one of them was not already installed. (#2526)
+
+* `renv::update()` now uses the same package type and source preferences as
+  `renv::install()` when selecting a version from the package cellar. On R
+  builds with a binary package type, both functions skip source archives in
+  the cellar when `type = "binary"`. (#2525)
 
 * renv now uses the package cache when pak is enabled (the `pak.enabled`
   configuration option). `renv::restore()` installs the packages it finds in

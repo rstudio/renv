@@ -363,3 +363,177 @@ test_that("binary packages in the cellar are found by install()", {
   expect_equal(renv_graph_description_cellar_find("skeleton")$Version, "1.0.1")
 
 })
+
+# https://github.com/rstudio/renv/issues/2525
+test_that("update() uses the same binary preference as install() in the cellar", {
+
+  skip_on_cran()
+  skip_if(identical(.Platform$pkgType, "source"), "binary packages are not used on this platform")
+  renv_tests_scope()
+
+  cellar <- renv_scope_tempfile("renv-cellar-2525-")
+  ensure_directory(cellar)
+  renv_scope_envvars(RENV_PATHS_CELLAR = cellar)
+  renv_scope_options(
+    repos = character(),
+    renv.config.cache.enabled = FALSE,
+    pkgType = "both",
+    install.packages.check.source = "no"
+  )
+
+  local({
+    renv_scope_wd(cellar)
+    library <- renv_scope_tempfile("renv-library-2525-")
+    ensure_directory(library)
+    srcpath <- renv_tests_path("local/skeleton/skeleton_1.0.0.tar.gz")
+    args <- c("CMD", "INSTALL", "--build", "-l", renv_shell_path(library), renv_shell_path(srcpath))
+    renv_system_exec(R(), args)
+  })
+  file.copy(renv_tests_path("local/skeleton/skeleton_1.0.1.tar.gz"), cellar)
+
+  install("skeleton")
+  expect_equal(renv_package_version("skeleton"), "1.0.0")
+
+  expect_true(update("skeleton", check = TRUE))
+
+  renv_scope_options(install.packages.check.source = "yes")
+  update("skeleton")
+  expect_equal(renv_package_version("skeleton"), "1.0.1")
+
+})
+
+test_that("explicit binary installs and updates skip source-only cellar packages", {
+
+  skip_on_cran()
+  skip_if(identical(.Platform$pkgType, "source"), "binary packages are not used on this platform")
+  renv_tests_scope()
+
+  cellar <- renv_scope_tempfile("renv-cellar-2525-")
+  ensure_directory(cellar)
+  renv_scope_envvars(RENV_PATHS_CELLAR = cellar)
+  renv_scope_options(
+    repos = character(),
+    renv.config.cache.enabled = FALSE,
+    renv.config.ppm.enabled = FALSE
+  )
+
+  file.copy(renv_tests_path("local/skeleton/skeleton_1.0.0.tar.gz"), cellar)
+  file.copy(renv_tests_path("local/skeleton/skeleton_1.0.1.tar.gz"), cellar)
+  install("skeleton@1.0.0", type = "source")
+
+  expect_true(update("skeleton", type = "binary", check = TRUE))
+
+  update("skeleton", type = "binary")
+  expect_equal(renv_package_version("skeleton"), "1.0.0")
+
+  expect_error(install("skeleton@1.0.1", type = "binary", rebuild = TRUE))
+  expect_equal(renv_package_version("skeleton"), "1.0.0")
+
+  install("skeleton@1.0.1", type = "source")
+  expect_equal(renv_package_version("skeleton"), "1.0.1")
+
+})
+
+test_that("an explicit binary cellar listing identifies tarballs by contents", {
+
+  skip_on_cran()
+  renv_tests_scope()
+
+  cellar <- renv_scope_tempfile("renv-cellar-2525-")
+  ensure_directory(cellar)
+  renv_scope_envvars(RENV_PATHS_CELLAR = cellar)
+  renv_scope_options(repos = character())
+  renv_scope_binding(the, "install_pkg_type", "binary")
+
+  # Use a binary type that shares its archive extension with source packages.
+  platform <- .Platform
+  platform$pkgType <- "linux.binary"
+  renv_scope_binding(baseenv(), ".Platform", platform)
+
+  library <- renv_scope_tempfile("renv-library-2525-")
+  ensure_directory(library)
+  srcpath <- renv_tests_path("local/skeleton/skeleton_1.0.0.tar.gz")
+  args <- c("CMD", "INSTALL", "-l", renv_shell_path(library), renv_shell_path(srcpath))
+  renv_system_exec(R(), args)
+
+  renv_scope_wd(library)
+  binary <- file.path(cellar, "skeleton_1.0.0.tar.gz")
+  tar(tarfile = binary, files = "skeleton", compression = "gzip")
+  expect_equal(renv_package_type(binary), "binary")
+
+  file.copy(renv_tests_path("local/skeleton/skeleton_1.0.1.tar.gz"), cellar)
+  listing <- renv_available_packages_cellar("binary")
+  expect_equal(listing$File, basename(binary))
+
+})
+
+test_that("an unreadable archive doesn't hide the binaries in the cellar", {
+
+  skip_on_cran()
+  skip_on_os("windows")
+  renv_tests_scope()
+
+  cellar <- renv_scope_tempfile("renv-cellar-2525-")
+  ensure_directory(cellar)
+  renv_scope_envvars(RENV_PATHS_CELLAR = cellar)
+
+  # Use a binary type that shares its archive extension with source packages.
+  platform <- .Platform
+  platform$pkgType <- "linux.binary"
+  renv_scope_binding(baseenv(), ".Platform", platform)
+
+  # the 'Meta' directory is what marks an archive as a binary package
+  root <- renv_scope_tempfile("renv-binary-2525-")
+  ensure_directory(file.path(root, "skeleton/Meta"))
+  writeLines("Package: skeleton", con = file.path(root, "skeleton/DESCRIPTION"))
+  saveRDS(list(), file = file.path(root, "skeleton/Meta/package.rds"))
+
+  renv_scope_wd(root)
+  binary <- file.path(cellar, "skeleton_1.0.0.tar.gz")
+  tar(tarfile = binary, files = "skeleton", compression = "gzip")
+  expect_equal(renv_package_type(binary), "binary")
+
+  dangling <- file.path(cellar, "dangling_1.0.0.tar.gz")
+  file.symlink(file.path(cellar, "missing.tar.gz"), dangling)
+  expect_error(renv_package_type(dangling, quiet = TRUE))
+
+  listing <- renv_available_packages_cellar("binary")
+  expect_equal(listing$File, basename(binary))
+
+})
+
+test_that("binary requests can use cellar sources on source-only platforms", {
+
+  skip_on_cran()
+  renv_tests_scope()
+
+  platform <- .Platform
+  platform$pkgType <- "source"
+  renv_scope_binding(baseenv(), ".Platform", platform)
+
+  # a source-only build of R on macOS rejects type = "binary" outright;
+  # this is about the builds that accept it (#2546)
+  local_mocked_bindings(renv_platform_macos = function() FALSE)
+
+  cellar <- renv_scope_tempfile("renv-cellar-2525-")
+  ensure_directory(cellar)
+  renv_scope_envvars(RENV_PATHS_CELLAR = cellar)
+  renv_scope_options(
+    repos = character(),
+    renv.config.cache.enabled = FALSE,
+    renv.config.ppm.enabled = FALSE
+  )
+
+  file.copy(renv_tests_path("local/skeleton/skeleton_1.0.0.tar.gz"), cellar)
+  file.copy(renv_tests_path("local/skeleton/skeleton_1.0.1.tar.gz"), cellar)
+
+  install("skeleton", type = "binary")
+  expect_equal(renv_package_version("skeleton"), "1.0.1")
+
+  install("skeleton@1.0.0", type = "binary", rebuild = TRUE)
+  expect_equal(renv_package_version("skeleton"), "1.0.0")
+
+  update("skeleton", type = "binary")
+  expect_equal(renv_package_version("skeleton"), "1.0.1")
+
+})
