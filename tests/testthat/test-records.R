@@ -292,14 +292,14 @@ test_that("pak is asked for the recorded commit, whatever its pkgref (#2566)", {
   expect_equal(remote, "kevinushey/skeleton")
 
   # pak records the API host it was configured with, which it can't be given;
-  # that host is only left out of a request for a commit
+  # that host is only left out for a record pak wrote
   record$RemoteHost <- "github.example.com/api/v3"
   remote <- renv_record_format_remote(record, pak = TRUE)
   expect_equal(remote, "kevinushey/skeleton@62dd94955465c543469ec168b52e08d9e19124b2")
 
   record$RemotePkgRef <- NULL
-  remote <- renv_record_format_remote(record, pak = TRUE, versioned = FALSE)
-  expect_equal(remote, "github@github.example.com/api/v3::kevinushey/skeleton@HEAD")
+  remote <- renv_record_format_remote(record, pak = TRUE)
+  expect_equal(remote, "github@github.example.com/api/v3::kevinushey/skeleton@62dd94955465c543469ec168b52e08d9e19124b2")
 
   # as recorded after pak::pkg_install("gitlab::https://gitlab.example.de/bioinf/testpackage")
   record <- list(
@@ -317,6 +317,12 @@ test_that("pak is asked for the recorded commit, whatever its pkgref (#2566)", {
 
   remote <- renv_record_format_remote(record, pak = TRUE)
   expect_equal(remote, "gitlab::https://gitlab.example.de/bioinf/testpackage@babda05db8146b37a552c77651e2cd084a05ce98")
+
+  # the host is recorded without the protocol the pkgref named
+  record$RemoteUrl <- "http://gitlab.example.de/bioinf/testpackage.git"
+  record$RemotePkgRef <- "gitlab::http://gitlab.example.de/bioinf/testpackage"
+  remote <- renv_record_format_remote(record, pak = TRUE)
+  expect_equal(remote, "gitlab::http://gitlab.example.de/bioinf/testpackage@babda05db8146b37a552c77651e2cd084a05ce98")
 
   # a URL remote is only described by its pkgref
   record <- list(

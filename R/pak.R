@@ -317,6 +317,7 @@ renv_pak_install <- function(packages,
   # 'gitlab@host::group/project') aren't understood by pak, so translate
   # those into pkgdepends' own syntax as well
   # https://github.com/rstudio/renv/issues/2180
+  records <- Filter(is.list, as.list(packages))
   specs <- map_chr(packages, function(package) {
     if (is.list(package))
       renv_record_format_remote(package, pak = TRUE)
@@ -403,6 +404,7 @@ renv_pak_install <- function(packages,
     rebuild  = rebuild
   )
 
+  renv_pak_augment(result, records)
   renv_pak_cache_synchronize(result, project = project)
   invisible(result)
 
@@ -472,7 +474,7 @@ renv_pak_restore <- function(lockfile,
     ask = prompt
   )
 
-  renv_pak_restore_augment(result, requests)
+  renv_pak_augment(result, requests)
   renv_pak_cache_synchronize(result, requests, project)
 
   # return installed records
@@ -480,9 +482,9 @@ renv_pak_restore <- function(lockfile,
 
 }
 
-# did pak install what the lockfile's 'record' describes? 'installed'
-# describes the package now in the library
-renv_pak_restore_matches <- function(record, installed) {
+# did pak install what 'record' describes? 'installed' describes the package
+# now in the library
+renv_pak_matches <- function(record, installed) {
   sha <- record$RemoteSha
   identical(record$Version, installed$Version) &&
     (is.null(sha) || identical(sha, installed$RemoteSha))
@@ -490,16 +492,17 @@ renv_pak_restore_matches <- function(record, installed) {
 
 # pak describes a package it installs by the remote it was given, which names
 # the recorded commit rather than what was first asked for (e.g. a branch).
-# describe such packages as their lockfile 'records' do, as renv does for the
-# packages it installs itself; otherwise the library would differ from the
-# lockfile it was just restored from, and a later update would stay on that
-# commit. 'result' is the value returned by pak
+# describe such packages as their 'records' do, as renv does for the packages
+# it installs itself; otherwise the library would differ from the lockfile it
+# was just restored from, and a later update would stay on that commit.
+# 'result' is the value returned by pak
 # https://github.com/rstudio/renv/issues/2566
-renv_pak_restore_augment <- function(result, records) {
+renv_pak_augment <- function(result, records) {
 
   library <- renv_libpaths_active()
 
-  # skip the packages pak found in the library and left alone
+  # skip the packages pak found in the library and left alone; those may be
+  # links into the cache, whose entries are shared with other projects
   packages <- result$package[!result$type %in% "installed"]
 
   for (package in intersect(packages, names(records))) {
@@ -508,9 +511,11 @@ renv_pak_restore_augment <- function(result, records) {
     if (is.null(record$RemoteSha) || renv_record_cranlike(record))
       next
 
+    # read the DESCRIPTION file itself: a snapshot of the package would leave
+    # its hash cached, from fields which are about to change
     path <- file.path(library, package)
-    installed <- renv_snapshot_description(path = path)
-    if (!renv_pak_restore_matches(record, installed))
+    installed <- renv_description_read(path)
+    if (!renv_pak_matches(record, installed))
       next
 
     # replace pak's remote fields outright; renv_package_augment() would keep
@@ -629,7 +634,7 @@ renv_pak_cache_synchronize <- function(result, records = NULL, project = NULL) {
     # record describes, or other projects would get the wrong package
     installed <- renv_snapshot_description(path = path)
     record <- records[[package]]
-    if (!renv_pak_restore_matches(record, installed))
+    if (!renv_pak_matches(record, installed))
       record <- installed
 
     renv_cache_synchronize(record, linkable = linkable)
