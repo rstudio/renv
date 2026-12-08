@@ -2,6 +2,19 @@
 
 ## renv (development version)
 
+- Fixed an issue where
+  [`renv::restore()`](https://rstudio.github.io/renv/dev/reference/restore.md),
+  with pak integration enabled, could install the latest commit of a
+  package from GitHub or GitLab rather than the commit recorded in the
+  lockfile. This happened for packages that had been installed with pak
+  without naming a commit, for example with
+  `pak::pkg_install("user/repo")`. A package restored from a commit with
+  pak is now also described in the library as the lockfile describes it,
+  so that
+  [`renv::status()`](https://rstudio.github.io/renv/dev/reference/status.md)
+  no longer reports it as out of sync.
+  ([\#2566](https://github.com/rstudio/renv/issues/2566))
+
 - The “Installing packages” vignette now describes how to set up a
   project’s repositories so that binary packages are installed on
   Windows, macOS and Linux alike. See
