@@ -1,5 +1,9 @@
 # renv (development version)
 
+* The "Installing packages" vignette now describes how to set up a project's
+  repositories so that binary packages are installed on Windows, macOS and
+  Linux alike. See `vignette("package-install", package = "renv")`. (#1052)
+
 * Fixed an issue where `renv::install()` did not install the packages
   required by the packages it was asked to install (those in their `Depends`,
   `Imports` and `LinkingTo`) when `dependencies` left any of those fields

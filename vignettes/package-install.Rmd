@@ -16,7 +16,7 @@ knitr::opts_chunk$set(
 ```
 
 Package installation is an important part of renv.
-This vignette gives you the details, starting with an overview of renv's cache, before going into various installation challenges around building from source and downloading with proxies or authentication.
+This vignette gives you the details, starting with an overview of renv's cache, then how to get binary packages on every operating system a project is used on, before going into various installation challenges around building from source and downloading with proxies or authentication.
 
 ## Cache
 
@@ -111,6 +111,62 @@ renv::rebuild()
 ```
 
 See each function's respective documentation for more details.
+
+## Binary packages across operating systems
+
+Installing a binary package is much faster than building it from source, and doesn't require a compiler toolchain.
+Which binaries you can get depends on your operating system, and on the repositories your project uses:
+
+-   CRAN provides binaries for Windows and macOS, but not for Linux.
+
+-   [Posit Public Package Manager](https://packagemanager.posit.co) (P3M) provides binaries for Windows, macOS, and a number of Linux distributions.
+
+This matters when a project is shared between machines running different operating systems -- your collaborators' computers, CI runners, Docker images, and so on.
+
+When you call `renv::restore()`, renv looks for each package in all of the repositories listed in the lockfile.
+Each package record in the lockfile also names the repository the package was installed from (for example, `"Repository": "CRAN"`), and that name can vary with the operating system of whoever last called `renv::snapshot()`.
+It does not limit where the package is restored from.
+What happens next depends on the platform:
+
+-   On Windows and macOS, renv installs a binary of the recorded version if any of the lockfile's repositories has one, and builds the package from source otherwise.
+
+-   On Linux, P3M serves binaries from the same location as source packages, so renv cannot tell ahead of time which repository would provide a binary.
+    renv takes the package from the first repository listed in the lockfile that has the recorded version.
+
+So, to get binaries on every platform, list P3M before CRAN:
+
+```{r}
+options(repos = c(
+  P3M  = "https://packagemanager.posit.co/cran/latest",
+  CRAN = "https://cloud.r-project.org"
+))
+```
+
+Use the plain repository URL, as above.
+On Linux, renv translates it into the URL that serves binaries for the current distribution; see `ppm.enabled` in `?renv::config` for more details.
+Projects created with `renv::init()` already use P3M if you haven't set the `repos` R option yourself.
+
+If your project's lockfile lists the repositories in a different order, or only lists CRAN, you can update it with:
+
+```{r}
+lockfile <- renv::lockfile_modify(repos = c(
+  P3M  = "https://packagemanager.posit.co/cran/latest",
+  CRAN = "https://cloud.r-project.org"
+))
+renv::lockfile_write(lockfile)
+```
+
+If you'd rather not change the lockfile, you can instead tell renv which repositories to use on a particular machine by setting the `RENV_CONFIG_REPOS_OVERRIDE` environment variable -- for example, in the Dockerfile or CI configuration used on Linux:
+
+```sh
+RENV_CONFIG_REPOS_OVERRIDE=https://packagemanager.posit.co/cran/latest
+```
+
+These repositories replace the ones in the lockfile during `renv::restore()`, so include any other repositories your project needs.
+See `repos.override` in `?renv::config` for more details.
+
+Finally, note that P3M can be slightly behind CRAN.
+If the lockfile records a version of a package that only CRAN has, renv installs it from CRAN, which on Linux means building it from source.
 
 ## Building from source
 
