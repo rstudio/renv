@@ -749,6 +749,28 @@ test_that("install(dependencies = <fields>) installs what a requested package re
 
 })
 
+test_that("required dependencies are read whatever fields are selected", {
+
+  desc <- list(
+    Package   = "example",
+    Depends   = "oatmeal",
+    Imports   = "bread",
+    LinkingTo = "toast",
+    Suggests  = "egg"
+  )
+
+  # the selected fields come first, in the order given
+  deps <- renv_graph_deps(desc, fields = "Suggests")
+  expect_equal(deps, c("egg", "oatmeal", "bread", "toast"))
+
+  deps <- renv_graph_deps(desc, fields = c("Imports", "Depends", "LinkingTo"))
+  expect_equal(deps, c("bread", "oatmeal", "toast"))
+
+  deps <- renv_graph_deps(desc)
+  expect_equal(deps, c("oatmeal", "bread", "toast"))
+
+})
+
 test_that("install(dependencies = 'Imports') installs the Depends of a requested package", {
 
   renv_tests_scope()
