@@ -133,7 +133,7 @@ Where renv takes the package from depends on the platform:
 -   On Linux, P3M serves binaries from the same location as source packages, so renv cannot tell ahead of time which repository would provide a binary.
     When more than one repository has the recorded version, renv normally takes it from the one listed first.
 
-So, to get binaries wherever they are available, list P3M before CRAN:
+So, to get binaries wherever they are available, list P3M before CRAN, alongside any other repositories your project uses:
 
 ```{r}
 options(repos = c(
