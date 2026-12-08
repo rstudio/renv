@@ -5,8 +5,8 @@
   `Imports` and `LinkingTo`) when `dependencies` left any of those fields
   out; for example, with `dependencies = "Config/Needs/website"`. The install
   then failed, or left a package installed from the cache without the
-  packages it requires. `dependencies` now only chooses which other packages
-  are installed as well. (#2519)
+  packages it requires. A package's required packages are now installed
+  whichever fields `dependencies` names. (#2519)
 
 * Fixed an issue where `renv::install()` and `renv::restore()` could fail when
   a package was upgraded to satisfy another package's version requirement, and
