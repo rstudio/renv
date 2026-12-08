@@ -452,11 +452,22 @@ renv_graph_description_repository <- function(record, cache = FALSE) {
 
   if (!inherits(latest, "error")) {
     if (is.null(version) || identical(latest$Version, version)) {
+
       if (identical(renv_record_source(latest, normalize = TRUE), "cellar"))
-        latest <- renv_graph_description_cellar(latest)
-      else if (renv_record_archived(latest))
-        latest <- renv_graph_description_archive_enrich(latest)
-      return(as.list(latest))
+        return(as.list(renv_graph_description_cellar(latest)))
+
+      if (renv_record_archived(latest))
+        return(as.list(renv_graph_description_archive_enrich(latest)))
+
+      if (renv_record_tagged(latest))
+        return(as.list(latest))
+
+      # an untagged record comes from crandb, which names a version without
+      # saying what that version depends on. the lookups that follow describe
+      # a version the repositories don't list, so carry on with that version
+      version <- latest$Version
+      record$Version <- version
+
     }
   }
 

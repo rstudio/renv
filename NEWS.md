@@ -4,7 +4,9 @@
   a package was upgraded to satisfy another package's version requirement, and
   the newer version had dependencies that the older version did not. The
   dependencies of the newer version are now installed, and upgraded in turn
-  when the newer version requires it. (#2520)
+  when the newer version requires it. This also holds for a version selected
+  through crandb (with `renv.config.crandb.enabled = TRUE`), whose
+  dependencies were previously left out. (#2520)
 
 * Fixed several issues where `renv::restore(strict = TRUE)` could install a
   package from somewhere other than the repository recorded for it: from

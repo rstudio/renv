@@ -2143,6 +2143,49 @@ test_that("repository graph prefers crandb over latest-with-overridden-version",
 
 })
 
+test_that("repository graph describes a version that crandb names", {
+
+  renv_tests_scope()
+  renv_scope_options(renv.config.crandb.enabled = TRUE)
+
+  # the repository versions of 'today' need a newer R, so crandb gets to name
+  # an older one. it only names the version: what the package depends on has
+  # to be looked up, or its dependencies are left out of the graph
+  local_mocked_bindings(
+    renv_available_packages_latest_crandb = function(package, ...) {
+      list(
+        Package    = package,
+        Version    = "0.1.0",
+        Source     = "Repository",
+        Repository = "CRAN"
+      )
+    }
+  )
+
+  # crandb can't describe the version in this scope, so the archive does
+  for (version in list(NULL, "0.1.0")) {
+    record <- list(Package = "today", Version = version, Source = "Repository")
+    desc <- renv_graph_description_repository(record)
+    expect_equal(desc$Version, "0.1.0")
+    expect_equal(desc$Depends, "R (>= 1.0.0)")
+  }
+
+  # and crandb does when it can
+  renv_scope_binding(
+    envir = asNamespace("renv"),
+    symbol = "renv_graph_description_crandb",
+    replacement = function(package, version) {
+      list(Package = package, Version = version, Depends = "crandb-marker")
+    }
+  )
+
+  record <- list(Package = "today", Source = "Repository")
+  desc <- renv_graph_description_repository(record)
+  expect_equal(desc$Version, "0.1.0")
+  expect_equal(desc$Depends, "crandb-marker")
+
+})
+
 # https://github.com/rstudio/renv/issues/2450
 test_that("repository graph doesn't consult crandb when it is disabled", {
 
