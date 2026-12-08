@@ -282,6 +282,12 @@ renv_settings_updated_ignore <- function(project, old, new) {
   renv_infrastructure_write_gitignore(project = project)
 }
 
+# the virtual types "binary" and "both" name a different platform on each
+# machine, so only concrete types make sense in a setting shared between them
+renv_settings_validate_binary_types <- function(value) {
+  is.character(value) && all(grepl("^[[:lower:]]+[.]binary", value))
+}
+
 renv_settings_migrate <- function(project) {
 
   old <- renv_paths_renv("settings.dcf",  project = project)
@@ -426,6 +432,25 @@ renv_settings_impl <- function(name, default, scalar, validate, coerce, update) 
 #' `renv::snapshot()` or `renv::status()`. When `TRUE`, development
 #' dependencies (e.g., packages listed in `Suggests` or development tools
 #' like `devtools`) will be included. Defaults to `FALSE`.
+#'
+#' ## `update.binary.types`
+#'
+#' The binary package types that [update()] should wait for. Use this in a
+#' project shared between platforms, so that a package is only updated once
+#' its new version can be installed as a binary on each of them. For example,
+#' with `c("win.binary", "mac.binary.big-sur-arm64")`, a package is only
+#' updated when the project's package repositories also have a binary of the
+#' new version for Windows, and for macOS on Apple silicon. Use
+#' `.Platform$pkgType` to find the type used by a build of \R; note that it
+#' can change between releases of \R.
+#'
+#' A package is not held back when its new version has no compiled code, as it
+#' can then be installed from source anywhere, or for a type whose operating
+#' system the package does not support. Packages that are held back are
+#' reported by [update()], and can still be updated with [install()]. This
+#' setting only applies to packages updated from package repositories, and is
+#' not used when pak is enabled. By default, no types are set, and [update()]
+#' does not wait for binaries.
 #'
 #' ## `use.cache`
 #'
@@ -590,6 +615,15 @@ settings <- list(
     scalar   = TRUE,
     validate = is.logical,
     coerce   = as.logical,
+    update   = NULL
+  ),
+
+  update.binary.types = renv_settings_impl(
+    name     = "update.binary.types",
+    default  = character(),
+    scalar   = FALSE,
+    validate = renv_settings_validate_binary_types,
+    coerce   = as.character,
     update   = NULL
   ),
 

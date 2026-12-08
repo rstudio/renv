@@ -206,3 +206,137 @@ test_that("update() finds newer versions of packages in the cellar", {
   expect_equal(renv_package_version("skeleton"), "1.0.1")
 
 })
+
+# write the index that the test repository serves for packages of a binary
+# type, listing the packages given as the text of their index entries
+renv_tests_update_binary_index <- function(type, entries) {
+
+  url <- contrib.url(getOption("repos")[["CRAN"]], type)
+  prefix <- if (renv_platform_windows()) "^file:///" else "^file://"
+  contrib <- sub(prefix, "", url)
+
+  ensure_directory(contrib)
+  writeLines(paste(entries, collapse = "\n\n"), con = file.path(contrib, "PACKAGES"))
+
+}
+
+# https://github.com/rstudio/renv/issues/1188
+test_that("update() waits for binaries of the types a project names", {
+
+  skip_on_cran()
+  renv_tests_scope()
+  renv_scope_envvars(RENV_PATHS_CACHE = renv_scope_tempfile("renv-cache-"))
+  renv_scope_options(renv.index.enabled = FALSE)
+  init(bare = TRUE)
+
+  # a binary type for a platform other than the one running the tests, and
+  # the only kind of platform that falafel supports
+  type <- if (renv_platform_windows()) "mac.binary.big-sur-arm64" else "win.binary"
+  ostype <- .Platform$OS.type
+
+  descriptions <- list(
+    heredoc("
+      Package: tahini
+      Version: 1.0.0
+      NeedsCompilation: yes
+    "),
+    heredoc("
+      Package: tahini
+      Version: 2.0.0
+      NeedsCompilation: yes
+    "),
+    heredoc("
+      Package: hummus
+      Version: 1.0.0
+      NeedsCompilation: no
+    "),
+    heredoc("
+      Package: hummus
+      Version: 2.0.0
+      NeedsCompilation: no
+    "),
+    heredoc("
+      Package: falafel
+      Version: 1.0.0
+      NeedsCompilation: yes
+      OS_type: <ostype>
+    "),
+    heredoc("
+      Package: falafel
+      Version: 2.0.0
+      NeedsCompilation: yes
+      OS_type: <ostype>
+    ")
+  )
+
+  descriptions <- lapply(descriptions, gsub, pattern = "<ostype>", replacement = ostype)
+  renv_tests_scope_repos_custom(descriptions)
+
+  install(c("tahini@1.0.0", "hummus@1.0.0", "falafel@1.0.0"))
+  settings$update.binary.types(type)
+
+  # the other platform only has a binary of the older tahini
+  index <- heredoc("
+    Package: tahini
+    Version: 1.0.0
+  ")
+
+  renv_tests_update_binary_index(type, index)
+
+  # tahini is held back. hummus has no compiled code, and falafel does not
+  # support the other platform, so neither waits for a binary there
+  updates <- update(check = TRUE)
+  expect_setequal(names(updates$new), c("hummus", "falafel"))
+
+  update()
+  expect_equal(renv_package_version("tahini"), "1.0.0")
+  expect_equal(renv_package_version("hummus"), "2.0.0")
+  expect_equal(renv_package_version("falafel"), "2.0.0")
+
+  expect_snapshot(. <- update(check = TRUE), transform = function(output) {
+    gsub(type, "<type>", output, fixed = TRUE)
+  })
+
+  # once the binary of the newer tahini is published, tahini is updated
+  index <- heredoc("
+    Package: tahini
+    Version: 2.0.0
+  ")
+
+  renv_tests_update_binary_index(type, index)
+
+  update()
+  expect_equal(renv_package_version("tahini"), "2.0.0")
+
+})
+
+test_that("update() does not wait for binaries unless a project asks", {
+
+  skip_on_cran()
+  renv_tests_scope()
+  renv_scope_envvars(RENV_PATHS_CACHE = renv_scope_tempfile("renv-cache-"))
+  renv_scope_options(renv.index.enabled = FALSE)
+  init(bare = TRUE)
+
+  descriptions <- list(
+    heredoc("
+      Package: tzatziki
+      Version: 1.0.0
+      NeedsCompilation: yes
+    "),
+    heredoc("
+      Package: tzatziki
+      Version: 2.0.0
+      NeedsCompilation: yes
+    ")
+  )
+
+  renv_tests_scope_repos_custom(descriptions)
+
+  install("tzatziki@1.0.0")
+  expect_identical(settings$update.binary.types(), character())
+
+  update()
+  expect_equal(renv_package_version("tzatziki"), "2.0.0")
+
+})

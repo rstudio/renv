@@ -122,6 +122,26 @@ dependencies (e.g., packages listed in \code{Suggests} or development tools
 like \code{devtools}) will be included. Defaults to \code{FALSE}.
 }
 
+\subsection{\code{update.binary.types}}{
+
+The binary package types that \code{\link[=update]{update()}} should wait for. Use this in a
+project shared between platforms, so that a package is only updated once
+its new version can be installed as a binary on each of them. For example,
+with \code{c("win.binary", "mac.binary.big-sur-arm64")}, a package is only
+updated when the project's package repositories also have a binary of the
+new version for Windows, and for macOS on Apple silicon. Use
+\code{.Platform$pkgType} to find the type used by a build of \R; note that it
+can change between releases of \R.
+
+A package is not held back when its new version has no compiled code, as it
+can then be installed from source anywhere, or for a type whose operating
+system the package does not support. Packages that are held back are
+reported by \code{\link[=update]{update()}}, and can still be updated with \code{\link[=install]{install()}}. This
+setting only applies to packages updated from package repositories, and is
+not used when pak is enabled. By default, no types are set, and \code{\link[=update]{update()}}
+does not wait for binaries.
+}
+
 \subsection{\code{use.cache}}{
 
 Enable the renv package cache with this project. When active, renv will

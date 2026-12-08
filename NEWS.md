@@ -1,5 +1,13 @@
 # renv (development version)
 
+* `renv::update()` can now wait for the new version of a package to become
+  available as a binary on other platforms. Set the new `update.binary.types`
+  project setting to the binary package types used with a project (for
+  example, `c("win.binary", "mac.binary.big-sur-arm64")`), and
+  `renv::update()` will report, and not install, the updates that the
+  project's package repositories do not yet provide as binaries of each of
+  those types. Packages without compiled code are not held back. (#1188)
+
 * Fixed an issue where `renv::install()` did not install the packages
   required by the packages it was asked to install (those in their `Depends`,
   `Imports` and `LinkingTo`) when `dependencies` left any of those fields
