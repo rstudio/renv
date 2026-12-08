@@ -17,6 +17,29 @@ test_that("package types are classified as R classifies them", {
 
 })
 
+test_that("the binary types CRAN builds are known for each version of R", {
+
+  expect_equal(
+    renv_pkgtype_cran("4.6.1"),
+    c("win.binary", "mac.binary.sonoma-arm64", "mac.binary.big-sur-x86_64")
+  )
+
+  expect_equal(
+    renv_pkgtype_cran("4.5.0"),
+    c("win.binary", "mac.binary.big-sur-arm64", "mac.binary.big-sur-x86_64")
+  )
+
+  expect_equal(
+    renv_pkgtype_cran("4.2.3"),
+    c("win.binary", "mac.binary.big-sur-arm64", "mac.binary")
+  )
+
+  # a release of R that changes the macOS types needs an entry of its own
+  skip_if_not(renv_pkgtype_class(.Platform$pkgType) == "mac.binary")
+  expect_true(.Platform$pkgType %in% renv_pkgtype_cran())
+
+})
+
 test_that("package types map to the archive extensions R expects", {
 
   expect_equal(renv_pkgtype_ext("source"), ".tar.gz")

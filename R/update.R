@@ -281,6 +281,12 @@ renv_update_find <- function(records) {
 #' if a package was installed from GitHub, but a newer version is
 #' available on CRAN, that updated version will not be seen.
 #'
+#' In a project shared between platforms, a newly-released version of a
+#' package may be available as a binary on one platform before another. Use
+#' the `update.filter` project setting (see [settings]) to only update a
+#' package once binaries of its new version are available for each of those
+#' platforms.
+#'
 #' @inherit renv-params
 #'
 #' @param packages A character vector of \R packages to update. When `NULL`
@@ -418,11 +424,16 @@ update <- function(packages = NULL,
   if (bioc)
     renv_scope_bioconductor(project = project)
 
-  # ensure database of available packages is current
+  # ensure database of available packages is current, including those
+  # for the other platforms whose binaries this project waits for
+  binaries <- NULL
   if (repo) {
-    for (type in renv_package_pkgtypes()) {
+
+    for (type in renv_package_pkgtypes())
       available_packages(type = type)
-    }
+
+    binaries <- renv_update_binaries_types(project)
+
   }
 
   printf("- Checking for updated packages ... ")
@@ -450,8 +461,18 @@ update <- function(packages = NULL,
 
   renv_update_errors_emit()
 
+  # hold back the updates whose binaries are not yet available for each
+  # of the platforms this project waits for
+  held <- renv_update_binaries_held(updates, records, binaries)
+  renv_update_binaries_report(held, selected, updates)
+  updates <- updates[setdiff(names(updates), names(held))]
+
   if (empty(updates)) {
-    writef("- All packages appear to be up-to-date.")
+    fmt <- if (empty(held))
+      "- All packages appear to be up-to-date."
+    else
+      "- No other updates are available."
+    writef(fmt)
     return(invisible(TRUE))
   }
 
@@ -487,6 +508,227 @@ update <- function(packages = NULL,
     prompt   = FALSE,
     lock     = lock,
     project  = project
+  )
+
+}
+
+# find the updates to hold back until binaries of each of the given types
+# (from the 'update.filter' project setting) are available. returns what
+# each such update is waiting for; 'installed' holds the installed packages
+renv_update_binaries_held <- function(updates, installed, types) {
+
+  if (empty(types) || empty(updates))
+    return(list())
+
+  # installing an update also updates the packages it requires, when the
+  # installed ones are too old for it. so the updates of every installed
+  # package are looked at, whether or not they were asked for
+  others <- installed[setdiff(names(installed), names(updates))]
+  others <- lapply(others, renv_update_binaries_candidate)
+  candidates <- c(updates, Filter(Negate(is.null), others))
+
+  # only package repositories say which binaries they have
+  sources <- map_chr(candidates, renv_record_source, normalize = TRUE)
+  candidates <- candidates[sources %in% c("repository", "bioconductor")]
+
+  held <- lapply(candidates, renv_update_binaries_missing, types = types)
+  held <- held[lengths(held) > 0L]
+
+  # an update that requires a held-back update has to wait with it;
+  # this can cascade
+  repeat {
+
+    rest <- candidates[setdiff(names(candidates), names(held))]
+    blocked <- lapply(rest, renv_update_binaries_blocked, old = installed, held = names(held))
+    blocked <- blocked[lengths(blocked) > 0L]
+    if (empty(blocked))
+      break
+
+    held <- c(held, blocked)
+
+  }
+
+  held[intersect(names(updates), names(held))]
+
+}
+
+# the update the repositories have for an installed package, if any
+renv_update_binaries_candidate <- function(record) {
+
+  source <- renv_record_source(record, normalize = TRUE)
+  if (!source %in% c("repository", "bioconductor"))
+    return(NULL)
+
+  latest <- catch(renv_update_find_repos_impl(record))
+  if (inherits(latest, "error"))
+    return(NULL)
+
+  latest
+
+}
+
+# the index entry for the sources of this version of a package, which says
+# what the version requires. empty when the repositories don't have it
+renv_update_binaries_entry <- function(record) {
+
+  entry <- catch(
+    renv_available_packages_entry(
+      package = record$Package,
+      type    = "source",
+      filter  = record$Version,
+      quiet   = TRUE
+    )
+  )
+
+  if (inherits(entry, "error"))
+    return(list())
+
+  entry
+
+}
+
+# the binary types, of those given, that this update is not available as
+renv_update_binaries_missing <- function(record, types) {
+
+  # without the sources of this version, assume a binary is needed
+  # everywhere, which errs towards holding the update back
+  entry <- renv_update_binaries_entry(record)
+
+  # a package without compiled code can be installed from source anywhere
+  if (identical(entry[["NeedsCompilation"]], "no"))
+    return(character())
+
+  # no binary is coming for an operating system the package doesn't support
+  ostype <- entry[["OS_type"]] %||% record[["OS_type"]] %||% NA_character_
+  if (!is.na(ostype)) {
+    windows <- map_lgl(types, renv_pkgtype_windows)
+    types <- types[windows == identical(ostype, "windows")]
+  }
+
+  available <- map_lgl(
+    types,
+    renv_update_binaries_available,
+    package = record$Package,
+    version = record$Version
+  )
+
+  types[!available]
+
+}
+
+# the requirements of this update, on packages whose updates are held back,
+# that the installed versions of those packages don't satisfy
+renv_update_binaries_blocked <- function(record, old, held) {
+
+  entry <- renv_update_binaries_entry(record)
+  fields <- unlist(entry[c("Depends", "Imports", "LinkingTo")])
+  field <- paste(fields[!is.na(fields)], collapse = ", ")
+
+  requirements <- renv_description_parse_field(field)
+  if (is.null(requirements))
+    return(character())
+
+  reasons <- character()
+  for (i in which(requirements$Package %in% held)) {
+
+    package <- requirements$Package[[i]]
+    op <- requirements$Require[[i]]
+    required <- requirements$Version[[i]]
+    if (renv_version_satisfies(old[[package]]$Version, op, required))
+      next
+
+    reason <- sprintf("requires %s (%s %s)", package, op, required)
+    reasons <- c(reasons, reason)
+
+  }
+
+  reasons
+
+}
+
+# the binary types named by the 'update.filter' project setting
+renv_update_binaries_types <- function(project) {
+
+  types <- settings$update.filter(project = project)
+
+  explicit <- setdiff(types, "binary")
+  for (type in explicit)
+    renv_update_binaries_index(type, quiet = FALSE)
+
+  if (!"binary" %in% types)
+    return(explicit)
+
+  # "binary" stands for the types CRAN builds for this version of R. those
+  # are only a guess for other repositories, and CRAN itself has no macOS
+  # binaries for R-devel, so a type that no repository has is not waited for
+  guessed <- filter(renv_pkgtype_cran(), renv_update_binaries_exists)
+  union(explicit, guessed)
+
+}
+
+# does any repository have binaries of this type? a repository that could
+# not be reached may have them, so the type is then waited for all the same
+renv_update_binaries_exists <- function(type) {
+
+  unreachable <- FALSE
+  dbs <- withCallingHandlers(
+    renv_update_binaries_index(type),
+    renv.index.skip = function(cnd) {
+      errors <- unlist(cnd$data, recursive = FALSE)
+      unreachable <<- any(map_lgl(errors, renv_download_error_unreachable))
+    }
+  )
+
+  unreachable || any(map_int(dbs, NROW) > 0L)
+
+}
+
+# the packages of a binary type in the repositories. the indexes for other
+# platforms are not found beneath the URL of a Posit Package Manager
+# repository of Linux binaries, only beneath its platform-neutral form
+renv_update_binaries_index <- function(type, quiet = TRUE) {
+
+  repos <- renv_repos_normalize()
+  repos[] <- renv_ppm_normalize(repos)
+
+  # a repository need not have binaries for every platform, so one without
+  # an index for this type is not a failure worth reporting
+  renv_scope_caution(FALSE)
+  available_packages(type = type, repos = repos, quiet = quiet)
+
+}
+
+renv_update_binaries_available <- function(type, package, version) {
+
+  dbs <- renv_update_binaries_index(type)
+  for (db in dbs) {
+    if (version %in% db$Version[db$Package == package])
+      return(TRUE)
+  }
+
+  FALSE
+
+}
+
+renv_update_binaries_report <- function(held, old, new) {
+
+  if (empty(held))
+    return(invisible())
+
+  values <- enum_chr(held, function(package, reasons) {
+    fmt <- "%s [%s -> %s]: %s"
+    lhs <- old[[package]]$Version
+    rhs <- new[[package]]$Version
+    sprintf(fmt, package, lhs, rhs, paste(reasons, collapse = ", "))
+  })
+
+  bulletin(
+    "The following package(s) have updates that are waiting for binaries:",
+    values,
+    c(
+      "These updates are held back by the 'update.filter' project setting.",
+      "Use `renv::install()` to install them anyway."
+    )
   )
 
 }

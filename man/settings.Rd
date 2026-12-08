@@ -122,6 +122,36 @@ dependencies (e.g., packages listed in \code{Suggests} or development tools
 like \code{devtools}) will be included. Defaults to \code{FALSE}.
 }
 
+\subsection{\code{update.filter}}{
+
+Limits the updates that \code{\link[=update]{update()}} will install. Set this to \code{"binary"} in
+a project shared between platforms, and a package is only updated once the
+project's package repositories have a binary of its new version for Windows
+and for macOS, whichever platform \code{\link[=update]{update()}} is run on, Linux included.
+The binaries checked are those that CRAN builds for the version of \R in
+use; those which none of the project's package repositories provide are
+not waited for.
+
+To wait for other binaries, use binary package types in place of
+\code{"binary"}. For example, with \code{c("win.binary", "mac.binary.big-sur-arm64")},
+a package is only updated once binaries of its new version are available
+for Windows, and for macOS on Apple silicon. Use \code{.Platform$pkgType} to find
+the type used by a build of \R; note that it can change between releases of
+\R.
+
+A package is not held back when its new version has no compiled code, as it
+can then be installed from source anywhere, or for a type whose operating
+system the package does not support. An update that requires a newer
+version of a held-back package than the one installed is held back as
+well. Packages that are held back are reported by \code{\link[=update]{update()}}, and can
+still be updated with \code{\link[=install]{install()}}.
+
+This setting only applies to packages updated from package repositories,
+and not to packages that an update needs but that are not yet installed.
+It is not used when pak is enabled. By default, no filter is set, and
+\code{\link[=update]{update()}} does not wait for binaries.
+}
+
 \subsection{\code{use.cache}}{
 
 Enable the renv package cache with this project. When active, renv will

@@ -22,6 +22,25 @@ renv_pkgtype_resolve <- function(type = NULL) {
 
 }
 
+# the binary package types that CRAN builds for a version of R. a build of R
+# only knows its own type, and the macOS types have changed between releases
+# of R, so the types used on other platforms are recorded here
+renv_pkgtype_cran <- function(version = getRversion()) {
+
+  version <- numeric_version(version)
+  mac <- if (version >= "4.6.0")
+    c("mac.binary.sonoma-arm64", "mac.binary.big-sur-x86_64")
+  else if (version >= "4.3.0")
+    c("mac.binary.big-sur-arm64", "mac.binary.big-sur-x86_64")
+  else if (version >= "4.1.0")
+    c("mac.binary.big-sur-arm64", "mac.binary")
+  else
+    "mac.binary"
+
+  c("win.binary", mac)
+
+}
+
 # classify a package type as one of "source", "win.binary", "mac.binary" or
 # "other.binary", mirroring tools:::.pkg.type()
 renv_pkgtype_class <- function(type = NULL) {
