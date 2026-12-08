@@ -464,7 +464,7 @@ update <- function(packages = NULL,
 
   # hold back the updates whose binaries are not yet available for each
   # of the platforms this project waits for
-  held <- renv_update_binaries_held(updates, selected, binaries)
+  held <- renv_update_binaries_held(updates, records, binaries)
   renv_update_binaries_report(held, selected, updates)
   updates <- updates[setdiff(names(updates), names(held))]
 
@@ -515,21 +515,32 @@ update <- function(packages = NULL,
 
 # find the updates to hold back until binaries of each of the given types
 # (the 'update.binary.types' project setting) are available. returns what
-# each such update is waiting for; 'old' holds the installed packages
-renv_update_binaries_held <- function(updates, old, types) {
+# each such update is waiting for; 'installed' holds the installed packages
+renv_update_binaries_held <- function(updates, installed, types) {
 
-  if (empty(types))
+  if (empty(types) || empty(updates))
     return(list())
 
-  held <- lapply(updates, renv_update_binaries_missing, types = types)
+  # installing an update also updates the packages it requires, when the
+  # installed ones are too old for it. so the updates of every installed
+  # package are looked at, whether or not they were asked for
+  others <- installed[setdiff(names(installed), names(updates))]
+  others <- lapply(others, renv_update_binaries_candidate)
+  candidates <- c(updates, Filter(Negate(is.null), others))
+
+  # only package repositories say which binaries they have
+  sources <- map_chr(candidates, renv_record_source, normalize = TRUE)
+  candidates <- candidates[sources %in% c("repository", "bioconductor")]
+
+  held <- lapply(candidates, renv_update_binaries_missing, types = types)
   held <- held[lengths(held) > 0L]
 
-  # an update that requires a held-back update has to wait with it, as
-  # installing the one would install the other. this can cascade
+  # an update that requires a held-back update has to wait with it;
+  # this can cascade
   repeat {
 
-    rest <- updates[setdiff(names(updates), names(held))]
-    blocked <- lapply(rest, renv_update_binaries_blocked, old = old, held = names(held))
+    rest <- candidates[setdiff(names(candidates), names(held))]
+    blocked <- lapply(rest, renv_update_binaries_blocked, old = installed, held = names(held))
     blocked <- blocked[lengths(blocked) > 0L]
     if (empty(blocked))
       break
@@ -538,7 +549,22 @@ renv_update_binaries_held <- function(updates, old, types) {
 
   }
 
-  held[order(names(held))]
+  held[intersect(names(updates), names(held))]
+
+}
+
+# the update the repositories have for an installed package, if any
+renv_update_binaries_candidate <- function(record) {
+
+  source <- renv_record_source(record, normalize = TRUE)
+  if (!source %in% c("repository", "bioconductor"))
+    return(NULL)
+
+  latest <- catch(renv_update_find_repos_impl(record))
+  if (inherits(latest, "error"))
+    return(NULL)
+
+  latest
 
 }
 
@@ -564,11 +590,6 @@ renv_update_binaries_entry <- function(record) {
 
 # the binary types, of those given, that this update is not available as
 renv_update_binaries_missing <- function(record, types) {
-
-  # only package repositories say which binaries they have
-  source <- renv_record_source(record, normalize = TRUE)
-  if (!source %in% c("repository", "bioconductor"))
-    return(character())
 
   # without the sources of this version, assume a binary is needed
   # everywhere, which errs towards holding the update back

@@ -303,6 +303,11 @@ test_that("update() waits for binaries of the types a project names", {
   updates <- update(check = TRUE)
   expect_setequal(names(updates$new), c("hummus", "falafel"))
 
+  # baba waits for tahini even when it is the only package being updated
+  update("baba")
+  expect_equal(renv_package_version("tahini"), "1.0.0")
+  expect_equal(renv_package_version("baba"), "1.0.0")
+
   update()
   expect_equal(renv_package_version("tahini"), "1.0.0")
   expect_equal(renv_package_version("baba"), "1.0.0")
@@ -324,6 +329,9 @@ test_that("update() waits for binaries of the types a project names", {
   update()
   expect_equal(renv_package_version("tahini"), "2.0.0")
   expect_equal(renv_package_version("baba"), "2.0.0")
+
+  # with nothing left to update, there is nothing to hold back
+  expect_true(update(check = TRUE))
 
 })
 

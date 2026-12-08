@@ -449,11 +449,13 @@ renv_settings_impl <- function(name, default, scalar, validate, coerce, update) 
 #' can then be installed from source anywhere, or for a type whose operating
 #' system the package does not support. An update that requires a newer
 #' version of a held-back package than the one installed is held back as
-#' well. Packages that are held back are
-#' reported by [update()], and can still be updated with [install()]. This
-#' setting only applies to packages updated from package repositories, and is
-#' not used when pak is enabled. By default, no types are set, and [update()]
-#' does not wait for binaries.
+#' well. Packages that are held back are reported by [update()], and can
+#' still be updated with [install()].
+#'
+#' This setting only applies to packages updated from package repositories,
+#' and not to packages that an update needs but that are not yet installed.
+#' It is not used when pak is enabled. By default, no types are set, and
+#' [update()] does not wait for binaries.
 #'
 #' ## `use.cache`
 #'
