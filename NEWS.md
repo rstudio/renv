@@ -1,5 +1,11 @@
 # renv (development version)
 
+* Fixed an issue where `renv::install()` and `renv::restore()` could fail when
+  a package was upgraded to satisfy another package's version requirement, and
+  the newer version had dependencies that the older version did not. The
+  dependencies of the newer version are now installed, and upgraded in turn
+  when the newer version requires it. (#2520)
+
 * Fixed several issues where `renv::restore(strict = TRUE)` could install a
   package from somewhere other than the repository recorded for it: from
   another configured repository, from Posit Package Manager, or from the

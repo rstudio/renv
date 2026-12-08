@@ -1268,6 +1268,58 @@ test_that("a lockfile record upgraded by the graph is retrieved at the new versi
 
 })
 
+# https://github.com/rstudio/renv/issues/2520
+test_that("a lockfile record upgraded by the graph gets the new version's dependencies", {
+
+  project <- renv_tests_scope()
+
+  # the lockfile records broth 1.0.0, but stew requires a newer version,
+  # and that version depends on stock, which the lockfile doesn't record
+  descriptions <- list(
+    heredoc("
+      Package: stock
+      Version: 1.0.0
+    "),
+    heredoc("
+      Package: broth
+      Version: 1.0.0
+    "),
+    heredoc("
+      Package: broth
+      Version: 2.0.0
+      Imports: stock
+    "),
+    heredoc("
+      Package: stew
+      Version: 1.0.0
+      Imports: broth (>= 2.0.0)
+    ")
+  )
+
+  renv_tests_scope_repos_custom(descriptions)
+
+  records <- list(
+    broth = list(
+      Package    = "broth",
+      Version    = "1.0.0",
+      Source     = "Repository",
+      Repository = "CRAN"
+    ),
+    stew = list(
+      Package    = "stew",
+      Version    = "1.0.0",
+      Source     = "Repository",
+      Repository = "CRAN"
+    )
+  )
+
+  resolved <- renv_graph_init(c("broth", "stew"), records = records, project = project)
+  expect_equal(resolved$broth$Version, "2.0.0")
+  expect_equal(resolved$broth$Imports, "stock")
+  expect_equal(resolved$stock$Version, "1.0.0")
+
+})
+
 test_that("restore() orders a URL record that doesn't list its dependencies", {
 
   skip_on_cran()

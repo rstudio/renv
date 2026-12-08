@@ -76,6 +76,34 @@ renv_tests_scope_repos <- function(scope = parent.frame()) {
 
 }
 
+# use a repository holding only the packages described, each one given as
+# the text of its DESCRIPTION file, in place of the test repository
+renv_tests_scope_repos_custom <- function(descriptions, scope = parent.frame()) {
+
+  repopath <- renv_scope_tempfile("renv-repos-", scope = scope)
+  contrib <- file.path(repopath, "src/contrib")
+  ensure_directory(contrib)
+
+  sources <- renv_scope_tempfile("renv-sources-", scope = scope)
+  ensure_directory(sources)
+  renv_scope_wd(sources)
+
+  for (description in descriptions) {
+    desc <- renv_dcf_read(text = description)
+    ensure_directory(desc$Package)
+    writeLines(description, con = file.path(desc$Package, "DESCRIPTION"))
+    tarball <- sprintf("%s/%s_%s.tar.gz", contrib, desc$Package, desc$Version)
+    tar(tarball, desc$Package, compression = "gzip")
+  }
+
+  tools::write_PACKAGES(contrib, type = "source", latestOnly = FALSE)
+
+  fmt <- if (renv_platform_windows()) "file:///%s" else "file://%s"
+  repos <- c(CRAN = sprintf(fmt, renv_path_normalize(repopath)))
+  renv_scope_options(repos = repos, scope = scope)
+
+}
+
 renv_tests_scope_crandb <- function(enabled = FALSE, scope = parent.frame()) {
 
   if (enabled)
