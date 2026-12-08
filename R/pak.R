@@ -318,6 +318,8 @@ renv_pak_install <- function(packages,
   # those into pkgdepends' own syntax as well
   # https://github.com/rstudio/renv/issues/2180
   records <- Filter(is.list, as.list(packages))
+  names(records) <- map_chr(records, function(record) record[["Package"]] %||% "")
+
   specs <- map_chr(packages, function(package) {
     if (is.list(package))
       renv_record_format_remote(package, pak = TRUE)

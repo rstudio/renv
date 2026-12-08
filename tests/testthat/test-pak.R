@@ -325,9 +325,9 @@ test_that("restore() describes a package pak installed as the lockfile does (#25
   expect_equal(installed$RemotePkgRef, record$RemotePkgRef)
   expect_null(renv_lockfile_diff_record(installed, record))
 
-  # the same goes for a package asked for by its record, as rebuild() does
+  # the same goes for a package asked for by its record, as repair() does
   local_mocked_bindings(renv_pak_init = function(...) invisible(NULL))
-  quietly(install(list(skeleton = record)))
+  quietly(install(list(record)))
 
   installed <- renv_snapshot_description(path = path)
   expect_null(renv_lockfile_diff_record(installed, record))
