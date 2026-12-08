@@ -1221,6 +1221,27 @@ test_that("renv_pak_init() installs a recorded pak that's only loaded from anoth
 
 })
 
+test_that("renv_pak_init() keeps a pak loaded from another library if the recorded one cannot be installed (#2561)", {
+
+  skip_if_not_installed("pak", as.character(the$pak_minver))
+
+  renv_namespace_load("pak")
+  record <- renv_snapshot_description(package = "pak")
+
+  project <- renv_tests_scope()
+  expect_false(renv_package_installed("pak"))
+
+  local_mocked_bindings(
+    install            = function(...) stop("simulated installation failure"),
+    renv_pak_init_impl = function(...) stop("unexpected call to renv_pak_init_impl()")
+  )
+
+  lockfile <- list(Packages = list(pak = record))
+  expect_no_error(quietly(renv_pak_init(lockfile = lockfile, project = project)))
+  expect_true(isNamespaceLoaded("pak"))
+
+})
+
 test_that("renv_pak_init() compares the installed pak with the whole lockfile record (#2561)", {
 
   project <- renv_tests_scope()

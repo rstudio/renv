@@ -105,9 +105,16 @@ renv_pak_init_record <- function(record, force = FALSE, project = NULL) {
   if (!force && renv_pak_record_installed(record))
     return(invisible(NULL))
 
+  # the pak in use now is the one to fall back to if the recorded one can't
+  # be installed. it may have been loaded from a library which isn't on the
+  # library paths, so remember where it came from
+  usable <- !force && renv_pak_available()
+  origin <- if (isNamespaceLoaded("pak"))
+    dirname(renv_namespace_path("pak"))
+
   # if another version of pak is already loaded, try to unload it, so that
   # the version we're about to install can be loaded in its place
-  if (isNamespaceLoaded("pak"))
+  if (!is.null(origin))
     catch(renv_namespace_unload("pak"))
 
   renv_scope_options(renv.config.pak.enabled = FALSE)
@@ -133,11 +140,13 @@ renv_pak_init_record <- function(record, force = FALSE, project = NULL) {
   if (inherits(status, "error")) {
     fmt <- "- Failed to install pak %s as recorded in the lockfile (%s)."
     caution(fmt, record[["Version"]], conditionMessage(status))
-    if (force || !renv_pak_available()) {
+    if (usable) {
+      caution("- Falling back to the installed version of pak.")
+      if (!is.null(origin))
+        loadNamespace("pak", lib.loc = origin)
+    } else {
       caution("- Falling back to the latest available version of pak.")
       renv_pak_init_impl(renv_pak_stream(), project)
-    } else {
-      caution("- Falling back to the installed version of pak.")
     }
   }
 
