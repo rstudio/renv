@@ -317,15 +317,16 @@ renv_pak_install <- function(packages,
   # 'gitlab@host::group/project') aren't understood by pak, so translate
   # those into pkgdepends' own syntax as well
   # https://github.com/rstudio/renv/issues/2180
-  records <- Filter(is.list, as.list(packages))
-  names(records) <- map_chr(records, function(record) record[["Package"]] %||% "")
-
   specs <- map_chr(packages, function(package) {
     if (is.list(package))
       renv_record_format_remote(package, pak = TRUE)
     else
       renv_pak_remote(as.character(package))
   })
+
+  # keep those records by package name, for renv_pak_augment()
+  records <- Filter(is.list, as.list(packages))
+  names(records) <- map_chr(records, function(record) record[["Package"]] %||% "")
 
   # associate each spec with its package name where we know it, so include /
   # exclude filter by package name rather than by remote specification
