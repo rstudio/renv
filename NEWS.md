@@ -1,5 +1,13 @@
 # renv (development version)
 
+* Fixed an issue where `renv::install()` did not install the packages
+  required by the packages it was asked to install (those in their `Depends`,
+  `Imports` and `LinkingTo`) when `dependencies` left any of those fields
+  out; for example, with `dependencies = "Config/Needs/website"`. The install
+  then failed, or left a package installed from the cache without the
+  packages it requires. A package's required packages are now installed
+  whichever fields `dependencies` names. (#2519)
+
 * Fixed an issue where `renv::install()` and `renv::restore()` could fail when
   a package was upgraded to satisfy another package's version requirement, and
   the newer version had dependencies that the older version did not. The
