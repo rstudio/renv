@@ -4,6 +4,17 @@
 
 - Fixed an issue where
   [`renv::install()`](https://rstudio.github.io/renv/dev/reference/install.md)
+  did not install the packages required by the packages it was asked to
+  install (those in their `Depends`, `Imports` and `LinkingTo`) when
+  `dependencies` left any of those fields out; for example, with
+  `dependencies = "Config/Needs/website"`. The install then failed, or
+  left a package installed from the cache without the packages it
+  requires. A package’s required packages are now installed whichever
+  fields `dependencies` names.
+  ([\#2519](https://github.com/rstudio/renv/issues/2519))
+
+- Fixed an issue where
+  [`renv::install()`](https://rstudio.github.io/renv/dev/reference/install.md)
   and
   [`renv::restore()`](https://rstudio.github.io/renv/dev/reference/restore.md)
   could fail when a package was upgraded to satisfy another package’s
