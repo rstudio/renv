@@ -6,7 +6,8 @@
   example, `c("win.binary", "mac.binary.big-sur-arm64")`), and
   `renv::update()` will report, and not install, the updates that the
   project's package repositories do not yet provide as binaries of each of
-  those types. Packages without compiled code are not held back. (#1188)
+  those types. A package without compiled code needs no binary of its own,
+  and only waits when its update requires one that is held back. (#1188)
 
 * Fixed an issue where `renv::install()` did not install the packages
   required by the packages it was asked to install (those in their `Depends`,
