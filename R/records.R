@@ -137,9 +137,18 @@ renv_record_format_remote <- function(record,
   if (pak && identical(source, "git"))
     return(renv_record_format_remote_pak_git(record, versioned = versioned))
 
-  # if we have a pkgref, we can use that directly
+  # pak records a pkgref as the package was requested (e.g. 'user/repo'),
+  # which needn't pin the commit that was installed. when pak is asked for
+  # that commit, format the remote from the record's other fields instead
+  # https://github.com/rstudio/renv/issues/2566
   pkgref <- record$RemotePkgRef
-  if (!is.null(pkgref))
+  pinned <-
+    pak && versioned && !is.null(pkgref) &&
+    source %in% c("github", "gitlab") &&
+    !is.null(record[["RemoteSha"]])
+
+  # otherwise, if we have a pkgref, we can use that directly
+  if (!is.null(pkgref) && !pinned)
     return(pkgref)
 
   # extract some of the commonly used fields up-front
@@ -191,9 +200,11 @@ renv_record_format_remote <- function(record,
   if (pak && (identical(source, "gitlab") || identical(type, "gitlab")))
     return(renv_record_format_remote_pak_gitlab(record, versioned = versioned))
 
-  # skip type and host if they're defaults
+  # skip type and host if they're defaults. a record written by pak has the
+  # GitHub host pak was configured with, which pak (pkgdepends) has no syntax
+  # to be given back
   if (identical(type, "github")) {
-    if (is.null(host) || identical(host, "api.github.com")) {
+    if (pinned || is.null(host) || identical(host, "api.github.com")) {
       type <- NULL
       host <- NULL
     }
@@ -266,6 +277,11 @@ renv_record_format_remote_pak_gitlab <- function(record, versioned = TRUE) {
   ref     <- record[["RemoteRef"]]
   sha     <- record[["RemoteSha"]]
   subdir  <- record[["RemoteSubdir"]]
+
+  # pak records the host without its protocol, which the repository's URL has
+  url <- record[["RemoteUrl"]] %||% ""
+  if (startsWith(url, paste0("http://", host, "/")))
+    host <- paste0("http://", host)
 
   stk <- stack(mode = "character")
 
