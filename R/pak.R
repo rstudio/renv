@@ -80,17 +80,39 @@ renv_pak_dependency <- function(present) {
     "pak"
 }
 
+# is pak installed, in the active library paths, as 'record' describes it?
+# the comparison is the one restore() and status() make for other packages,
+# so that they agree on whether pak needs to be installed. a pak namespace
+# loaded from some other library doesn't count: it isn't in the library
+# being restored
+# https://github.com/rstudio/renv/issues/2561
+renv_pak_record_installed <- function(record) {
+
+  path <- renv_package_find("pak", lib.loc = renv_libpaths_all())
+  if (!nzchar(path))
+    return(FALSE)
+
+  installed <- catch(renv_snapshot_description(path = path))
+  if (inherits(installed, "error"))
+    return(FALSE)
+
+  is.null(renv_lockfile_diff_record(installed, record))
+
+}
+
 renv_pak_init_record <- function(record, force = FALSE, project = NULL) {
 
-  # skip installation if this version of pak is already installed
-  version <- renv_package_version("pak")
-  installed <- !is.null(version) && renv_version_eq(version, record[["Version"]])
-  if (installed && !force)
+  if (!force && renv_pak_record_installed(record))
     return(invisible(NULL))
 
   # if another version of pak is already loaded, try to unload it, so that
-  # the version we're about to install can be loaded in its place
-  if (isNamespaceLoaded("pak"))
+  # the version we're about to install can be loaded in its place. it may
+  # have been loaded from a library which isn't on the library paths, so
+  # remember where it came from
+  origin <- if (isNamespaceLoaded("pak"))
+    dirname(renv_namespace_path("pak"))
+
+  if (!is.null(origin))
     catch(renv_namespace_unload("pak"))
 
   renv_scope_options(renv.config.pak.enabled = FALSE)
@@ -116,6 +138,12 @@ renv_pak_init_record <- function(record, force = FALSE, project = NULL) {
   if (inherits(status, "error")) {
     fmt <- "- Failed to install pak %s as recorded in the lockfile (%s)."
     caution(fmt, record[["Version"]], conditionMessage(status))
+
+    # without a pak in the library paths, the pak that was loaded is the
+    # installed one, if it's one renv can use
+    if (!force && !renv_pak_available() && renv_pak_available(origin))
+      loadNamespace("pak", lib.loc = origin)
+
     if (force || !renv_pak_available()) {
       caution("- Falling back to the latest available version of pak.")
       renv_pak_init_impl(renv_pak_stream(), project)
@@ -149,9 +177,9 @@ renv_pak_stream <- function() {
 
 }
 
-renv_pak_available <- function() {
+renv_pak_available <- function(lib.loc = NULL) {
   tryCatch(
-    packageVersion("pak") >= the$pak_minver,
+    packageVersion("pak", lib.loc = lib.loc) >= the$pak_minver,
     error = function(e) FALSE
   )
 }

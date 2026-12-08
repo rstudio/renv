@@ -8,6 +8,12 @@
   Add `pak` to the `ignored.packages` project setting to keep it out of the
   lockfile. (#2168)
 
+* Fixed an issue where `renv::restore()`, with pak integration enabled, did
+  not install the `pak` recorded in the lockfile when a `pak` with the same
+  version number was loaded from another library, or was installed from
+  another source (for example, from a repository rather than from GitHub).
+  (#2561)
+
 * Fixed several issues where `renv::restore(strict = TRUE)` could install a
   package from somewhere other than the repository recorded for it: from
   another configured repository, from Posit Package Manager, or from the
