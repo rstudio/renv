@@ -259,9 +259,8 @@ test_that("remote hosts are included when formatting", {
   remote <- renv_record_format_remote(record, compact = TRUE)
   expect_equal(remote, "github@github.example.com::kevinushey/skeleton")
 
-  # pkgdepends has no syntax for a GitHub host
   remote <- renv_record_format_remote(record, pak = TRUE)
-  expect_equal(remote, "kevinushey/skeleton@e4aafb92b86ba7eba3b7036d9d96fdfb6c32761a")
+  expect_equal(remote, "github@github.example.com::kevinushey/skeleton@e4aafb92b86ba7eba3b7036d9d96fdfb6c32761a")
 
 })
 
@@ -277,6 +276,7 @@ test_that("pak is asked for the recorded commit, whatever its pkgref (#2566)", {
     RemoteUsername = "kevinushey",
     RemoteRepo     = "skeleton",
     RemotePkgRef   = "kevinushey/skeleton",
+    RemoteRef      = "HEAD",
     RemoteSha      = "62dd94955465c543469ec168b52e08d9e19124b2"
   )
 
@@ -291,10 +291,15 @@ test_that("pak is asked for the recorded commit, whatever its pkgref (#2566)", {
   remote <- renv_record_format_remote(record)
   expect_equal(remote, "kevinushey/skeleton")
 
-  # pak records the API host it was configured with, which it can't be given
+  # pak records the API host it was configured with, which it can't be given;
+  # that host is only left out of a request for a commit
   record$RemoteHost <- "github.example.com/api/v3"
   remote <- renv_record_format_remote(record, pak = TRUE)
   expect_equal(remote, "kevinushey/skeleton@62dd94955465c543469ec168b52e08d9e19124b2")
+
+  record$RemotePkgRef <- NULL
+  remote <- renv_record_format_remote(record, pak = TRUE, versioned = FALSE)
+  expect_equal(remote, "github@github.example.com/api/v3::kevinushey/skeleton@HEAD")
 
   # as recorded after pak::pkg_install("gitlab::https://gitlab.example.de/bioinf/testpackage")
   record <- list(

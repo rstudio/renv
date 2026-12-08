@@ -472,10 +472,56 @@ renv_pak_restore <- function(lockfile,
     ask = prompt
   )
 
+  renv_pak_restore_augment(result, requests)
   renv_pak_cache_synchronize(result, requests, project)
 
   # return installed records
   records
+
+}
+
+# did pak install what the lockfile's 'record' describes? 'installed'
+# describes the package now in the library
+renv_pak_restore_matches <- function(record, installed) {
+  sha <- record$RemoteSha
+  identical(record$Version, installed$Version) &&
+    (is.null(sha) || identical(sha, installed$RemoteSha))
+}
+
+# pak describes a package it installs by the remote it was given, which names
+# the recorded commit rather than what was first asked for (e.g. a branch).
+# describe such packages as their lockfile 'records' do, as renv does for the
+# packages it installs itself; otherwise the library would differ from the
+# lockfile it was just restored from, and a later update would stay on that
+# commit. 'result' is the value returned by pak
+# https://github.com/rstudio/renv/issues/2566
+renv_pak_restore_augment <- function(result, records) {
+
+  library <- renv_libpaths_active()
+
+  # skip the packages pak found in the library and left alone
+  packages <- result$package[!result$type %in% "installed"]
+
+  for (package in intersect(packages, names(records))) {
+
+    record <- records[[package]]
+    if (is.null(record$RemoteSha) || renv_record_cranlike(record))
+      next
+
+    path <- file.path(library, package)
+    installed <- renv_snapshot_description(path = path)
+    if (!renv_pak_restore_matches(record, installed))
+      next
+
+    # replace pak's remote fields outright; renv_package_augment() would keep
+    # those the record doesn't have, like the 'RemoteRef' pak sets to the commit
+    remotes <- record[grep("^Remote", names(record))]
+    renv_package_augment_description(path, remotes)
+    renv_package_augment_metadata(path, remotes)
+
+  }
+
+  invisible(NULL)
 
 }
 
@@ -583,12 +629,7 @@ renv_pak_cache_synchronize <- function(result, records = NULL, project = NULL) {
     # record describes, or other projects would get the wrong package
     installed <- renv_snapshot_description(path = path)
     record <- records[[package]]
-    sha <- record$RemoteSha
-    matches <-
-      identical(record$Version, installed$Version) &&
-      (is.null(sha) || identical(sha, installed$RemoteSha))
-
-    if (!matches)
+    if (!renv_pak_restore_matches(record, installed))
       record <- installed
 
     renv_cache_synchronize(record, linkable = linkable)

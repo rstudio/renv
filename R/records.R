@@ -201,9 +201,10 @@ renv_record_format_remote <- function(record,
     return(renv_record_format_remote_pak_gitlab(record, versioned = versioned))
 
   # skip type and host if they're defaults. pak (pkgdepends) has no syntax
-  # for a GitHub host, and uses the one it's configured with
+  # for a GitHub host, and uses the one it's configured with; the commit
+  # being asked for is what ties the request to the recorded repository
   if (identical(type, "github")) {
-    if (pak || is.null(host) || identical(host, "api.github.com")) {
+    if (pinned || is.null(host) || identical(host, "api.github.com")) {
       type <- NULL
       host <- NULL
     }
