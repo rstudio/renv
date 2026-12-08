@@ -2,6 +2,19 @@
 
 ## renv (development version)
 
+- Fixed an issue where
+  [`renv::install()`](https://rstudio.github.io/renv/dev/reference/install.md)
+  and
+  [`renv::restore()`](https://rstudio.github.io/renv/dev/reference/restore.md)
+  could fail when a package was upgraded to satisfy another package’s
+  version requirement, and the newer version had dependencies that the
+  older version did not. The dependencies of the newer version are now
+  installed, and upgraded in turn when the newer version requires it.
+  This also holds for a version selected through crandb (with
+  `renv.config.crandb.enabled = TRUE`) or from Posit Package Manager
+  when the repositories have none, whose dependencies were previously
+  left out. ([\#2520](https://github.com/rstudio/renv/issues/2520))
+
 - When pak integration is enabled (via the `renv.config.pak.enabled`
   option),
   [`renv::snapshot()`](https://rstudio.github.io/renv/dev/reference/snapshot.md)
