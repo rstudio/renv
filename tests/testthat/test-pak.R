@@ -588,11 +588,8 @@ test_that("renv_pak_init() skips installation when the recorded version of pak i
     renv_pak_init_impl = function(...) stop("unexpected call to renv_pak_init_impl()")
   )
 
-  lockfile <- list(
-    Packages = list(
-      pak = list(Package = "pak", Version = renv_package_version("pak"))
-    )
-  )
+  record <- renv_snapshot_description(package = "pak")
+  lockfile <- list(Packages = list(pak = record))
 
   expect_no_error(renv_pak_init(lockfile = lockfile))
 
@@ -1196,6 +1193,74 @@ test_that("status() expects pak in the lockfile once pak is installed (#2168)", 
   # and a project whose lockfile records pak needs it to be installed
   unlink(file.path(renv_libpaths_active(), "pak"), recursive = TRUE)
   expect_false(quietly(status())$synchronized)
+
+})
+
+test_that("renv_pak_init() installs a recorded pak that's only loaded from another library (#2561)", {
+
+  skip_if_not_installed("pak", as.character(the$pak_minver))
+
+  # pak is loaded from the user library, which the test project doesn't use
+  renv_namespace_load("pak")
+  record <- renv_snapshot_description(package = "pak")
+
+  project <- renv_tests_scope()
+  expect_false(renv_package_installed("pak"))
+
+  args <- NULL
+  local_mocked_bindings(
+    install               = function(packages, ...) { args <<- packages; invisible(NULL) },
+    renv_namespace_load   = function(...) invisible(NULL),
+    renv_namespace_unload = function(...) invisible(NULL)
+  )
+
+  lockfile <- list(Packages = list(pak = record))
+  renv_pak_init(lockfile = lockfile, project = project)
+
+  expect_equal(args, list(pak = record))
+
+})
+
+test_that("renv_pak_init() compares the installed pak with the whole lockfile record (#2561)", {
+
+  project <- renv_tests_scope()
+  renv_tests_pak_stub()
+
+  args <- NULL
+  local_mocked_bindings(
+    install               = function(packages, ...) { args <<- packages; invisible(NULL) },
+    renv_namespace_load   = function(...) invisible(NULL),
+    renv_namespace_unload = function(...) invisible(NULL)
+  )
+
+  # the installed pak is what this record describes
+  record <- list(
+    Package    = "pak",
+    Version    = "99.99.99",
+    Source     = "Repository",
+    Repository = "CRAN"
+  )
+
+  lockfile <- list(Packages = list(pak = record))
+  renv_pak_init(lockfile = lockfile, project = project)
+  expect_null(args)
+
+  # the same version from another source is a different package
+  record <- list(
+    Package        = "pak",
+    Version        = "99.99.99",
+    Source         = "GitHub",
+    RemoteType     = "github",
+    RemoteHost     = "api.github.com",
+    RemoteUsername = "r-lib",
+    RemoteRepo     = "pak",
+    RemoteRef      = "main",
+    RemoteSha      = "0123456789abcdef0123456789abcdef01234567"
+  )
+
+  lockfile <- list(Packages = list(pak = record))
+  renv_pak_init(lockfile = lockfile, project = project)
+  expect_equal(args, list(pak = record))
 
 })
 
