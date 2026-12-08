@@ -285,7 +285,8 @@ renv_settings_updated_ignore <- function(project, old, new) {
 # the virtual types "binary" and "both" name a different platform on each
 # machine, so only concrete types make sense in a setting shared between them
 renv_settings_validate_binary_types <- function(value) {
-  is.character(value) && all(grepl("^[[:lower:]]+[.]binary", value))
+  pattern <- "^[[:lower:]]+[.]binary([.][[:alnum:]_-]+)?$"
+  is.character(value) && all(grepl(pattern, value))
 }
 
 renv_settings_migrate <- function(project) {
@@ -446,7 +447,9 @@ renv_settings_impl <- function(name, default, scalar, validate, coerce, update) 
 #'
 #' A package is not held back when its new version has no compiled code, as it
 #' can then be installed from source anywhere, or for a type whose operating
-#' system the package does not support. Packages that are held back are
+#' system the package does not support. An update that requires a newer
+#' version of a held-back package than the one installed is held back as
+#' well. Packages that are held back are
 #' reported by [update()], and can still be updated with [install()]. This
 #' setting only applies to packages updated from package repositories, and is
 #' not used when pak is enabled. By default, no types are set, and [update()]

@@ -116,4 +116,7 @@ test_that("update.binary.types only accepts concrete binary package types", {
   expect_warning(settings$update.binary.types("source"))
   expect_equal(settings$update.binary.types(), character())
 
+  expect_warning(settings$update.binary.types("win.binaryy"))
+  expect_equal(settings$update.binary.types(), character())
+
 })

@@ -248,11 +248,25 @@ test_that("update() waits for binaries of the types a project names", {
     heredoc("
       Package: hummus
       Version: 1.0.0
+      Imports: tahini
       NeedsCompilation: no
     "),
     heredoc("
       Package: hummus
       Version: 2.0.0
+      Imports: tahini (>= 1.0.0)
+      NeedsCompilation: no
+    "),
+    heredoc("
+      Package: baba
+      Version: 1.0.0
+      Imports: tahini
+      NeedsCompilation: no
+    "),
+    heredoc("
+      Package: baba
+      Version: 2.0.0
+      Imports: tahini (>= 2.0.0)
       NeedsCompilation: no
     "),
     heredoc("
@@ -272,7 +286,7 @@ test_that("update() waits for binaries of the types a project names", {
   descriptions <- lapply(descriptions, gsub, pattern = "<ostype>", replacement = ostype)
   renv_tests_scope_repos_custom(descriptions)
 
-  install(c("tahini@1.0.0", "hummus@1.0.0", "falafel@1.0.0"))
+  install(c("tahini@1.0.0", "hummus@1.0.0", "falafel@1.0.0", "baba@1.0.0"))
   settings$update.binary.types(type)
 
   # the other platform only has a binary of the older tahini
@@ -283,13 +297,15 @@ test_that("update() waits for binaries of the types a project names", {
 
   renv_tests_update_binary_index(type, index)
 
-  # tahini is held back. hummus has no compiled code, and falafel does not
-  # support the other platform, so neither waits for a binary there
+  # tahini is held back, and so is baba, whose update needs the newer tahini.
+  # hummus has no compiled code and is content with the installed tahini, and
+  # falafel does not support the other platform, so neither has to wait
   updates <- update(check = TRUE)
   expect_setequal(names(updates$new), c("hummus", "falafel"))
 
   update()
   expect_equal(renv_package_version("tahini"), "1.0.0")
+  expect_equal(renv_package_version("baba"), "1.0.0")
   expect_equal(renv_package_version("hummus"), "2.0.0")
   expect_equal(renv_package_version("falafel"), "2.0.0")
 
@@ -307,6 +323,36 @@ test_that("update() waits for binaries of the types a project names", {
 
   update()
   expect_equal(renv_package_version("tahini"), "2.0.0")
+  expect_equal(renv_package_version("baba"), "2.0.0")
+
+})
+
+test_that("binaries for other platforms are found from a Linux binary repository", {
+
+  # Posit Package Manager serves Linux binaries from a URL of this form,
+  # and the indexes for other platforms from the repository it belongs to
+  root <- renv_scope_tempfile("renv-repos-")
+  fmt <- if (renv_platform_windows()) "file:///%s" else "file://%s"
+  repos <- sprintf(fmt, renv_path_normalize(root, mustWork = FALSE))
+
+  renv_scope_options(
+    repos = c(CRAN = file.path(repos, "bin/linux/noble-x86_64/4.5")),
+    renv.index.enabled = FALSE
+  )
+
+  contrib <- file.path(root, sub("^.*/bin/", "bin/", contrib.url(repos, "win.binary")))
+  ensure_directory(contrib)
+
+  index <- heredoc("
+    Package: tahini
+    Version: 2.0.0
+  ")
+
+  writeLines(index, con = file.path(contrib, "PACKAGES"))
+
+  expect_true(renv_update_binaries_available("win.binary", "tahini", "2.0.0"))
+  expect_false(renv_update_binaries_available("win.binary", "tahini", "1.0.0"))
+  expect_false(renv_update_binaries_available("win.binary", "hummus", "2.0.0"))
 
 })
 

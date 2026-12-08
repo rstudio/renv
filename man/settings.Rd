@@ -135,7 +135,9 @@ can change between releases of \R.
 
 A package is not held back when its new version has no compiled code, as it
 can then be installed from source anywhere, or for a type whose operating
-system the package does not support. Packages that are held back are
+system the package does not support. An update that requires a newer
+version of a held-back package than the one installed is held back as
+well. Packages that are held back are
 reported by \code{\link[=update]{update()}}, and can still be updated with \code{\link[=install]{install()}}. This
 setting only applies to packages updated from package repositories, and is
 not used when pak is enabled. By default, no types are set, and \code{\link[=update]{update()}}
