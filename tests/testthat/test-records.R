@@ -259,8 +259,73 @@ test_that("remote hosts are included when formatting", {
   remote <- renv_record_format_remote(record, compact = TRUE)
   expect_equal(remote, "github@github.example.com::kevinushey/skeleton")
 
+  # pkgdepends has no syntax for a GitHub host
   remote <- renv_record_format_remote(record, pak = TRUE)
-  expect_equal(remote, "github@github.example.com::kevinushey/skeleton@e4aafb92b86ba7eba3b7036d9d96fdfb6c32761a")
+  expect_equal(remote, "kevinushey/skeleton@e4aafb92b86ba7eba3b7036d9d96fdfb6c32761a")
+
+})
+
+test_that("pak is asked for the recorded commit, whatever its pkgref (#2566)", {
+
+  # as recorded after pak::pkg_install("kevinushey/skeleton")
+  record <- list(
+    Package        = "skeleton",
+    Version        = "1.0.1",
+    Source         = "GitHub",
+    RemoteType     = "github",
+    RemoteHost     = "api.github.com",
+    RemoteUsername = "kevinushey",
+    RemoteRepo     = "skeleton",
+    RemotePkgRef   = "kevinushey/skeleton",
+    RemoteSha      = "62dd94955465c543469ec168b52e08d9e19124b2"
+  )
+
+  remote <- renv_record_format_remote(record, pak = TRUE)
+  expect_equal(remote, "kevinushey/skeleton@62dd94955465c543469ec168b52e08d9e19124b2")
+
+  # the pkgref is what was asked for, so it's kept when updating the package,
+  # and for display
+  remote <- renv_record_format_remote(record, pak = TRUE, versioned = FALSE)
+  expect_equal(remote, "kevinushey/skeleton")
+
+  remote <- renv_record_format_remote(record)
+  expect_equal(remote, "kevinushey/skeleton")
+
+  # pak records the API host it was configured with, which it can't be given
+  record$RemoteHost <- "github.example.com/api/v3"
+  remote <- renv_record_format_remote(record, pak = TRUE)
+  expect_equal(remote, "kevinushey/skeleton@62dd94955465c543469ec168b52e08d9e19124b2")
+
+  # as recorded after pak::pkg_install("gitlab::https://gitlab.example.de/bioinf/testpackage")
+  record <- list(
+    Package        = "testpackage",
+    Version        = "0.1.0",
+    Source         = "GitLab",
+    RemoteType     = "gitlab",
+    RemoteHost     = "gitlab.example.de",
+    RemoteUsername = "bioinf",
+    RemoteRepo     = "testpackage",
+    RemoteUrl      = "https://gitlab.example.de/bioinf/testpackage.git",
+    RemotePkgRef   = "gitlab::https://gitlab.example.de/bioinf/testpackage",
+    RemoteSha      = "babda05db8146b37a552c77651e2cd084a05ce98"
+  )
+
+  remote <- renv_record_format_remote(record, pak = TRUE)
+  expect_equal(remote, "gitlab::https://gitlab.example.de/bioinf/testpackage@babda05db8146b37a552c77651e2cd084a05ce98")
+
+  # a URL remote is only described by its pkgref
+  record <- list(
+    Package      = "skeleton",
+    Version      = "1.0.1",
+    Source       = "URL",
+    RemoteType   = "url",
+    RemoteUrl    = "https://github.com/kevinushey/skeleton",
+    RemotePkgRef = "skeleton=url::https://example.com/skeleton_1.0.1.tar.gz",
+    RemoteSha    = "62dd94955465c543469ec168b52e08d9e19124b2"
+  )
+
+  remote <- renv_record_format_remote(record, pak = TRUE)
+  expect_equal(remote, record$RemotePkgRef)
 
 })
 
