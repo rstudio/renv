@@ -666,9 +666,21 @@ renv_update_binaries_types <- function(project) {
 
 }
 
+# does any repository have binaries of this type? a repository that could
+# not be reached may have them, so the type is then waited for all the same
 renv_update_binaries_exists <- function(type) {
-  dbs <- renv_update_binaries_index(type)
-  any(map_int(dbs, NROW) > 0L)
+
+  unreachable <- FALSE
+  dbs <- withCallingHandlers(
+    renv_update_binaries_index(type),
+    renv.index.skip = function(cnd) {
+      errors <- unlist(cnd$data, recursive = FALSE)
+      unreachable <<- any(map_lgl(errors, renv_download_error_unreachable))
+    }
+  )
+
+  unreachable || any(map_int(dbs, NROW) > 0L)
+
 }
 
 # the packages of a binary type in the repositories. the indexes for other

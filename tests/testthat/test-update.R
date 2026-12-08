@@ -383,7 +383,8 @@ test_that("the 'binary' filter waits for the binaries that CRAN builds", {
   for (type in types)
     renv_tests_update_binary_index(type, old)
 
-  renv_tests_update_binary_index(types[[1L]], new)
+  for (type in head(types, n = -1L))
+    renv_tests_update_binary_index(type, new)
 
   update()
   expect_equal(renv_package_version("pita"), "1.0.0")
@@ -393,6 +394,30 @@ test_that("the 'binary' filter waits for the binaries that CRAN builds", {
 
   update()
   expect_equal(renv_package_version("pita"), "2.0.0")
+
+})
+
+test_that("the 'binary' filter keeps a type whose repository cannot be reached", {
+
+  status <- 28L
+  renv_scope_binding(
+    envir       = asNamespace("renv"),
+    symbol      = "renv_update_binaries_index",
+    replacement = function(type, quiet = TRUE) {
+      error <- simpleError("error downloading index")
+      error$method <- "curl"
+      error$status <- status
+      renv_condition_signal("renv.index.skip", list(url = list(error)))
+      list()
+    }
+  )
+
+  # the request timed out, so the repository may yet have these binaries
+  expect_true(renv_update_binaries_exists("win.binary"))
+
+  # the repository answered that it has no such index
+  status <- 22L
+  expect_false(renv_update_binaries_exists("win.binary"))
 
 })
 
