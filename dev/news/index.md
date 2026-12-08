@@ -2,6 +2,19 @@
 
 ## renv (development version)
 
+- When pak integration is enabled (via the `renv.config.pak.enabled`
+  option),
+  [`renv::snapshot()`](https://rstudio.github.io/renv/dev/reference/snapshot.md)
+  now records the installed version of `pak` in the lockfile, as it does
+  for `renv` itself.
+  [`renv::restore()`](https://rstudio.github.io/renv/dev/reference/restore.md)
+  then installs and uses that version of `pak` when possible.
+  [`renv::status()`](https://rstudio.github.io/renv/dev/reference/status.md)
+  reports a project as out of sync until the installed version of `pak`
+  is recorded. Add `pak` to the `ignored.packages` project setting to
+  keep it out of the lockfile.
+  ([\#2168](https://github.com/rstudio/renv/issues/2168))
+
 - Fixed several issues where `renv::restore(strict = TRUE)` could
   install a package from somewhere other than the repository recorded
   for it: from another configured repository, from Posit Package

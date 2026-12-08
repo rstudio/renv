@@ -319,8 +319,11 @@ the offending packages and the paths they were loaded from. Defaults to
 
 ### renv.config.pak.enabled
 
-Use the [pak](https://pak.r-lib.org/) package to install packages? If
-`pak` is itself recorded in the lockfile,
+Use the [pak](https://pak.r-lib.org/) package to install packages? When
+enabled, `pak` is treated as a package used by the project, so
+[`snapshot()`](https://rstudio.github.io/renv/dev/reference/snapshot.md)
+records the installed version of `pak` in the lockfile. If `pak` is
+itself recorded in the lockfile,
 [`restore()`](https://rstudio.github.io/renv/dev/reference/restore.md)
 will install and use that version of `pak` when possible. The renv cache
 is still used:
