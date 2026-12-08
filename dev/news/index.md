@@ -77,6 +77,14 @@
   not already installed.
   ([\#2526](https://github.com/rstudio/renv/issues/2526))
 
+- [`renv::update()`](https://rstudio.github.io/renv/dev/reference/update.md)
+  now uses the same package type and source preferences as
+  [`renv::install()`](https://rstudio.github.io/renv/dev/reference/install.md)
+  when selecting a version from the package cellar. On R builds with a
+  binary package type, both functions skip source archives in the cellar
+  when `type = "binary"`.
+  ([\#2525](https://github.com/rstudio/renv/issues/2525))
+
 - renv now uses the package cache when pak is enabled (the `pak.enabled`
   configuration option).
   [`renv::restore()`](https://rstudio.github.io/renv/dev/reference/restore.md)
