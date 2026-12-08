@@ -26,6 +26,45 @@ test_that("renv.lock is added to .Rbuildignore", {
 
 })
 
+# https://github.com/rstudio/renv/issues/1933
+test_that("Python package files placed elsewhere are added to .Rbuildignore", {
+
+  project <- renv_tests_scope()
+  writeLines(c("Type: Package", "Package: test"), con = "DESCRIPTION")
+
+  renv_scope_envvars(
+    RENV_PATHS_PIP_REQUIREMENTS = "env/requirements.txt",
+    RENV_PATHS_CONDA_EXPORT = "env/"
+  )
+
+  dir.create("env")
+  writeLines("example==2.0", con = "env/requirements.txt")
+  writeLines("name: example", con = "env/environment.yml")
+
+  # each file is listed once, however often the file is written
+  renv_infrastructure_write_rbuildignore(project)
+  renv_infrastructure_write_rbuildignore(project)
+
+  contents <- readLines(".Rbuildignore")
+  expect_equal(sum(contents == "^env/requirements\\.txt$"), 1L)
+  expect_equal(sum(contents == "^env/environment\\.yml$"), 1L)
+
+})
+
+test_that("Python package files outside the project are not added to .Rbuildignore", {
+
+  project <- renv_tests_scope()
+  writeLines(c("Type: Package", "Package: test"), con = "DESCRIPTION")
+
+  path <- renv_scope_tempfile("renv-requirements-", fileext = ".txt")
+  writeLines("example==2.0", con = path)
+  renv_scope_envvars(RENV_PATHS_PIP_REQUIREMENTS = path)
+
+  renv_infrastructure_write_rbuildignore(project)
+  expect_setequal(readLines(".Rbuildignore"), c("^renv$", "^renv\\.lock$"))
+
+})
+
 test_that("infrastructure can be removed", {
 
   renv_tests_scope("breakfast")

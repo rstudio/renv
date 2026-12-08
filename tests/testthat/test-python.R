@@ -123,6 +123,54 @@ test_that("virtualenvs in WORKON_HOME are recorded by name, however it is spelle
 
 })
 
+# https://github.com/rstudio/renv/issues/1933
+test_that("the requirements file can be placed with RENV_PATHS_PIP_REQUIREMENTS", {
+
+  project <- renv_tests_scope()
+  renv_scope_envvars(RENV_PATHS_PIP_REQUIREMENTS = "env/requirements.txt")
+  writeLines("other==1.0", con = "requirements.txt")
+
+  # snapshot writes the requested file, creating its directory
+  renv_scope_options(renv.hooks.pip_freeze = function(python) "example==2.0")
+  renv_python_virtualenv_snapshot(project, prompt = FALSE, python = "python")
+  expect_equal(readLines("env/requirements.txt"), "example==2.0")
+  expect_equal(readLines("requirements.txt"), "other==1.0")
+
+  # restore reads it back
+  restored <- NULL
+  renv_scope_options(
+    renv.hooks.pip_freeze = function(python) character(),
+    renv.hooks.pip_install_requirements = function(requirements, python) {
+      restored <<- requirements
+    }
+  )
+
+  renv_python_virtualenv_restore(project, prompt = FALSE, python = "python")
+  expect_equal(restored, "example==2.0")
+
+})
+
+test_that("use_python(FALSE) reports a requirements file placed elsewhere", {
+
+  project <- renv_tests_scope()
+  renv_scope_envvars(RENV_PATHS_PIP_REQUIREMENTS = "env/requirements.txt")
+
+  lockfile <- renv_lockfile_init(project)
+  lockfile$Python <- list(Version = "3.12", Type = "virtualenv")
+  renv_lockfile_write(lockfile, file = "renv.lock")
+
+  dir.create("env")
+  writeLines("example==2.0", con = "env/requirements.txt")
+
+  messages <- character()
+  emitter <- function(text) messages <<- c(messages, text)
+  renv_scope_options(renv.pretty.print.emitter = emitter)
+
+  renv_python_deactivate(project)
+  expect_match(messages, "env/requirements.txt", fixed = TRUE, all = FALSE)
+
+})
+
 test_that("installed Python packages are snapshotted / restored [virtualenv]", {
 
   skip_slow()

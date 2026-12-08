@@ -435,8 +435,8 @@ renv_python_deactivate <- function(project) {
   # notify the user about leftover files they may want to clean up
   candidates <- c(
     renv_paths_renv("python", project = project),
-    file.path(project, "requirements.txt"),
-    file.path(project, "environment.yml")
+    renv_paths_pip_requirements(project = project),
+    renv_paths_conda_export(project = project)
   )
 
   leftovers <- candidates[file.exists(candidates)]
