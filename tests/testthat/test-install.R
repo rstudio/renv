@@ -736,6 +736,52 @@ test_that("custom dependency fields in install are supported", {
   expect_true(renv_package_installed("egg"))
 })
 
+test_that("install(dependencies = <fields>) installs what a requested package requires", {
+
+  renv_tests_scope()
+
+  # oatmeal and toast are in the Depends of breakfast; bread in that of toast
+  install("breakfast", dependencies = "Config/Needs/protein")
+  expect_true(renv_package_installed("breakfast"))
+  expect_true(renv_package_installed("oatmeal"))
+  expect_true(renv_package_installed("toast"))
+  expect_true(renv_package_installed("bread"))
+
+})
+
+test_that("install(dependencies = 'Imports') installs the Depends of a requested package", {
+
+  renv_tests_scope()
+
+  install("toast", dependencies = "Imports")
+  expect_true(renv_package_installed("toast"))
+  expect_true(renv_package_installed("bread"))
+
+})
+
+test_that("install(dependencies = <fields>) installs what the project's packages require", {
+
+  renv_tests_scope()
+
+  contents <- heredoc("
+    Type: Project
+    Imports: egg
+    Config/Needs/website: breakfast
+  ")
+
+  writeLines(contents, con = "DESCRIPTION")
+  install(dependencies = "Config/Needs/website")
+
+  expect_true(renv_package_installed("breakfast"))
+  expect_true(renv_package_installed("oatmeal"))
+  expect_true(renv_package_installed("toast"))
+  expect_true(renv_package_installed("bread"))
+
+  # the fields still choose which of the project's packages are installed
+  expect_false(renv_package_installed("egg"))
+
+})
+
 test_that("install(exclude = ...) leaves out an excluded Suggests dependency", {
 
   renv_tests_scope()

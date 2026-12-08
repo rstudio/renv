@@ -1086,30 +1086,26 @@ renv_graph_deps_expand <- function(deps, external) {
 
 renv_graph_deps <- function(desc, fields = NULL, excluded = NULL) {
 
+  # a package can't be installed without its strong dependencies, so these
+  # are returned whatever fields were selected, as with dependencies =
+  # "Suggests" (#2519), and can't be left out on request (#1872)
   strong <- c("Depends", "Imports", "LinkingTo")
-  fields <- fields %||% strong
-
-  deps <- character()
-  for (field in fields) {
+  required <- character()
+  for (field in strong) {
     value <- renv_description_parse_field(desc[[field]])
-    deps <- c(deps, value$Package)
+    required <- c(required, value$Package)
   }
 
-  # a package can't be installed without its strong dependencies, so only
-  # other dependencies can be left out on request (#1872). check the strong
-  # fields even when they weren't selected, as with dependencies = "Suggests"
-  if (length(excluded)) {
-    required <- character()
-    for (field in strong) {
-      value <- renv_description_parse_field(desc[[field]])
-      required <- c(required, value$Package)
-    }
-    deps <- setdiff(deps, setdiff(excluded, required))
+  optional <- character()
+  for (field in setdiff(fields, strong)) {
+    value <- renv_description_parse_field(desc[[field]])
+    optional <- c(optional, value$Package)
   }
+
+  deps <- union(required, setdiff(optional, excluded))
 
   # exclude base packages (R, utils, methods, etc.)
-  deps <- setdiff(unique(deps), renv_packages_base())
-  deps
+  setdiff(deps, renv_packages_base())
 
 }
 
