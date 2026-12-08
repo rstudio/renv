@@ -2,6 +2,12 @@
 
 ## renv (development version)
 
+- The “Installing packages” vignette now describes how to set up a
+  project’s repositories so that binary packages are installed on
+  Windows, macOS and Linux alike. See
+  [`vignette("package-install", package = "renv")`](https://rstudio.github.io/renv/dev/articles/package-install.md).
+  ([\#1052](https://github.com/rstudio/renv/issues/1052))
+
 - Fixed an issue where
   [`renv::install()`](https://rstudio.github.io/renv/dev/reference/install.md)
   did not install the packages required by the packages it was asked to
