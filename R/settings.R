@@ -282,11 +282,11 @@ renv_settings_updated_ignore <- function(project, old, new) {
   renv_infrastructure_write_gitignore(project = project)
 }
 
-# the virtual types "binary" and "both" name a different platform on each
-# machine, so only concrete types make sense in a setting shared between them
-renv_settings_validate_binary_types <- function(value) {
+# unlike the "binary" package type, which names a different platform on each
+# machine, the "binary" filter means the same thing wherever a project is used
+renv_settings_validate_update_filter <- function(value) {
   pattern <- "^[[:lower:]]+[.]binary([.][[:alnum:]_-]+)?$"
-  is.character(value) && all(grepl(pattern, value))
+  is.character(value) && all(value == "binary" | grepl(pattern, value))
 }
 
 renv_settings_migrate <- function(project) {
@@ -434,16 +434,22 @@ renv_settings_impl <- function(name, default, scalar, validate, coerce, update) 
 #' dependencies (e.g., packages listed in `Suggests` or development tools
 #' like `devtools`) will be included. Defaults to `FALSE`.
 #'
-#' ## `update.binary.types`
+#' ## `update.filter`
 #'
-#' The binary package types that [update()] should wait for. Use this in a
-#' project shared between platforms, so that a package is only updated once
-#' its new version can be installed as a binary on each of them. For example,
-#' with `c("win.binary", "mac.binary.big-sur-arm64")`, a package is only
-#' updated when the project's package repositories also have a binary of the
-#' new version for Windows, and for macOS on Apple silicon. Use
-#' `.Platform$pkgType` to find the type used by a build of \R; note that it
-#' can change between releases of \R.
+#' Limits the updates that [update()] will install. Set this to `"binary"` in
+#' a project shared between platforms, and a package is only updated once the
+#' project's package repositories have a binary of its new version for Windows
+#' and for macOS, whichever platform [update()] is run on, Linux included.
+#' The binaries checked are those that CRAN builds for the version of \R in
+#' use; those which none of the project's package repositories provide are
+#' not waited for.
+#'
+#' To wait for other binaries, use binary package types in place of
+#' `"binary"`. For example, with `c("win.binary", "mac.binary.big-sur-arm64")`,
+#' a package is only updated once binaries of its new version are available
+#' for Windows, and for macOS on Apple silicon. Use `.Platform$pkgType` to find
+#' the type used by a build of \R; note that it can change between releases of
+#' \R.
 #'
 #' A package is not held back when its new version has no compiled code, as it
 #' can then be installed from source anywhere, or for a type whose operating
@@ -454,7 +460,7 @@ renv_settings_impl <- function(name, default, scalar, validate, coerce, update) 
 #'
 #' This setting only applies to packages updated from package repositories,
 #' and not to packages that an update needs but that are not yet installed.
-#' It is not used when pak is enabled. By default, no types are set, and
+#' It is not used when pak is enabled. By default, no filter is set, and
 #' [update()] does not wait for binaries.
 #'
 #' ## `use.cache`
@@ -623,11 +629,11 @@ settings <- list(
     update   = NULL
   ),
 
-  update.binary.types = renv_settings_impl(
-    name     = "update.binary.types",
+  update.filter = renv_settings_impl(
+    name     = "update.filter",
     default  = character(),
     scalar   = FALSE,
-    validate = renv_settings_validate_binary_types,
+    validate = renv_settings_validate_update_filter,
     coerce   = as.character,
     update   = NULL
   ),

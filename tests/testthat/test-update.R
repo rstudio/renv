@@ -287,7 +287,7 @@ test_that("update() waits for binaries of the types a project names", {
   renv_tests_scope_repos_custom(descriptions)
 
   install(c("tahini@1.0.0", "hummus@1.0.0", "falafel@1.0.0", "baba@1.0.0"))
-  settings$update.binary.types(type)
+  settings$update.filter(type)
 
   # the other platform only has a binary of the older tahini
   index <- heredoc("
@@ -332,6 +332,67 @@ test_that("update() waits for binaries of the types a project names", {
 
   # with nothing left to update, there is nothing to hold back
   expect_true(update(check = TRUE))
+
+})
+
+test_that("the 'binary' filter waits for the binaries that CRAN builds", {
+
+  skip_on_cran()
+  renv_tests_scope()
+  renv_scope_envvars(RENV_PATHS_CACHE = renv_scope_tempfile("renv-cache-"))
+  renv_scope_options(renv.index.enabled = FALSE)
+  init(bare = TRUE)
+
+  descriptions <- list(
+    heredoc("
+      Package: pita
+      Version: 1.0.0
+      NeedsCompilation: yes
+    "),
+    heredoc("
+      Package: pita
+      Version: 2.0.0
+      NeedsCompilation: yes
+    ")
+  )
+
+  renv_tests_scope_repos_custom(descriptions)
+
+  install("pita@1.0.0")
+  settings$update.filter("binary")
+
+  # a repository without binaries has none to wait for
+  updates <- update(check = TRUE)
+  expect_named(updates$new, "pita")
+
+  # the binaries for the platform running the tests are left out, as an
+  # index for them would have update() try to install one
+  types <- setdiff(renv_pkgtype_cran(), .Platform$pkgType)
+
+  old <- heredoc("
+    Package: pita
+    Version: 1.0.0
+  ")
+
+  new <- heredoc("
+    Package: pita
+    Version: 2.0.0
+  ")
+
+  # pita waits until every platform with binaries has the newer one
+  for (type in types)
+    renv_tests_update_binary_index(type, old)
+
+  renv_tests_update_binary_index(types[[1L]], new)
+
+  update()
+  expect_equal(renv_package_version("pita"), "1.0.0")
+
+  for (type in types)
+    renv_tests_update_binary_index(type, new)
+
+  update()
+  expect_equal(renv_package_version("pita"), "2.0.0")
 
 })
 
@@ -388,7 +449,7 @@ test_that("update() does not wait for binaries unless a project asks", {
   renv_tests_scope_repos_custom(descriptions)
 
   install("tzatziki@1.0.0")
-  expect_identical(settings$update.binary.types(), character())
+  expect_identical(settings$update.filter(), character())
 
   update()
   expect_equal(renv_package_version("tzatziki"), "2.0.0")

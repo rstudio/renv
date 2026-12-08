@@ -73,9 +73,9 @@ available on CRAN, that updated version will not be seen.
 
 In a project shared between platforms, a newly-released version of a
 package may be available as a binary on one platform before another. Use
-the \code{update.binary.types} project setting (see \link{settings}) to only update
-a package once binaries of its new version are available for each of the
-platforms used with the project.
+the \code{update.filter} project setting (see \link{settings}) to only update a
+package once binaries of its new version are available for each of those
+platforms.
 }
 \examples{
 \dontrun{

@@ -96,27 +96,35 @@ test_that("a settings global option is handled correctly", {
 })
 
 # https://github.com/rstudio/renv/issues/1188
-test_that("update.binary.types only accepts concrete binary package types", {
+test_that("update.filter accepts 'binary' and binary package types", {
 
   renv_tests_scope()
   init()
 
+  expect_identical(settings$update.filter(), character())
+
+  settings$update.filter("binary")
+  expect_equal(settings$update.filter(), "binary")
+
   types <- c("win.binary", "mac.binary.big-sur-arm64", "linux.binary.noble")
-  settings$update.binary.types(types)
-  expect_equal(settings$update.binary.types(), types)
+  settings$update.filter(types)
+  expect_equal(settings$update.filter(), types)
 
   # the setting survives being written to, and read from, the settings file
   persisted <- renv_settings_read_impl("renv/settings.json")
-  expect_equal(persisted$update.binary.types, types)
+  expect_equal(persisted$update.filter, types)
 
-  # "binary" names a different platform on each machine
-  expect_warning(settings$update.binary.types(c("win.binary", "binary")))
-  expect_equal(settings$update.binary.types(), character())
+  settings$update.filter(NULL)
+  expect_identical(settings$update.filter(), character())
 
-  expect_warning(settings$update.binary.types("source"))
-  expect_equal(settings$update.binary.types(), character())
+  # these say how a package is installed, not which binaries to wait for
+  expect_warning(settings$update.filter("source"))
+  expect_identical(settings$update.filter(), character())
 
-  expect_warning(settings$update.binary.types("win.binaryy"))
-  expect_equal(settings$update.binary.types(), character())
+  expect_warning(settings$update.filter(c("win.binary", "both")))
+  expect_identical(settings$update.filter(), character())
+
+  expect_warning(settings$update.filter("win.binaryy"))
+  expect_identical(settings$update.filter(), character())
 
 })
