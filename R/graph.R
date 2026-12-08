@@ -531,8 +531,7 @@ renv_graph_description_repository <- function(record, cache = FALSE) {
 # of the same version, as in renv_retrieve_cellar_find()
 renv_graph_description_cellar_find <- function(package, version = NULL) {
 
-  # an explicit request for binaries, e.g. install(type = "binary"),
-  # leaves out source archives
+  # use the binary cellar listing for an explicit binary request
   types <- renv_package_pkgtypes()
   if (grepl("\\bbinary\\b", the$install_pkg_type %||% ""))
     types <- "binary"

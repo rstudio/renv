@@ -144,17 +144,19 @@ jobs:
           }
         shell: pwsh
 
-      # setup-r-dependencies never caches pak, and CRAN has no Windows ARM
-      # binaries, so pak (one of renv's Suggests) would be built from source
-      # on every run. That build downloads a file from GitHub, which often
-      # fails with a 503 (r-lib/zip#161). Install the prebuilt pak that the
-      # action uses for itself instead; it is the same release as CRAN's.
-      # pak only keeps an installed package in place of one from CRAN's
-      # sources if its DESCRIPTION says 'Repository: CRAN' (see above), and
-      # the prebuilt one doesn't, so say so. If any of this fails, pak is
-      # built from source as before
-      - name: Install prebuilt pak (Windows ARM)
-        if: matrix.config.os == 'windows-11-arm'
+      # setup-r-dependencies never caches pak, so pak (one of renv's Suggests)
+      # would be built from source on every run wherever the repositories
+      # have no binary of it: on Windows ARM, and for R-devel on Linux, where
+      # the build takes about two minutes. On Windows ARM that build also
+      # downloads a file from GitHub, which often fails with a 503
+      # (r-lib/zip#161). Install the prebuilt pak that the action uses for
+      # itself instead; it is the same release as CRAN's. pak only keeps an
+      # installed package in place of one from CRAN's sources if its
+      # DESCRIPTION says 'Repository: CRAN' (see above), and the prebuilt one
+      # doesn't, so say so. If any of this fails, pak is built from source as
+      # before
+      - name: Install prebuilt pak (Windows ARM, R-devel)
+        if: matrix.config.os == 'windows-11-arm' || matrix.config.r == 'devel'
         run: |
           library <- Sys.getenv("R_LIBS_USER")
           dir.create(library, recursive = TRUE, showWarnings = FALSE)

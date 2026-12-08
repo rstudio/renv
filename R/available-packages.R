@@ -880,6 +880,16 @@ renv_available_packages_cellar <- function(type, project = NULL) {
   parsed <- renv_package_filename_parse(all)
   parsed <- renv_package_filename_filter(parsed)
   keep <- parsed[parsed$Ext %in% renv_package_extensions(type), ]
+
+  # Inspect archives with a shared extension on builds with a binary type.
+  # Builds with a source-only package type also use source archives here.
+  if (identical(type, "binary") && !identical(.Platform$pkgType, "source")) {
+    shared <- which(keep$Ext %in% renv_package_extensions("source"))
+    binary <- rep(TRUE, nrow(keep))
+    binary[shared] <- renv_available_packages_cellar_binary(keep$Path[shared])
+    keep <- keep[binary, ]
+  }
+
   if (nrow(keep) == 0L)
     return(NULL)
 
@@ -895,6 +905,26 @@ renv_available_packages_cellar <- function(type, project = NULL) {
     Repository = repository,
     File       = basename(keep$Path)
   )
+
+}
+
+# which of these archives hold binary packages? each archive has to be read
+# to tell, and the cellar is listed many times in one operation (e.g. once
+# for each package whose source snapshot() has to guess), so the answer is
+# kept for the rest of that operation
+renv_available_packages_cellar_binary <- function(paths) {
+  dynamic(
+    key   = list(paths = paths),
+    value = map_lgl(paths, renv_available_packages_cellar_binary_impl)
+  )
+}
+
+renv_available_packages_cellar_binary_impl <- function(path) {
+
+  # an entry that can't be read (e.g. a dangling symlink) is left out of the
+  # listing, so that it doesn't hide the other packages in the cellar
+  type <- catch(renv_package_type(path, quiet = TRUE))
+  identical(type, "binary")
 
 }
 

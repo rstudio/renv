@@ -48,6 +48,11 @@
   of a package given as the URL of a package archive, so that the
   installation failed when one of them was not already installed. (#2526)
 
+* `renv::update()` now uses the same package type and source preferences as
+  `renv::install()` when selecting a version from the package cellar. On R
+  builds with a binary package type, both functions skip source archives in
+  the cellar when `type = "binary"`. (#2525)
+
 * renv now uses the package cache when pak is enabled (the `pak.enabled`
   configuration option). `renv::restore()` installs the packages it finds in
   the cache from there, and asks pak only for the rest; and the packages pak

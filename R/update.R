@@ -177,39 +177,22 @@ renv_update_find_github_impl <- function(record) {
 
 
 renv_update_find_cellar <- function(records) {
-
-  # the cellar may hold a package as a source archive, a binary, or both
-  dbs <- lapply(renv_package_pkgtypes(), renv_available_packages_cellar)
-  packages <- unlist(lapply(dbs, `[[`, "Package"))
-  versions <- unlist(lapply(dbs, `[[`, "Version"))
-
-  lapply(
-    records,
-    renv_update_find_cellar_impl,
-    packages = packages,
-    versions = versions
-  )
-
+  lapply(records, renv_update_find_cellar_impl)
 }
 
-renv_update_find_cellar_impl <- function(record, packages, versions) {
+renv_update_find_cellar_impl <- function(record) {
 
-  # versions are read from file names, which need not hold a valid version;
-  # e.g. 'pkg_1.0.0 (1).tar.gz', as a browser names a repeated download
-  candidates <- versions[packages == record$Package]
-  parsed <- numeric_version(candidates, strict = FALSE)
-  valid <- !is.na(parsed)
-  if (!any(valid) || empty(record$Version))
+  if (empty(record$Version))
     return(NULL)
 
-  ordered <- order(parsed[valid], decreasing = TRUE)
-  latest <- candidates[valid][[ordered[[1L]]]]
-  if (renv_version_compare(latest, record$Version) != 1L)
+  # honor the same package type and source preferences as install()
+  latest <- renv_graph_description_cellar_find(record$Package)
+  if (is.null(latest) || !renv_version_gt(latest$Version, record$Version))
     return(NULL)
 
   # only the cellar is searched, so that a package kept there is never
   # replaced by a package of the same name from a package repository
-  list(Package = record$Package, Version = latest, Source = "Cellar")
+  list(Package = record$Package, Version = latest$Version, Source = "Cellar")
 
 }
 
