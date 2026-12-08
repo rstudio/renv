@@ -71,3 +71,26 @@ When using Conda environments, the following extensions are provided:
 - [`renv::restore()`](https://rstudio.github.io/renv/dev/reference/restore.md)
   calls `conda env [create/update] --file environment.yml` to install
   the previously-recorded set of Python packages.
+
+### Placing these files elsewhere
+
+By default, `requirements.txt` and `environment.yml` are written to the
+project directory. To keep them somewhere else, set the
+`RENV_PATHS_PIP_REQUIREMENTS` environment variable (for
+`requirements.txt`) or the `RENV_PATHS_CONDA_EXPORT` environment
+variable (for `environment.yml`). For example, to keep the requirements
+file next to a lockfile stored in the project’s `env` directory, you
+could add the following to the project’s `.Renviron`:
+
+    RENV_PATHS_LOCKFILE=env/renv.lock
+    RENV_PATHS_PIP_REQUIREMENTS=env/requirements.txt
+
+A relative path is resolved from the project directory. A path ending
+with a slash, such as `env/`, names a directory, in which the file keeps
+its usual name. Because
+[`renv::restore()`](https://rstudio.github.io/renv/dev/reference/restore.md)
+reads these files from the same paths, the variables need to be set the
+same way wherever the project is restored – for example, when building a
+Docker image. See
+[`?renv::paths`](https://rstudio.github.io/renv/dev/reference/paths.md)
+for more details.

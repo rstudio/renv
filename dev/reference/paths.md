@@ -36,6 +36,8 @@ are enumerated below:
 | `RENV_PATHS_LIBRARY_STAGING` | The parent path used for staged package installs. |
 | `RENV_PATHS_SANDBOX` | The path to the sandboxed R system library. |
 | `RENV_PATHS_LOCKFILE` | The path to the [lockfile](https://rstudio.github.io/renv/dev/reference/lockfile.md). |
+| `RENV_PATHS_PIP_REQUIREMENTS` | The path to the `requirements.txt` file recording the Python packages in a virtual environment. |
+| `RENV_PATHS_CONDA_EXPORT` | The path to the `environment.yml` file recording the Python packages in a Conda environment. |
 | `RENV_PATHS_CELLAR` | The path to the cellar, containing local package binaries and sources. |
 | `RENV_PATHS_SOURCE` | The path containing downloaded package sources. |
 | `RENV_PATHS_BINARY` | The path containing downloaded package binaries. |
@@ -62,6 +64,14 @@ installed into, which is the first entry of
 `renv::paths$library()`, and functions that use it such as
 [`renv::status()`](https://rstudio.github.io/renv/dev/reference/status.md),
 would then refer to a different path.
+
+`RENV_PATHS_LOCKFILE`, `RENV_PATHS_PIP_REQUIREMENTS` and
+`RENV_PATHS_CONDA_EXPORT` each name a file. A relative path is resolved
+from the project directory, and a path ending with a slash names a
+directory, in which the file keeps its usual name. For example, with
+`RENV_PATHS_PIP_REQUIREMENTS = "env/"`, renv uses `env/requirements.txt`
+within the project. These variables need to be set the same way wherever
+the project is restored.
 
 Staged package installations use a temporary directory within the
 project library root by default. When installing into a different

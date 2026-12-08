@@ -161,6 +161,28 @@ installed Python packages;</p></li>
 the previously-recorded set of Python packages.</p></li>
 </ul>
 </div>
+<div class="section level3">
+<h3 id="placing-these-files-elsewhere">Placing these files elsewhere<a class="anchor" aria-label="anchor" href="#placing-these-files-elsewhere"></a>
+</h3>
+<p>By default, <code>requirements.txt</code> and
+<code>environment.yml</code> are written to the project directory. To
+keep them somewhere else, set the
+<code>RENV_PATHS_PIP_REQUIREMENTS</code> environment variable (for
+<code>requirements.txt</code>) or the
+<code>RENV_PATHS_CONDA_EXPORT</code> environment variable (for
+<code>environment.yml</code>). For example, to keep the requirements
+file next to a lockfile stored in the project’s <code>env</code>
+directory, you could add the following to the project’s
+<code>.Renviron</code>:</p>
+<pre><code><span><span class="va">RENV_PATHS_LOCKFILE</span><span class="op">=</span><span class="va">env</span><span class="op">/</span><span class="va">renv.lock</span></span>
+<span><span class="va">RENV_PATHS_PIP_REQUIREMENTS</span><span class="op">=</span><span class="va">env</span><span class="op">/</span><span class="va">requirements.txt</span></span></code></pre>
+<p>A relative path is resolved from the project directory. A path ending
+with a slash, such as <code>env/</code>, names a directory, in which the
+file keeps its usual name. Because <code><a href="../reference/restore.html">renv::restore()</a></code> reads
+these files from the same paths, the variables need to be set the same
+way wherever the project is restored – for example, when building a
+Docker image. See <code><a href="../reference/paths.html">?renv::paths</a></code> for more details.</p>
+</div>
 </div>
   </main><aside class="col-md-3"><nav id="toc" aria-label="Table of contents"><h2>On this page</h2>
     </nav></aside>

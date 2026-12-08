@@ -2,6 +2,20 @@
 
 ## renv (development version)
 
+- The `requirements.txt` file that renv uses to record the Python
+  packages installed in a virtual environment can now be placed
+  elsewhere, by setting the `RENV_PATHS_PIP_REQUIREMENTS` environment
+  variable. A relative path is resolved from the project directory, and
+  a path ending with a slash (for example, `env/`) names the directory
+  to keep `requirements.txt` in. The existing `RENV_PATHS_CONDA_EXPORT`
+  environment variable, which does the same for the `environment.yml`
+  file of a Conda environment, now accepts the same kinds of paths, and
+  is documented in
+  [`?renv::paths`](https://rstudio.github.io/renv/dev/reference/paths.md).
+  A file placed elsewhere within an R package project is also added to
+  `.Rbuildignore`.
+  ([\#1933](https://github.com/rstudio/renv/issues/1933))
+
 - [`renv::update()`](https://rstudio.github.io/renv/dev/reference/update.md)
   can now wait for the new version of a package to become available as a
   binary on other platforms. Set the new `update.filter` project setting
