@@ -184,6 +184,15 @@ status <- function(project = NULL,
   renv_lockfile_records(lockfile) <- omit(renv_lockfile_records(lockfile), ignored)
   renv_lockfile_records(library) <- omit(renv_lockfile_records(library), ignored)
 
+  # a project whose lockfile records pak needs it installed, just as one
+  # which has it installed needs it recorded
+  known <- c(
+    names(renv_lockfile_records(library)),
+    names(renv_lockfile_records(lockfile))
+  )
+
+  packages <- union(packages, renv_pak_dependency("pak" %in% known))
+
   synchronized <- all(
     renv_status_check_consistent(lockfile, library, packages),
     renv_status_check_synchronized(lockfile, library),

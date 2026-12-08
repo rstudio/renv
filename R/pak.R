@@ -70,6 +70,16 @@ renv_pak_record <- function(lockfile = NULL, project = NULL) {
 
 }
 
+# when pak is enabled, the version of pak in use is part of the project's
+# state, since restore() installs the version recorded in the lockfile. renv
+# installs pak itself the first time it's needed, so pak only counts as a
+# package used by the project once the project has it
+# https://github.com/rstudio/renv/issues/2168
+renv_pak_dependency <- function(present) {
+  if (config$pak.enabled() && present)
+    "pak"
+}
+
 renv_pak_init_record <- function(record, force = FALSE, project = NULL) {
 
   # skip installation if this version of pak is already installed
