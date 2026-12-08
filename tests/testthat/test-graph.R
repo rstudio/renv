@@ -2184,6 +2184,46 @@ test_that("repository graph describes a version that crandb names", {
   expect_equal(desc$Version, "0.1.0")
   expect_equal(desc$Depends, "crandb-marker")
 
+  # the description keeps what the record that named the version says
+  expect_equal(desc$Repository, "CRAN")
+
+})
+
+test_that("repository graph describes a version that P3M names", {
+
+  renv_tests_scope()
+
+  # P3M names a binary of a version and where to get it, and no more
+  p3m <- renv_record_tag(
+    record = list(
+      Package    = "today",
+      Version    = "0.1.0",
+      Source     = "Repository",
+      Repository = "P3M"
+    ),
+    type = "binary",
+    url  = "https://packagemanager.posit.co/cran/2020-01-01/bin/macosx/contrib/4.0",
+    name = "P3M"
+  )
+
+  local_mocked_bindings(
+    renv_available_packages_latest = function(package, ...) p3m
+  )
+
+  record <- list(Package = "today", Source = "Repository")
+  desc <- renv_graph_description_repository(record)
+  expect_equal(desc$Version, "0.1.0")
+  expect_equal(desc$Depends, "R (>= 1.0.0)")
+  expect_equal(desc$Repository, "P3M")
+  expect_true(renv_record_tagged(desc))
+
+  # a version that nothing describes is still used as P3M named it
+  p3m$Version <- "9.9.9"
+  desc <- renv_graph_description_repository(record)
+  expect_equal(desc$Version, "9.9.9")
+  expect_null(desc$Depends)
+  expect_true(renv_record_tagged(desc))
+
 })
 
 # https://github.com/rstudio/renv/issues/2450

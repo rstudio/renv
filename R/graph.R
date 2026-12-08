@@ -124,8 +124,16 @@ renv_graph_init <- function(remotes,
       # the caller -- a lockfile record during restore(), an explicit
       # 'pkg@version' request, or a Remotes entry; those are only reported
       # below. record the decision on the description so that later checks
-      # (e.g. renv_graph_needs_update()) apply the same filter
-      if (renv_graph_pinned(package, records, desc, pinned)) {
+      # (e.g. renv_graph_needs_update()) apply the same filter.
+      #
+      # a package upgraded here wasn't pinned by where it came from, and
+      # isn't by where its new version comes from either, e.g. the cellar
+      ispinned <- if (package %in% upgraded)
+        renv_graph_pinned_record(package, records, pinned)
+      else
+        renv_graph_pinned(package, records, desc, pinned)
+
+      if (ispinned) {
         attr(desc, "pinned") <- TRUE
         assign(package, desc, envir = envir)
       }
@@ -459,17 +467,54 @@ renv_graph_description_repository <- function(record, cache = FALSE) {
       if (renv_record_archived(latest))
         return(as.list(renv_graph_description_archive_enrich(latest)))
 
-      if (renv_record_tagged(latest))
+      # what's left names a version without saying what that version depends
+      # on: crandb and P3M only know of versions. describe it as a version
+      # the repositories don't list, keeping the record's own fields. the
+      # record is used as it is when nothing describes that version
+      record$Version <- latest$Version
+      desc <- catch(
+        renv_graph_description_repository_version(
+          record = record,
+          latest = latest,
+          type   = type,
+          repos  = repos,
+          cache  = cache
+        )
+      )
+
+      if (inherits(desc, "error"))
         return(as.list(latest))
 
-      # an untagged record comes from crandb, which names a version without
-      # saying what that version depends on. the lookups that follow describe
-      # a version the repositories don't list, so carry on with that version
-      version <- latest$Version
-      record$Version <- version
+      for (field in names(desc))
+        if (is.null(latest[[field]]))
+          latest[[field]] <- desc[[field]]
+
+      return(as.list(latest))
 
     }
   }
+
+  renv_graph_description_repository_version(
+    record = record,
+    latest = latest,
+    type   = type,
+    repos  = repos,
+    cache  = cache
+  )
+
+}
+
+# describe a version of a package that the repositories' PACKAGES metadata
+# doesn't list. 'latest' is the result of the lookup of the latest version,
+# and 'repos' the repository a strict record is restricted to, if any
+renv_graph_description_repository_version <- function(record,
+                                                      latest,
+                                                      type,
+                                                      repos,
+                                                      cache)
+{
+  package <- record$Package
+  version <- record$Version
 
   # the lookups that follow each need a request of their own. a package that
   # will be installed from the cache needs none of them: the cached copy has

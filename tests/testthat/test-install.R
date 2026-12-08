@@ -1734,3 +1734,53 @@ test_that("install() upgrades what the new version of an upgraded package requir
   expect_equal(renv_package_version("pickle"), "2.0.0")
 
 })
+
+test_that("install() upgrades a package to a version in the cellar", {
+
+  renv_tests_scope()
+  renv_scope_envvars(RENV_PATHS_CACHE = renv_scope_tempfile("renv-cache-"))
+  init(bare = TRUE)
+
+  descriptions <- list(
+    heredoc("
+      Package: chutney
+      Version: 1.0.0
+    "),
+    heredoc("
+      Package: curry
+      Version: 1.0.0
+      Imports: chutney
+    ")
+  )
+
+  renv_tests_scope_repos_custom(descriptions)
+
+  # the newer chutney is only in the cellar
+  cellar <- renv_scope_tempfile("renv-cellar-")
+  ensure_directory(cellar)
+  renv_scope_envvars(RENV_PATHS_CELLAR = cellar)
+
+  sources <- renv_scope_tempfile("renv-cellar-sources-")
+  ensure_directory(file.path(sources, "chutney"))
+  description <- heredoc("
+    Package: chutney
+    Version: 2.0.0
+  ")
+  writeLines(description, con = file.path(sources, "chutney/DESCRIPTION"))
+
+  local({
+    renv_scope_wd(sources)
+    tar(file.path(cellar, "chutney_2.0.0.tar.gz"), "chutney", compression = "gzip")
+  })
+
+  install("chutney@1.0.0")
+  expect_equal(renv_package_version("chutney"), "1.0.0")
+
+  # the project's requirement is what upgrades chutney, so it has to
+  # still apply once chutney comes from the cellar
+  writeLines("Imports: chutney (>= 2.0.0)", con = "DESCRIPTION")
+  install("curry")
+  expect_true(renv_package_installed("curry"))
+  expect_equal(renv_package_version("chutney"), "2.0.0")
+
+})
