@@ -80,78 +80,117 @@ renv_graph_init <- function(remotes,
   if (bioc)
     renv_scope_bioconductor(project = bioproject, scope = scope)
 
-  # phase 2: resolve transitive dependencies with default fields
-  idx <- 1L
-  while (idx <= length(queue)) {
-    remote <- queue[[idx]]
-    idx <- idx + 1L
-    deps <- renv_graph_resolve(
-      remote   = remote,
-      envir    = envir,
-      sources  = sources,
-      records  = records,
-      pinned   = fixed,
-      excluded = excluded
-    )
-    queue <- c(queue, as.list(deps))
-  }
+  # an upgrade in phase 3 brings in the dependencies and the version
+  # requirements of the new version, so phases 2 and 3 are repeated until
+  # nothing more is upgraded. each package is upgraded at most once
+  upgraded <- character()
 
-  # phase 3: check version requirements; if a resolved package
-  # doesn't satisfy constraints from other packages in the graph,
-  # try to upgrade it to the latest available version
-  descriptions <- as.list(envir)
-  requirements <- renv_graph_requirements(descriptions, project = project)
+  repeat {
 
-  for (package in ls(envir = requirements)) {
-
-    desc <- descriptions[[package]]
-    version <- desc$Version
-    if (is.null(version))
-      next
-
-    # the project's own constraints shouldn't override a version pinned by
-    # the caller -- a lockfile record during restore(), an explicit
-    # 'pkg@version' request, or a Remotes entry; those are only reported below.
-    # record the decision on the description so that later checks (e.g.
-    # renv_graph_needs_update()) apply the same filter
-    if (renv_graph_pinned(package, records, desc, pinned)) {
-      attr(desc, "pinned") <- TRUE
-      descriptions[[package]] <- desc
-      assign(package, desc, envir = envir)
+    # phase 2: resolve transitive dependencies with default fields
+    idx <- 1L
+    while (idx <= length(queue)) {
+      remote <- queue[[idx]]
+      idx <- idx + 1L
+      deps <- renv_graph_resolve(
+        remote   = remote,
+        envir    = envir,
+        sources  = sources,
+        records  = records,
+        pinned   = fixed,
+        excluded = excluded
+      )
+      queue <- c(queue, as.list(deps))
     }
 
-    reqs <- renv_graph_requirements_active(requirements[[package]], desc)
-    if (renv_graph_compatible(version, reqs))
-      next
+    # phase 3: check version requirements; if a resolved package
+    # doesn't satisfy constraints from other packages in the graph,
+    # try to upgrade it to the latest available version
+    requirements <- renv_graph_requirements(as.list(envir), project = project)
 
-    # only a repository package can be upgraded by swapping in the latest
-    # repository version; for other sources, the unsatisfied requirement is
-    # reported below instead
-    source <- renv_record_source(desc, normalize = TRUE)
-    if (!source %in% c("repository", "bioconductor"))
-      next
+    queue <- list()
+    count <- length(upgraded)
 
-    # a strict record is upgraded within the repository it names. the latest
-    # version there may be older than the one recorded, and is then only
-    # worth taking if it satisfies the requirements
-    latest <- catch(renv_restore_strict_latest(package, desc))
-    if (inherits(latest, "error"))
-      next
+    for (package in ls(envir = requirements)) {
 
-    newer <- renv_version_gt(latest$Version, version)
-    if (!newer && !renv_graph_compatible(latest$Version, reqs))
-      next
+      # read the description from the graph, as resolving a package upgraded
+      # earlier in this pass can replace other packages through its Remotes
+      desc <- envir[[package]]
+      version <- desc$Version
+      if (is.null(version))
+        next
 
-    # the package now comes from the repositories at the latest version, so a
-    # fallback retrieval must use that record rather than the caller's
-    desc$Version <- latest$Version
-    attr(desc, "record") <- latest
-    descriptions[[package]] <- desc
-    assign(package, desc, envir = envir)
+      # the project's own constraints shouldn't override a version pinned by
+      # the caller -- a lockfile record during restore(), an explicit
+      # 'pkg@version' request, or a Remotes entry; those are only reported
+      # below. record the decision on the description so that later checks
+      # (e.g. renv_graph_needs_update()) apply the same filter.
+      #
+      # a package upgraded here wasn't pinned by where it came from, and
+      # isn't by where its new version comes from either, e.g. the cellar
+      ispinned <- if (package %in% upgraded)
+        renv_graph_pinned_record(package, records, pinned)
+      else
+        renv_graph_pinned(package, records, desc, pinned)
+
+      if (ispinned) {
+        attr(desc, "pinned") <- TRUE
+        assign(package, desc, envir = envir)
+      }
+
+      reqs <- renv_graph_requirements_active(requirements[[package]], desc)
+      if (renv_graph_compatible(version, reqs))
+        next
+
+      if (package %in% upgraded)
+        next
+
+      # only a repository package can be upgraded by swapping in the latest
+      # repository version; for other sources, the unsatisfied requirement is
+      # reported below instead
+      source <- renv_record_source(desc, normalize = TRUE)
+      if (!source %in% c("repository", "bioconductor"))
+        next
+
+      # a strict record is upgraded within the repository it names. the latest
+      # version there may be older than the one recorded, and is then only
+      # worth taking if it satisfies the requirements
+      latest <- catch(renv_restore_strict_latest(package, desc))
+      if (inherits(latest, "error"))
+        next
+
+      newer <- renv_version_gt(latest$Version, version)
+      if (!newer && !renv_graph_compatible(latest$Version, reqs))
+        next
+
+      # the package now comes from the repositories at the latest version, so
+      # resolve it again from that record: the dependencies of that version
+      # can differ from those of the version it replaces, and a fallback
+      # retrieval must use that record rather than the caller's
+      # https://github.com/rstudio/renv/issues/2520
+      rm(list = package, envir = envir)
+      deps <- renv_graph_resolve(
+        remote   = latest,
+        envir    = envir,
+        sources  = sources,
+        records  = records,
+        fields   = attr(desc, "dependency_fields", exact = TRUE),
+        pinned   = fixed,
+        excluded = excluded
+      )
+
+      queue <- c(queue, as.list(deps))
+      upgraded <- c(upgraded, package)
+
+    }
+
+    if (length(upgraded) == count)
+      break
 
   }
 
   # warn about any remaining unsatisfied version requirements
+  descriptions <- as.list(envir)
   renv_graph_requirements_check(descriptions, requirements)
 
   descriptions
@@ -421,13 +460,61 @@ renv_graph_description_repository <- function(record, cache = FALSE) {
 
   if (!inherits(latest, "error")) {
     if (is.null(version) || identical(latest$Version, version)) {
+
       if (identical(renv_record_source(latest, normalize = TRUE), "cellar"))
-        latest <- renv_graph_description_cellar(latest)
-      else if (renv_record_archived(latest))
-        latest <- renv_graph_description_archive_enrich(latest)
+        return(as.list(renv_graph_description_cellar(latest)))
+
+      if (renv_record_archived(latest))
+        return(as.list(renv_graph_description_archive_enrich(latest)))
+
+      # what's left names a version without saying what that version depends
+      # on: crandb and P3M only know of versions. describe it as a version
+      # the repositories don't list, keeping the record's own fields. the
+      # record is used as it is when nothing describes that version
+      record$Version <- latest$Version
+      desc <- catch(
+        renv_graph_description_repository_version(
+          record = record,
+          latest = latest,
+          type   = type,
+          repos  = repos,
+          cache  = cache
+        )
+      )
+
+      if (inherits(desc, "error"))
+        return(as.list(latest))
+
+      for (field in names(desc))
+        if (is.null(latest[[field]]))
+          latest[[field]] <- desc[[field]]
+
       return(as.list(latest))
+
     }
   }
+
+  renv_graph_description_repository_version(
+    record = record,
+    latest = latest,
+    type   = type,
+    repos  = repos,
+    cache  = cache
+  )
+
+}
+
+# describe a version of a package that the repositories' PACKAGES metadata
+# doesn't list. 'latest' is the result of the lookup of the latest version,
+# and 'repos' the repository a strict record is restricted to, if any
+renv_graph_description_repository_version <- function(record,
+                                                      latest,
+                                                      type,
+                                                      repos,
+                                                      cache)
+{
+  package <- record$Package
+  version <- record$Version
 
   # the lookups that follow each need a request of their own. a package that
   # will be installed from the cache needs none of them: the cached copy has

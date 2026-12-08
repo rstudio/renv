@@ -1640,3 +1640,147 @@ test_that("install() doesn't report up-to-date packages as failures after a roll
   expect_false(grepl("oatmeal", conditionMessage(error)))
 
 })
+
+# https://github.com/rstudio/renv/issues/2520
+test_that("install() installs the dependencies a package gains when upgraded", {
+
+  renv_tests_scope()
+  renv_scope_envvars(RENV_PATHS_CACHE = renv_scope_tempfile("renv-cache-"))
+  init(bare = TRUE)
+
+  # sauce gains a dependency on garnish in 2.0.0, which dish requires
+  descriptions <- list(
+    heredoc("
+      Package: garnish
+      Version: 1.0.0
+    "),
+    heredoc("
+      Package: sauce
+      Version: 1.0.0
+    "),
+    heredoc("
+      Package: sauce
+      Version: 2.0.0
+      Imports: garnish
+    "),
+    heredoc("
+      Package: dish
+      Version: 1.0.0
+      Imports: sauce (>= 2.0.0)
+    ")
+  )
+
+  renv_tests_scope_repos_custom(descriptions)
+
+  # the project depends on sauce, so the installed version is kept
+  # when another package is installed
+  writeLines("Imports: sauce", con = "DESCRIPTION")
+  install("sauce@1.0.0")
+  expect_equal(renv_package_version("sauce"), "1.0.0")
+  expect_false(renv_package_installed("garnish"))
+
+  # unless that package needs a newer version
+  install("dish")
+  expect_true(renv_package_installed("dish"))
+  expect_equal(renv_package_version("sauce"), "2.0.0")
+  expect_true(renv_package_installed("garnish"))
+
+})
+
+test_that("install() upgrades what the new version of an upgraded package requires", {
+
+  renv_tests_scope()
+  renv_scope_envvars(RENV_PATHS_CACHE = renv_scope_tempfile("renv-cache-"))
+  init(bare = TRUE)
+
+  # relish 2.0.0 requires a newer pickle than relish 1.0.0 does
+  descriptions <- list(
+    heredoc("
+      Package: pickle
+      Version: 1.0.0
+    "),
+    heredoc("
+      Package: pickle
+      Version: 2.0.0
+    "),
+    heredoc("
+      Package: relish
+      Version: 1.0.0
+      Imports: pickle
+    "),
+    heredoc("
+      Package: relish
+      Version: 2.0.0
+      Imports: pickle (>= 2.0.0)
+    "),
+    heredoc("
+      Package: hotdog
+      Version: 1.0.0
+      Imports: relish (>= 2.0.0)
+    ")
+  )
+
+  renv_tests_scope_repos_custom(descriptions)
+
+  writeLines("Imports: pickle, relish", con = "DESCRIPTION")
+  install(c("pickle@1.0.0", "relish@1.0.0"))
+  expect_equal(renv_package_version("pickle"), "1.0.0")
+  expect_equal(renv_package_version("relish"), "1.0.0")
+
+  # hotdog needs the newer relish, which in turn needs the newer pickle
+  install("hotdog")
+  expect_true(renv_package_installed("hotdog"))
+  expect_equal(renv_package_version("relish"), "2.0.0")
+  expect_equal(renv_package_version("pickle"), "2.0.0")
+
+})
+
+test_that("install() upgrades a package to a version in the cellar", {
+
+  renv_tests_scope()
+  renv_scope_envvars(RENV_PATHS_CACHE = renv_scope_tempfile("renv-cache-"))
+  init(bare = TRUE)
+
+  descriptions <- list(
+    heredoc("
+      Package: chutney
+      Version: 1.0.0
+    "),
+    heredoc("
+      Package: curry
+      Version: 1.0.0
+      Imports: chutney
+    ")
+  )
+
+  renv_tests_scope_repos_custom(descriptions)
+
+  # the newer chutney is only in the cellar
+  cellar <- renv_scope_tempfile("renv-cellar-")
+  ensure_directory(cellar)
+  renv_scope_envvars(RENV_PATHS_CELLAR = cellar)
+
+  sources <- renv_scope_tempfile("renv-cellar-sources-")
+  ensure_directory(file.path(sources, "chutney"))
+  description <- heredoc("
+    Package: chutney
+    Version: 2.0.0
+  ")
+  writeLines(description, con = file.path(sources, "chutney/DESCRIPTION"))
+
+  local({
+    renv_scope_wd(sources)
+    tar(file.path(cellar, "chutney_2.0.0.tar.gz"), "chutney", compression = "gzip")
+  })
+
+  install("chutney@1.0.0")
+  expect_equal(renv_package_version("chutney"), "1.0.0")
+
+  # the project's requirement is what upgrades chutney, so it has to
+  # still apply once chutney comes from the cellar
+  writeLines("Imports: chutney (>= 2.0.0)", con = "DESCRIPTION")
+  install("curry")
+  expect_true(renv_package_installed("curry"))
+  expect_equal(renv_package_version("chutney"), "2.0.0")
+
+})
