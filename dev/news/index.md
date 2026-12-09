@@ -2,6 +2,11 @@
 
 ## renv (development version)
 
+- On Windows, renv no longer uses an installation of Rtools 4.4 with R
+  4.5 and newer, which require Rtools 4.5. Previously, renv placed
+  Rtools 4.4 on the `PATH` when installing packages with those versions
+  of R if Rtools 4.5 was not installed.
+
 - Fixed an issue where
   [`renv::install()`](https://rstudio.github.io/renv/dev/reference/install.md),
   called without packages and with pak integration enabled (the
