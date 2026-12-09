@@ -1,5 +1,11 @@
 # renv (development version)
 
+* renv's internal map of Bioconductor releases to their associated R versions
+  now includes Bioconductor 3.23, 3.24 and 3.25. renv uses this map to warn
+  when a project pins a Bioconductor release which wasn't built for the
+  version of R in use; without these entries, no warning was issued for
+  projects using those releases.
+
 * Fixed an issue where R failed to start with "evaluation nested too deeply"
   when the renv autoloader was disabled for a project in the user's home
   directory. The `.Rprofile` of such a project is also the user profile,
