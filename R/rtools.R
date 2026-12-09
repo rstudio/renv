@@ -222,14 +222,17 @@ renv_rtools_required <- function(version = getRversion(),
 # the URL of the CRAN page describing a series of Rtools
 renv_rtools_page_url <- function(series) {
 
-  root <- "https://cran.r-project.org/bin/windows/Rtools"
   nn <- gsub(".", "", series, fixed = TRUE)
 
-  # Rtools 4.0 is documented on a single page; later series have their own
-  if (series == "4.0")
-    file.path(root, sprintf("rtools%s.html", nn))
-  else
-    file.path(root, sprintf("rtools%s", nn), "rtools.html")
+  # Rtools 4.0 is documented on a single page, which CRAN has moved to its
+  # archive together with the installers; later series have their own page
+  if (series == "4.0") {
+    root <- "https://cran-archive.r-project.org/bin/windows/Rtools"
+    return(file.path(root, sprintf("rtools%s.html", nn)))
+  }
+
+  root <- "https://cran.r-project.org/bin/windows/Rtools"
+  file.path(root, sprintf("rtools%s", nn), "rtools.html")
 
 }
 

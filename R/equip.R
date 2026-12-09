@@ -114,11 +114,22 @@ renv_equip_windows_rtools_run <- function(installer) {
   # refuses; launch it through the shell instead so that Windows can prompt.
   # note that 'start' treats its first quoted argument as a window title, so
   # an empty title ("") is required for the installer path to be run
-  args <- c(
-    "/c", "start", "\"\"", "/wait",
-    shQuote(installer),
-    "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"
+  #
+  # 'cmd /c start' exits with status 0 whatever the installer's own exit
+  # status was, so that status is passed on explicitly. it is only known
+  # once the installer has finished, hence delayed expansion ('/v:on'); the
+  # installer path is expanded the same way so that cmd doesn't interpret
+  # any special characters in it
+  renv_scope_envvars(RENV_RTOOLS_INSTALLER = installer)
+
+  command <- paste(
+    "start", "\"\"", "/wait",
+    "\"!RENV_RTOOLS_INSTALLER!\"",
+    "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART",
+    "&", "exit", "!errorlevel!"
   )
+
+  args <- c("/v:on", "/c", paste0("\"", command, "\""))
 
   printf("- Running the Rtools installer ... ")
   status <- suppressWarnings(system2("cmd", args, stdout = FALSE, stderr = FALSE))
