@@ -1,5 +1,14 @@
 # renv (development version)
 
+* Fixed an issue where `renv::install()`, called without packages and with
+  pak integration enabled (the `pak.enabled` configuration option), updated
+  the packages already installed in the project library, and did not install
+  the packages the project uses that were missing. `renv::install()` now
+  installs the project's missing packages and leaves the installed ones as
+  they are, as it does without pak, and `renv::install(exclude = <...>)`
+  installs the project's other missing packages rather than doing nothing.
+  Use `renv::update()` to update installed packages.
+
 * renv's internal map of Bioconductor releases to their associated R versions
   now includes Bioconductor 3.23, 3.24 and 3.25. renv uses this map to warn
   when a project pins a Bioconductor release which wasn't built for the

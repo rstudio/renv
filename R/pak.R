@@ -220,18 +220,9 @@ renv_pak_update <- function(project, library, prompt) {
   # treats a directory as a package if its DESCRIPTION has a 'Package' field,
   # and a DESCRIPTION used just to declare explicit dependencies needs none
   # https://github.com/rstudio/renv/issues/1692
-  if (renv_project_type(project) == "package") {
+  if (renv_project_type(project) == "package")
+    return(renv_pak_install_dev_deps(project, library, prompt))
 
-    result <- pak$local_install_dev_deps(
-      root = project,
-      lib  = library[[1L]],
-      ask  = prompt
-    )
-
-    renv_pak_cache_synchronize(result, project = project)
-    return(result)
-  }
-  
   # read description files for all installed packages
   # TODO: do we want to also update packages in other library paths,
   # or just packages installed in the project library?
@@ -284,6 +275,63 @@ renv_pak_remote <- function(spec) {
 
 }
 
+renv_pak_install_dev_deps <- function(project, library, prompt) {
+
+  pak <- renv_namespace_load("pak")
+
+  result <- pak$local_install_dev_deps(
+    root = project,
+    lib  = library[[1L]],
+    ask  = prompt
+  )
+
+  renv_pak_cache_synchronize(result, project = project)
+  result
+
+}
+
+# the packages install() installs when it is given none: those the project
+# uses and does not have, as without pak. each is named by package, and is
+# either the package's name or, when the project's DESCRIPTION file lists
+# the package in Remotes, the record for that remote
+renv_pak_install_dependencies <- function(project, library, exclude) {
+
+  packages <- renv_snapshot_dependencies(project, dev = TRUE)
+
+  ignored <- c(
+    "renv",
+    renv_packages_base(),
+    renv_project_ignored_packages(project),
+    exclude
+  )
+
+  packages <- setdiff(packages, ignored)
+
+  # pak installs the latest version of a package it is asked for by name,
+  # even with 'upgrade = FALSE', so only ask for the packages that are missing
+  installed <- map_lgl(packages, renv_package_installed, lib.loc = library)
+  packages <- packages[!installed]
+  if (empty(packages))
+    return(list())
+
+  remotes <- renv_description_remotes(file.path(project, "DESCRIPTION"))
+
+  requests <- lapply(packages, function(package) {
+
+    # a remote which names its package is resolved lazily
+    remote <- remotes[[package]] %||% package
+    if (is.function(remote))
+      remote <- remote()
+
+    remote
+
+  })
+
+  names(requests) <- packages
+  requests
+
+}
+
 renv_pak_install <- function(packages,
                              library,
                              type,
@@ -291,7 +339,8 @@ renv_pak_install <- function(packages,
                              prompt,
                              project,
                              include = NULL,
-                             exclude = NULL)
+                             exclude = NULL,
+                             update  = FALSE)
 {
   pak <- renv_namespace_load("pak")
 
@@ -306,6 +355,26 @@ renv_pak_install <- function(packages,
   name <- Sys.getenv("_R_CHECK_PACKAGE_NAME_", unset = NA)
   if (identical(name, "renv"))
     renv_scope_envvars("_R_CHECK_PACKAGE_NAME_" = NULL)
+
+  # packages the caller asked for are reinstalled. when none are asked for,
+  # install() installs the packages the project uses, as it does without pak,
+  # and those are only installed when missing
+  requested <- length(packages) > 0L || length(include) > 0L
+  if (!requested) {
+
+    # update() with no packages updates the packages which are installed
+    if (update)
+      return(renv_pak_update(project, library, prompt))
+
+    # pak reads the version requirements and remotes of a package project
+    # from its DESCRIPTION file itself, but can't be asked to leave some
+    # of its dependencies out
+    if (renv_project_type(project) == "package" && empty(exclude))
+      return(renv_pak_install_dev_deps(project, library, prompt))
+
+    packages <- renv_pak_install_dependencies(project, library, exclude)
+
+  }
 
   # convert the requested packages into pak-compatible remote specifications.
   # some callers (e.g. renv::use(), rebuild(), repair()) hand us a named list
@@ -333,11 +402,6 @@ renv_pak_install <- function(packages,
   nms <- names(packages) %||% rep.int("", length(specs))
   names(specs) <- ifelse(nzchar(nms), nms, specs)
 
-  # remember whether the caller explicitly scoped this install so we can
-  # distinguish "no scope at all" (let pak update the project) from "explicit
-  # scope filtered to empty" (no-op, matching the non-pak path)
-  explicit <- length(specs) > 0L || length(include) > 0L || length(exclude) > 0L
-
   # apply include / exclude consistently with the non-pak install path,
   # so the semantics of these arguments don't depend on the installer.
   # if no packages were specified positionally but include was, treat it
@@ -354,15 +418,9 @@ renv_pak_install <- function(packages,
   if (length(include))
     specs <- specs[names(specs) %in% include]
 
-  # if no packages remain, fall through to a project-wide update only when
-  # the caller did not provide an explicit scope; otherwise treat this as
-  # a no-op so we don't surprise the user with an unintended update
   if (length(specs) == 0L) {
-    if (explicit) {
-      writef("- There are no packages to install.")
-      return(invisible(list()))
-    }
-    return(renv_pak_update(project, library, prompt))
+    writef("- There are no packages to install.")
+    return(invisible(list()))
   }
 
   # pak doesn't support ':' as a sub-directory separator, so try to
@@ -381,8 +439,11 @@ renv_pak_install <- function(packages,
 
     params <- c(
       if (identical(type, "source")) "source",
-      "reinstall"
+      if (requested) "reinstall"
     )
+
+    if (empty(params))
+      return(package)
 
     # pak (pkgdepends) reads everything after the first '?' as an '&'-separated
     # query; append with '&' if the spec already carries a query, '?' otherwise

@@ -12,12 +12,110 @@ test_that("renv::install() works in projects using pak", {
   quietly(install("breakfast@0.1.0"))
   expect_true(renv_package_installed("breakfast"))
   expect_equal(renv_package_version("breakfast"), "0.1.0")
-  
-  # try using 'install()' to update all installed packages
+
+})
+
+test_that("install() installs the packages a project uses with pak", {
+
+  skip_on_cran()
+  skip_on_windows()
+  skip_if_not_installed("pak")
+  pak <- renv_namespace_load("pak")
+  renv_scope_options(renv.config.pak.enabled = TRUE)
+  project <- renv_tests_scope(c("bread", "oatmeal"))
+
   quietly(install())
-  expect_true(renv_package_installed("breakfast"))
-  expect_equal(renv_package_version("breakfast"), "1.0.0")
-  
+  expect_true(renv_package_installed("bread"))
+  expect_true(renv_package_installed("oatmeal"))
+
+})
+
+test_that("install() leaves installed packages as they are with pak", {
+
+  skip_on_cran()
+  skip_on_windows()
+  skip_if_not_installed("pak")
+  pak <- renv_namespace_load("pak")
+  renv_scope_options(renv.config.pak.enabled = TRUE)
+  project <- renv_tests_scope("breakfast")
+
+  # a newer version of 'breakfast' is available, but install() only
+  # installs what is missing; update() is what updates packages
+  quietly(install("breakfast@0.1.0"))
+  quietly(install())
+  expect_equal(renv_package_version("breakfast"), "0.1.0")
+
+})
+
+test_that("install(exclude = ...) leaves out packages a project uses with pak", {
+
+  skip_on_cran()
+  skip_on_windows()
+  skip_if_not_installed("pak")
+  pak <- renv_namespace_load("pak")
+  renv_scope_options(renv.config.pak.enabled = TRUE)
+  project <- renv_tests_scope(c("bread", "oatmeal"))
+
+  quietly(install(exclude = "oatmeal"))
+  expect_true(renv_package_installed("bread"))
+  expect_false(renv_package_installed("oatmeal"))
+
+})
+
+test_that("install() without packages asks pak for what the project needs", {
+
+  skip_if_not_installed("pak")
+  renv_scope_options(renv.config.pak.enabled = TRUE)
+  project <- renv_tests_scope("oatmeal")
+
+  called <- list()
+  local_mocked_bindings(renv_pak_init = function(...) invisible(NULL))
+  local_mocked_bindings(
+    .package = "pak",
+    local_install_dev_deps = function(...) {
+      called <<- list(fn = "local_install_dev_deps")
+      invisible(NULL)
+    },
+    pkg_install = function(pkg, upgrade, ...) {
+      called <<- list(fn = "pkg_install", pkg = pkg, upgrade = upgrade)
+      invisible(data.frame(package = character()))
+    }
+  )
+
+  # the packages the project uses are requested as they are: not
+  # reinstalled, and not upgraded
+  quietly(install())
+  expect_equal(called$fn, "pkg_install")
+  expect_equal(unname(called$pkg), "oatmeal")
+  expect_false(called$upgrade)
+
+  # a package named in the Remotes field of the project's DESCRIPTION file
+  # is requested from there, whether the project uses it in that file
+  # ('bread') or elsewhere ('oatmeal')
+  writeLines(
+    c("Imports: bread", "Remotes: bread@0.1.0, oatmeal@1.0.0"),
+    con = file.path(project, "DESCRIPTION")
+  )
+  quietly(install())
+  expect_setequal(called$pkg, c("oatmeal@1.0.0", "bread@0.1.0"))
+
+  # an excluded package is left out
+  quietly(install(exclude = "bread"))
+  expect_equal(unname(called$pkg), "oatmeal@1.0.0")
+
+  # pak reads the DESCRIPTION file of a package project itself
+  writeLines(
+    c("Type: Package", "Package: example", "Imports: bread"),
+    con = file.path(project, "DESCRIPTION")
+  )
+  quietly(install())
+  expect_equal(called$fn, "local_install_dev_deps")
+
+  # unless some of its dependencies are to be left out
+  quietly(install(exclude = "oatmeal"))
+  expect_equal(called$fn, "pkg_install")
+  expect_equal(unname(called$pkg), "bread")
+
 })
 
 test_that("install(include = ...) installs requested packages with pak (#2281)", {
