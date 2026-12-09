@@ -80,9 +80,11 @@ renv_rtools_compatible <- function(spec, rversion = getRversion()) {
   if (is.null(spec$version))
     return(FALSE)
 
+  # only the newest series is left open-ended, as it serves newer releases
+  # of R until the next series appears; cap it when adding that series
   ranges <- list(
     "4.5" = c("4.5.0", "9.9.9"),
-    "4.4" = c("4.4.0", "9.9.9"),
+    "4.4" = c("4.4.0", "4.5.0"),
     "4.3" = c("4.3.0", "4.4.0"),
     "4.2" = c("4.2.0", "4.3.0"),
     "4.0" = c("4.0.0", "4.2.0"),
@@ -222,14 +224,17 @@ renv_rtools_required <- function(version = getRversion(),
 # the URL of the CRAN page describing a series of Rtools
 renv_rtools_page_url <- function(series) {
 
-  root <- "https://cran.r-project.org/bin/windows/Rtools"
   nn <- gsub(".", "", series, fixed = TRUE)
 
-  # Rtools 4.0 is documented on a single page; later series have their own
-  if (series == "4.0")
-    file.path(root, sprintf("rtools%s.html", nn))
-  else
-    file.path(root, sprintf("rtools%s", nn), "rtools.html")
+  # Rtools 4.0 is documented on a single page, which CRAN has moved to its
+  # archive together with the installers; later series have their own page
+  if (series == "4.0") {
+    root <- "https://cran-archive.r-project.org/bin/windows/Rtools"
+    return(file.path(root, sprintf("rtools%s.html", nn)))
+  }
+
+  root <- "https://cran.r-project.org/bin/windows/Rtools"
+  file.path(root, sprintf("rtools%s", nn), "rtools.html")
 
 }
 

@@ -66,6 +66,8 @@ test_that("Rtools compatibility follows the series' supported R versions", {
 
   expect_true(renv_rtools_compatible(spec("4.2"), rversion = "4.2.1"))
   expect_false(renv_rtools_compatible(spec("4.2"), rversion = "4.3.0"))
+  expect_true(renv_rtools_compatible(spec("4.4"), rversion = "4.4.2"))
+  expect_false(renv_rtools_compatible(spec("4.4"), rversion = "4.5.0"))
   expect_true(renv_rtools_compatible(spec("4.5"), rversion = "4.6.0"))
   expect_false(renv_rtools_compatible(spec("4.6"), rversion = "4.5.1"))
   expect_true(renv_rtools_compatible(spec("4.6"), rversion = "4.7.0"))
@@ -79,8 +81,8 @@ test_that("the available Rtools series can be read from the CRAN index page", {
     '<a href="rtools45/rtools.html">RTools 4.5</a>',
     '<a href="rtools44/rtools.html">RTools 4.4</a>',
     '<a href="rtools42/rtools.html">RTools 4.2</a>',
-    '<a href="rtools40.html">RTools 4.0</a>',
-    '<a href="history.html">old versions</a>'
+    '<a href="https://cran-archive.r-project.org/bin/windows/Rtools/rtools40.html">RTools 4.0</a>',
+    '<a href="https://cran-archive.r-project.org/bin/windows/Rtools/history.html">old versions</a>'
   )
 
   expect_equal(renv_rtools_series_parse(html), c("4.0", "4.2", "4.4", "4.5"))
@@ -92,7 +94,7 @@ test_that("the Rtools installer URL is read from the series page", {
 
   expect_equal(
     renv_rtools_page_url("4.0"),
-    "https://cran.r-project.org/bin/windows/Rtools/rtools40.html"
+    "https://cran-archive.r-project.org/bin/windows/Rtools/rtools40.html"
   )
 
   expect_equal(
@@ -134,5 +136,20 @@ test_that("the Rtools installer URL is read from the series page", {
     renv_rtools_installer_url_parse(html, "4.0", arch = "i386"),
     "rtools40-i686.exe"
   )
+
+})
+
+test_that("the exit status of the Rtools installer is reported", {
+
+  skip_on_cran()
+  skip_if(!renv_platform_windows())
+
+  # stands in for an installer which fails: 'where' rejects the installer's
+  # arguments, and exits with a non-zero status
+  where <- file.path(Sys.getenv("SystemRoot"), "System32", "where.exe")
+  skip_if(!file.exists(where))
+
+  status <- renv_equip_windows_rtools_run(where)
+  expect_equal(status, 2L)
 
 })
