@@ -232,6 +232,27 @@ renv_file_move <- function(source, target, overwrite = FALSE) {
 
 }
 
+# attempt to rename 'source' to 'target'; returns TRUE if the rename succeeded,
+# and FALSE otherwise (e.g. because the paths live on different filesystems)
+renv_file_rename <- function(source, target) {
+  status <- catchall(file.rename(source, target))
+  identical(status, TRUE) && renv_file_exists(target)
+}
+
+# whether a directory in 'source' can be renamed into the directory 'target';
+# it can't when the two are on different filesystems. the probe has to be a
+# directory: on Windows, renaming a file to another volume copies it instead
+renv_file_renameable <- function(source, target) {
+
+  from <- tempfile(".renv-probe-", tmpdir = source)
+  to <- tempfile(".renv-probe-", tmpdir = target)
+  defer(unlink(c(from, to), recursive = TRUE))
+
+  status <- catchall(dir.create(from))
+  identical(status, TRUE) && renv_file_rename(from, to)
+
+}
+
 renv_file_link <- function(source, target, overwrite = FALSE) {
 
   if (renv_file_same(source, target))

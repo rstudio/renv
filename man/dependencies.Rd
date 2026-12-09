@@ -11,7 +11,8 @@ dependencies(
   quiet = NULL,
   progress = TRUE,
   errors = c("reported", "fatal", "ignored"),
-  dev = FALSE
+  dev = FALSE,
+  follow = FALSE
 )
 }
 \arguments{
@@ -52,6 +53,10 @@ Development dependencies include packages listed in the \code{Suggests} field
 of a \code{DESCRIPTION} found in the project root, and roxygen2 or devtools if
 their use is implied by other project metadata. They also include packages
 used in \verb{~/.Rprofile} if \code{config$user.profile()} is \code{TRUE}.}
+
+\item{follow}{Boolean; also scan the files that the scanned files read with
+\code{source()} or import with \code{box::use()}? See \strong{Following files} for more
+details.}
 }
 \value{
 An \R \code{data.frame} of discovered dependencies, mapping inferred
@@ -158,6 +163,36 @@ See \code{vignette("profiles", package = "renv")} for more information on profil
 Note that the first section in a \code{.renvignore} file implicitly applies to
 all profiles.
 }
+}
+
+\section{Following files}{
+Each file is scanned on its own: renv doesn't look into the files that a
+file reads with \code{source()}, or imports as a
+\href{https://cran.r-project.org/package=box}{box} module. That makes no
+difference when a whole project is scanned, since those files are normally
+part of the project and so are scanned as well. It does when only some files
+are scanned; for example, to find the packages needed to render one
+document. In that case, use \code{follow = TRUE} to also scan:
+\itemize{
+\item files read with \code{source()}, when the path is written as a string, or
+is built from strings with \code{here::here()};
+\item modules imported with \code{box::use()}, as in \code{box::use(./module)} and
+\code{box::use(path/to/module)};
+}
+
+and, in turn, the files that those files read.
+
+Because your code isn't run, renv can't know which directory a relative path
+will be read from, and so it looks in the places such files are normally
+found. A path given to \code{source()} is looked for in the directory of the file
+that uses it, and then in the project root. A box module is looked for in
+the box search path (the \code{R_BOX_PATH} environment variable, or the
+\code{box.path} option), then in the directory of the file that imports it, and
+then in the project root; a module whose name starts with \verb{./} or \verb{../} is
+only looked for relative to the file that imports it. A file that can't be
+found is reported as a problem; see \strong{Errors} below.
+
+A file found this way is scanned even if it would otherwise be ignored.
 }
 
 \section{Errors}{

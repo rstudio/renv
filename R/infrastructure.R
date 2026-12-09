@@ -51,11 +51,13 @@ renv_infrastructure_write_rbuildignore <- function(project) {
 
   lines <- c("^renv$", "^renv\\.lock$")
 
-  if (file.exists(file.path(project, "requirements.txt")))
-    lines <- c(lines, "^requirements\\.txt$")
+  paths <- c(
+    renv_paths_pip_requirements(project = project),
+    renv_paths_conda_export(project = project)
+  )
 
-  if (file.exists(file.path(project, "environment.yml")))
-    lines <- c(lines, "^environment\\.yml$")
+  for (path in paths[file.exists(paths)])
+    lines <- c(lines, renv_infrastructure_rbuildignore_pattern(path, project))
 
   renv_infrastructure_write_entry_impl(
     add    = lines,
@@ -63,6 +65,23 @@ renv_infrastructure_write_rbuildignore <- function(project) {
     file   = file.path(project, ".Rbuildignore"),
     create = renv_project_type(project) == "package"
   )
+
+}
+
+# the .Rbuildignore pattern for a file within the project; NULL for a file
+# outside it, which 'R CMD build' never sees
+renv_infrastructure_rbuildignore_pattern <- function(path, project) {
+
+  path <- renv_path_canonicalize(path)
+  project <- renv_path_canonicalize(project)
+  if (!renv_path_within(path, project))
+    return(NULL)
+
+  # don't quote the path with \Q...\E instead: an entry containing \E
+  # is not recognized by renv_infrastructure_write_entry_impl(), which
+  # would then add it to the file again each time it is called
+  relative <- renv_path_relative(path, project)
+  sprintf("^%s$", renv_regexps_escape(relative))
 
 }
 

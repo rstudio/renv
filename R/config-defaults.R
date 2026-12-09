@@ -117,7 +117,7 @@ config <- list(
   dependencies.limit = function(..., default = 1000L) {
     renv_config_get(
       name    = "dependencies.limit",
-      type    = "integer[1]",
+      type    = "numeric[1]",
       default = default,
       args    = list(...)
     )
@@ -235,6 +235,15 @@ config <- list(
     renv_config_get(
       name    = "install.jobs",
       type    = "integer[1]",
+      default = default,
+      args    = list(...)
+    )
+  },
+
+  install.timeout = function(..., default = NULL) {
+    renv_config_get(
+      name    = "install.timeout",
+      type    = "numeric[1]",
       default = default,
       args    = list(...)
     )
@@ -375,7 +384,7 @@ config <- list(
     )
   },
 
-  synchronized.check = function(..., default = TRUE) {
+  synchronized.check = function(..., default = interactive()) {
     renv_config_get(
       name    = "synchronized.check",
       type    = "logical[1]",

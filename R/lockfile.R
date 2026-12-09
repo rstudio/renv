@@ -38,10 +38,8 @@ renv_lockfile_init_r_repos <- function(project, repos = getOption("repos")) {
   repos[repos == "@CRAN@"] <- cran
 
   # remove PPM bits from URL
-  if (renv_ppm_enabled()) {
-    pattern <- "/__[^_]+__/[^/]+/"
-    repos <- sub(pattern, "/", repos)
-  }
+  if (renv_ppm_enabled())
+    repos <- renv_ppm_normalize(repos)
 
   # all done; return as list
   convert(repos, "list")
@@ -104,9 +102,8 @@ renv_lockfile_fini_bioconductor <- function(lockfile, project) {
   if (empty(records))
     return(NULL)
 
-  for (package in c("BiocManager", "BiocInstaller"))
-    if (!is.null(records[[package]]))
-      return(list(Version = renv_bioconductor_version(project = project)))
+  if (!is.null(records[["BiocManager"]]))
+    return(list(Version = renv_bioconductor_version(project = project)))
 
   sources <- extract_chr(records, "Source")
   if ("Bioconductor" %in% sources)
@@ -197,11 +194,18 @@ renv_lockfile_create_impl <- function(project, type, libpaths, packages, exclude
   lockfile <- renv_lockfile_init(project)
 
   # compute the project's top-level package dependencies
-  packages <- packages %||% renv_snapshot_dependencies(
-    project = project,
-    type = type,
-    dev = dev
-  )
+  if (is.null(packages)) {
+
+    packages <- renv_snapshot_dependencies(
+      project = project,
+      type = type,
+      dev = dev
+    )
+
+    installed <- renv_package_installed("pak", lib.loc = libpaths)
+    packages <- union(packages, renv_pak_dependency(installed))
+
+  }
 
   # expand the recursive dependencies of these packages
   records <- renv_snapshot_packages(

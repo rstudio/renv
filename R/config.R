@@ -65,11 +65,44 @@
 #' })
 #' ```
 #'
+#' On \R >= 4.0, binary packages are installed by separate \R processes, which
+#' may also call a custom copy method. Such functions should therefore not
+#' rely on objects defined in the global environment.
+#'
 #' Note that renv will always first attempt to copy a directory first to a
 #' temporary path within the target folder, and then rename that temporary path
 #' to the final target destination. This helps avoid issues where a failed
 #' attempt to copy a directory could leave a half-copied directory behind
 #' in the final location.
+#'
+#' @section Locks:
+#'
+#' When renv updates state that is shared between \R sessions, such as the
+#' package cache, it holds a lock so that other sessions wait until it's done.
+#' A session that wants a lock treats it as abandoned once the lock is older
+#' than the `renv.lock.timeout` option (60 seconds by default), or 60 times
+#' that if the session holding it is still running on the same machine.
+#'
+#' Most of these locks are held only briefly. Two are held for longer:
+#'
+#' - The lock a session holds while it queries package repositories. Other
+#'   sessions that want the same answer wait for it, so that sessions started
+#'   together don't each make the same queries. If this lock is taken over
+#'   while it is still in use, the only cost is that the queries are made
+#'   twice.
+#'
+#' - The lock taken when the `locking.enabled` configuration option is set,
+#'   which is held for as long as a function such as `renv::restore()` runs.
+#'   While renv installs packages, it keeps marking the locks it holds as in
+#'   use, so they aren't treated as abandoned. It doesn't do that during other
+#'   work, such as downloading packages or taking a snapshot, or while pak
+#'   installs packages (the `pak.enabled` configuration option). If that work
+#'   takes long enough, another session can take over the lock while it is
+#'   still in use: after an hour if it is on the same machine, and after a
+#'   minute if it is on another machine sharing the project. A session that
+#'   takes a lock from a process still running on the same machine prints a
+#'   message saying so. If this could happen in your setup, raise the
+#'   `renv.lock.timeout` option.
 #'
 #' @section Project-local settings:
 #'

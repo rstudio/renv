@@ -51,11 +51,17 @@ renv_cache_find <- function(record) {
       next
 
     # if we're requesting an install from an R package repository,
-    # and the cached package has a "Repository" field, then use it
+    # and the cached package has a "Repository" field, then use it.
+    #
+    # an archive built by a repository has that field wherever it was
+    # downloaded from, so a copy installed from elsewhere (a URL, say)
+    # doesn't count: snapshot() would record it with that source
+    # https://github.com/rstudio/renv/issues/2536
     source <- renv_record_source(record)
     hasrepo <-
       source %in% c("cran", "repository") &&
-      "Repository" %in% names(dcf)
+      "Repository" %in% names(dcf) &&
+      renv_record_cranlike(dcf)
 
     if (hasrepo)
       return(package)
@@ -170,27 +176,61 @@ renv_cache_synchronize_impl <- function(cache, record, linkable, path) {
   if (!writable)
     return(FALSE)
 
+  # a package that can't be renamed into the cache (it stays in the library,
+  # or the cache is on another filesystem) is first copied next to its cache
+  # entry, so that other sessions only wait on the cache lock for a rename.
+  #
+  # no copy is made when the cache has the package already, since that entry
+  # is then used as it is. that's checked again below, where a problem with
+  # the entry is reported, so it isn't reported here as well
+  cached <- suppressWarnings(renv_cache_synchronize_reusable(cache, record))
+  staged <- NULL
+  if (!cached && (!linkable || !renv_file_renameable(dirname(path), parent))) {
+    staged <- renv_scope_tempfile(".renv-copy-", tmpdir = parent)
+    status <- catchall(renv_file_copy_dir_impl(path, staged))
+    if (inherits(status, "condition"))
+      stop(status)
+  }
+
   # obtain lock on the cache
   lockpath <- file.path(parent, ".cache.lock")
   renv_scope_lock(lockpath)
+
+  reusable <- renv_cache_synchronize_reusable(cache, record)
+
+  # note that renv_file_link() backs up the existing library copy and restores
+  # it if the link cannot be created, so we don't remove it ourselves here
+  if (reusable) {
+    if (linkable)
+      renv_file_link(cache, path, overwrite = TRUE)
+    return(TRUE)
+  }
 
   # if we already have a cache entry, back it up
   restore <- renv_file_backup(cache)
   defer(restore())
 
-  # copy package from source location into the cache
-  if (linkable) {
-    renv_cache_move(path, cache, overwrite = TRUE)
+  # move the package (or its staged copy) into the cache
+  renv_cache_move_impl(staged %||% path, cache)
+  renv_cache_acls_reset(cache)
+
+  if (linkable)
     renv_file_link(cache, path, overwrite = TRUE)
-  } else {
-    renv_cache_copy(path, cache, overwrite = TRUE)
-  }
 
   # invoke cache callbacks
   renv_cache_callbacks(cache)
 
   TRUE
 
+}
+
+# another process may have cached this package while we were installing it,
+# and its library may already link to that entry; replacing the entry would
+# break that link while the other process is still using it, so reuse it
+# instead (unless the user explicitly asked for this package to be rebuilt)
+renv_cache_synchronize_reusable <- function(cache, record) {
+  !renv_restore_rebuild_required(record) &&
+    renv_cache_package_validate(cache)
 }
 
 renv_cache_callbacks <- function(cache) {
@@ -540,13 +580,6 @@ renv_cache_acls_reset <- function(target) {
 
 }
 
-# copies a package at location 'source' to cache location 'target'
-renv_cache_copy <- function(source, target, overwrite = FALSE) {
-  ensure_parent_directory(target)
-  renv_file_copy(source, target, overwrite = overwrite)
-  renv_cache_acls_reset(target)
-}
-
 # moves a package from location 'source' to cache location 'target',
 # and then links back from 'target' to 'source'
 renv_cache_move <- function(source, target, overwrite = FALSE) {
@@ -554,7 +587,7 @@ renv_cache_move <- function(source, target, overwrite = FALSE) {
   # move package into the cache if requested
   if (overwrite || !file.exists(target)) {
     ensure_parent_directory(target)
-    renv_file_move(source, target, overwrite = TRUE)
+    renv_cache_move_impl(source, target)
   }
 
   # try to reset ACLs on the cache directory
@@ -562,6 +595,25 @@ renv_cache_move <- function(source, target, overwrite = FALSE) {
 
   # link from the cache back to the target location
   renv_file_link(target, source, overwrite = TRUE)
+
+}
+
+# other processes read from the cache without taking the cache lock, so a new
+# cache entry must appear atomically: an entry that is populated in place (as
+# happens with 'mv' or 'robocopy' when the cache lives on a different filesystem
+# than the library) can be seen, and linked to, while it is only partially
+# copied. so try a plain rename first, and if that fails, copy the package into
+# a temporary directory alongside the target and rename that into place, which
+# is what renv_file_copy() already does.
+#
+# note that when the package is copied rather than renamed, 'source' is left
+# in place; renv_cache_move() replaces it with a link into the cache afterwards.
+renv_cache_move_impl <- function(source, target) {
+
+  if (renv_file_rename(source, target))
+    return(TRUE)
+
+  renv_file_copy(source, target, overwrite = TRUE)
 
 }
 

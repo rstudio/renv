@@ -42,6 +42,104 @@ test_that("inline chunks are parsed for dependencies", {
   expect_setequal(pkgs, c("rmarkdown", "inline", "multiple", "separate"))
 })
 
+# https://github.com/rstudio/renv/issues/1856
+test_that("a fenced code block is not mistaken for inline code", {
+
+  lines <- c(
+    "---",
+    "title: test",
+    "format: html",
+    "---",
+    "",
+    "Shortcodes can be shown in a code block:",
+    "",
+    "```r ",
+    "{{{< include _demo.R >}}}",
+    "```",
+    "",
+    "Real inline code is still found: `r digest::digest(1)`."
+  )
+
+  path <- renv_scope_tempfile("renv-", fileext = ".qmd")
+  writeLines(lines, path)
+
+  deps <- dependencies(path, errors = "fatal")
+  expect_true("digest" %in% deps$Package)
+
+})
+
+# https://github.com/rstudio/renv/issues/2468
+test_that("inline code is not looked for within chunks", {
+
+  document <- heredoc('
+    An unfinished `r opener does not reach past the next chunk.
+
+    ```{r, eval = FALSE}
+    writeLines("Inline code looks like `r digest::digest(1)`.")
+    ```
+
+    ```{r}
+    writeLines("Inline code looks like `r not valid`.")
+    ```
+
+    Real inline code is still found: `r glue::glue(\'\')`.
+  ')
+
+  path <- renv_scope_tempfile("renv-", fileext = ".Rmd")
+  writeLines(document, path)
+
+  deps <- dependencies(path, errors = "fatal")
+  expect_setequal(deps$Package, c("glue", "rmarkdown"))
+  expect_named(deps, c("Source", "Package", "Require", "Version", "Dev"))
+
+})
+
+# https://github.com/rstudio/renv/issues/2468
+test_that("inline code in Sweave documents is written with \\Sexpr{}", {
+
+  document <- heredoc('
+    \\documentclass{article}
+    \\begin{document}
+    The digest is \\Sexpr{digest::digest(1)}; not `r glue::glue(\'\')`.
+    % a comment: \\Sexpr{not valid}
+    \\end{document}
+  ')
+
+  path <- renv_scope_tempfile("renv-", fileext = ".Rnw")
+  writeLines(document, path)
+
+  deps <- dependencies(path, errors = "fatal")
+  expect_equal(deps$Package, "digest")
+
+})
+
+# https://github.com/rstudio/renv/issues/2468
+test_that("inline code that fails to parse does not hide other inline code", {
+
+  renv_scope_caution(FALSE)
+
+  document <- heredoc('
+    The digest is `r digest::digest(1)`.
+
+    This one is broken: `r not valid`.
+
+    And `r glue::glue(\'\')` comes after it.
+  ')
+
+  path <- renv_scope_tempfile("renv-", fileext = ".Rmd")
+  writeLines(document, path)
+
+  problems <- NULL
+  deps <- withCallingHandlers(
+    dependencies(path, errors = "reported"),
+    renv.dependencies.problems = function(cnd) problems <<- cnd$data
+  )
+
+  expect_length(problems, 1L)
+  expect_setequal(deps$Package, c("digest", "glue", "rmarkdown"))
+
+})
+
 test_that("usages of S4 tools are discovered", {
   file <- renv_test_code({setClass("ClassSet")})
   deps <- dependencies(file)
@@ -85,6 +183,24 @@ test_that("targets::tar_option_set() dependencies are handled", {
   expect_setequal(deps$Package, c("A", "B", "targets"))
 })
 
+test_that("tar_option_set() keeps the packages it can read without evaluation", {
+
+  code <- heredoc('
+    extra <- "Z"
+    targets::tar_option_set(packages = c("A", extra, c("B", toupper("z"))))
+    targets::tar_option_set(packages = c("C", "", NA_character_, use.names = FALSE, recursive = TRUE))
+    targets::tar_option_set(packages = )
+    library(D)
+  ')
+
+  script <- renv_scope_tempfile("renv-test-", fileext = ".R")
+  writeLines(code, con = script)
+
+  deps <- dependencies(script)
+  expect_setequal(deps$Package, c("A", "B", "C", "D", "targets"))
+
+})
+
 test_that("renv warns when large number of files found in total", {
 
   renv_scope_options(renv.config.dependencies.limit = 5L)
@@ -96,6 +212,49 @@ test_that("renv warns when large number of files found in total", {
   file.create(sprintf("a/%.3i.R", 1:3))
   file.create(sprintf("b/%.3i.R", 1:3))
   expect_snapshot(. <- dependencies())
+
+})
+
+# https://github.com/rstudio/renv/issues/1657
+test_that("renv does not warn about large numbers of files when the limit is Inf", {
+
+  renv_scope_options(renv.config.dependencies.limit = Inf)
+
+  paths <- sprintf("%.4i.R", 1:1500)
+  expect_silent(ok <- renv_dependencies_discover_preflight(paths, "reported"))
+  expect_true(ok)
+
+})
+
+test_that("renv warns when large number of files found and .renvignore exists", {
+
+  renv_scope_options(renv.config.dependencies.limit = 6L)
+
+  renv_tests_scope()
+  file.create(".renvignore")
+  dir.create("a")
+  dir.create("b")
+  file.create(sprintf("a/%.3i.R", 1:3))
+  file.create(sprintf("b/%.3i.R", 1:3))
+  expect_snapshot(. <- dependencies())
+
+})
+
+test_that("renv does not report applying .renvignore without a scan root", {
+
+  renv_tests_scope()
+  renv_scope_options(renv.config.dependencies.limit = 6L)
+
+  unlink("renv", recursive = TRUE)
+  writeLines("*.R", ".renvignore")
+  dir.create("a")
+  dir.create("b")
+  for (path in c(sprintf("a/%.3i.R", 1:3), sprintf("b/%.3i.R", 1:3)))
+    writeLines("library(shouldbeignored)", path)
+
+  expect_null(renv_dependencies_root())
+  expect_snapshot(deps <- dependencies(errors = "reported"))
+  expect_equal(unique(deps$Package), "shouldbeignored")
 
 })
 
@@ -284,6 +443,112 @@ test_that("glue::glue() package usages are found", {
   expect_false(any(letters %in% deps$Package))
 })
 
+# https://github.com/rstudio/renv/issues/1891
+test_that("glue::glue() escapes next to expressions are handled", {
+
+  # written as strings, since R CMD check requires packages used via '::'
+  # in test code to be declared in DESCRIPTION
+  code <- heredoc('
+    glue::glue("Hello {{{A::f()}}}")
+    glue::glue("Hello {{.strong {B::f()}}}")
+    glue::glue("{{ {C::f({D::g()})} }}")
+  ')
+
+  file <- renv_scope_tempfile("renv-test-", fileext = ".R")
+  writeLines(code, con = file)
+
+  deps <- dependencies(file, errors = "fatal")
+  expect_setequal(deps$Package, c("glue", "A", "B", "C", "D"))
+
+})
+
+# https://github.com/rstudio/renv/issues/2471
+test_that("glue::glue() strings are read the way glue reads them", {
+
+  code <- heredoc('
+    # a \'#\' in the literal text does not start a comment
+    glue::glue("Item #{i}: {A::f()}")
+
+    # quotes within an expression protect what they contain
+    glue::glue("{paste0(\'#\', B::f())}")
+    glue::glue("{paste(\'}\', C::f())}")
+
+    # a comment within an expression hides a delimiter
+    glue::glue("{D::f() # }\\n}")
+
+    # there are no comments when .comment is empty
+    glue::glue("{E::f() # }{F::f()}", .comment = "")
+
+    # a backslash in the literal text does not escape a delimiter
+    glue::glue("C:\\\\{G::f()}")
+
+    # an empty expression is not code
+    glue::glue("{} {H::f()}")
+
+    # the same delimiter can open and close an expression
+    glue::glue("|I::f()| and |J::f()|", .open = "|", .close = "|")
+  ')
+
+  file <- renv_scope_tempfile("renv-test-", fileext = ".R")
+  writeLines(code, con = file)
+
+  deps <- dependencies(file, errors = "fatal")
+  expect_setequal(deps$Package, c("glue", LETTERS[1:10]))
+
+})
+
+# https://github.com/rstudio/renv/issues/2471
+test_that("glue::glue() calls with unknown delimiters are skipped", {
+
+  code <- heredoc('
+    library(A)
+    glue::glue("Hello <<B::f()>>", .open = open, .close = close)
+    glue::glue("Hello <<C::f()>>", .open = strrep("<", 2), .close = ">>")
+    glue::glue("Hello {D::f()}", .comment = marker)
+    glue::glue("Hello {E::f()}", .open = "")
+  ')
+
+  file <- renv_scope_tempfile("renv-test-", fileext = ".R")
+  writeLines(code, con = file)
+
+  deps <- expect_no_warning(dependencies(file, errors = "fatal"))
+  expect_setequal(deps$Package, c("glue", "A"))
+
+})
+
+# https://github.com/rstudio/renv/issues/2478
+test_that("empty package names don't hide a file's other dependencies", {
+
+  code <- heredoc('
+    library(A)
+    library("")
+    require("")
+    requireNamespace("")
+    loadNamespace("")
+    xfun::pkg_attach("")
+    ""::f()
+    citation("")
+    system.file(package = "")
+    data(x, package = "")
+    pacman::p_load("")
+    pacman::p_load(char = "")
+    modules::import("")
+    modules::import(paste0("B"))
+    import::from("", f)
+    use("")
+    glue::glue("{library(\'\')}")
+    library(NA_character_)
+  ')
+
+  script <- renv_scope_tempfile("renv-test-", fileext = ".R")
+  writeLines(code, con = script)
+
+  deps <- dependencies(script, errors = "fatal")
+  expected <- c("A", "glue", "import", "modules", "pacman", "xfun")
+  expect_setequal(deps$Package, expected)
+
+})
+
 test_that("set_engine() package usages are found", {
   deps <- dependencies("resources/parsnip.R")
   expect_setequal(deps$Package, c("glmnet"))
@@ -336,12 +601,174 @@ test_that("we don't infer a dependency on rmarkdown for empty .qmd", {
 test_that("we do infer dependency on rmarkdown for .qmd with R chunks", {
   deps <- dependencies("resources/quarto-r-chunks.qmd")
   expect_true("rmarkdown" %in% deps$Package)
+  expect_false("reticulate" %in% deps$Package)
+})
+
+test_that("we infer reticulate for .qmd with R and Python chunks", {
+
+  path <- renv_scope_tempfile(fileext = ".qmd")
+  writeLines(con = path, c(
+    "---",
+    "title: Engine binding",
+    "---",
+    "",
+    "```{r}",
+    "library(A)",
+    "```",
+    "",
+    "```{python}",
+    "import os",
+    "```"
+  ))
+
+  deps <- dependencies(path)
+  expect_true(all(c("A", "rmarkdown", "reticulate") %in% deps$Package))
+
+})
+
+test_that("chunk engines in .qmd are matched case-insensitively", {
+
+  path <- renv_scope_tempfile(fileext = ".qmd")
+  writeLines(con = path, c(
+    "```{R}",
+    "library(A)",
+    "```",
+    "",
+    "```{Python}",
+    "import os",
+    "```"
+  ))
+
+  deps <- dependencies(path)
+  expect_true(all(c("A", "rmarkdown", "reticulate") %in% deps$Package))
+
+})
+
+test_that("an explicit knitr engine binds Python-only .qmd to knitr", {
+
+  path <- renv_scope_tempfile(fileext = ".qmd")
+  writeLines(con = path, c(
+    "---",
+    "engine: 'knitr'",
+    "---",
+    "",
+    "```{python}",
+    "import os",
+    "```"
+  ))
+
+  deps <- dependencies(path)
+  expect_true(all(c("rmarkdown", "reticulate") %in% deps$Package))
+
+})
+
+test_that("a trailing YAML comment on 'engine:' is ignored", {
+
+  path <- renv_scope_tempfile(fileext = ".qmd")
+  writeLines(con = path, c(
+    "---",
+    "engine: knitr  # force knitr",
+    "---",
+    "",
+    "```{python}",
+    "import os",
+    "```"
+  ))
+
+  deps <- dependencies(path)
+  expect_true(all(c("rmarkdown", "reticulate") %in% deps$Package))
+
+})
+
+test_that("knitr options in the YAML header bind a .qmd to knitr", {
+
+  path <- renv_scope_tempfile(fileext = ".qmd")
+  writeLines(con = path, c(
+    "---",
+    "engine: jupyter",
+    "knitr:",
+    "  opts_chunk:",
+    "    echo: false",
+    "---",
+    "",
+    "```{python}",
+    "import os",
+    "```"
+  ))
+
+  deps <- dependencies(path)
+  expect_true(all(c("rmarkdown", "reticulate") %in% deps$Package))
+
+})
+
+test_that("an explicit jupyter engine does not imply rmarkdown", {
+
+  path <- renv_scope_tempfile(fileext = ".qmd")
+  writeLines(con = path, c(
+    "---",
+    "engine: jupyter",
+    "---",
+    "",
+    "```{r}",
+    "library(A)",
+    "```",
+    "",
+    "```{python}",
+    "import os",
+    "```"
+  ))
+
+  deps <- dependencies(path)
+  expect_true("A" %in% deps$Package)
+  expect_false("rmarkdown" %in% deps$Package)
+  expect_false("reticulate" %in% deps$Package)
+
+})
+
+test_that("jupyter options in the YAML header bind a .qmd to jupyter", {
+
+  path <- renv_scope_tempfile(fileext = ".qmd")
+  writeLines(con = path, c(
+    "---",
+    "jupyter: python3",
+    "---",
+    "",
+    "```{r}",
+    "library(A)",
+    "```"
+  ))
+
+  deps <- dependencies(path)
+  expect_true("A" %in% deps$Package)
+  expect_false("rmarkdown" %in% deps$Package)
+
 })
 
 test_that("we parse package references from arbitrary yaml fields", {
   deps <- dependencies("resources/rmd-base-format.Rmd")
   expect_true("bookdown" %in% deps$Package)
   expect_true("rticles" %in% deps$Package)
+})
+
+test_that("empty package names in yaml fields are skipped", {
+
+  skip_if_not_installed("yaml")
+
+  document <- heredoc('
+    ---
+    output:
+      \'""::html_document\': default
+      bookdown::html_book: default
+    other: \'""::f\'
+    ---
+  ')
+
+  rmd <- renv_scope_tempfile("renv-test-", fileext = ".Rmd")
+  writeLines(document, con = rmd)
+
+  deps <- dependencies(rmd)
+  expect_setequal(deps$Package, c("rmarkdown", "bookdown"))
+
 })
 
 test_that("we infer dependencies from plumber _server.yml engine field", {
@@ -474,6 +901,68 @@ test_that("we tolerate calls when parsing dependencies", {
   deps <- dependencies(file)
   expect_false("A" %in% deps$Package)
   expect_true("B" %in% deps$Package)
+
+})
+
+test_that("unbalanced parentheses in chunk headers are handled", {
+
+  renv_scope_envvars(RENV_TESTS_VALUE = NULL)
+
+  document <- heredoc('
+    ```{r x = 1) + Sys.setenv(RENV_TESTS_VALUE = "header"}
+    library(A)
+    ```
+
+    ```{r}
+    #| x = 1) + Sys.setenv(RENV_TESTS_VALUE = "comment"
+    library(B)
+    ```
+  ')
+
+  file <- renv_scope_tempfile("renv-test-", fileext = ".Rmd")
+  writeLines(document, con = file)
+
+  deps <- dependencies(file)
+  expect_equal(Sys.getenv("RENV_TESTS_VALUE"), "")
+  expect_true(all(c("A", "B") %in% deps$Package))
+
+})
+
+test_that("namespace-qualified calls resolve only to permitted base functions", {
+
+  renv_scope_envvars(RENV_TESTS_VALUE = NULL)
+
+  document <- heredoc('
+    ```{r, eval = base::Sys.setenv(RENV_TESTS_VALUE = "option")}
+    library(A)
+    ```
+
+    ```{r, eval = base::c(FALSE)}
+    library(B)
+    ```
+  ')
+
+  rmd <- renv_scope_tempfile("renv-test-", fileext = ".Rmd")
+  writeLines(document, con = rmd)
+
+  deps <- dependencies(rmd)
+  expect_equal(Sys.getenv("RENV_TESTS_VALUE"), "")
+  expect_true("A" %in% deps$Package)
+  expect_false("B" %in% deps$Package)
+
+  code <- heredoc('
+    targets::tar_option_set(packages = base:::Sys.setenv(RENV_TESTS_VALUE = "targets"))
+    targets::tar_option_set(packages = base::c("C", "D"))
+    targets::tar_option_set(packages = "base"::c("E"))
+    targets::tar_option_set(packages = base::"c"("F"))
+  ')
+
+  script <- renv_scope_tempfile("renv-test-", fileext = ".R")
+  writeLines(code, con = script)
+
+  deps <- dependencies(script)
+  expect_equal(Sys.getenv("RENV_TESTS_VALUE"), "")
+  expect_setequal(deps$Package, c("base", "C", "D", "E", "F", "targets"))
 
 })
 
@@ -785,6 +1274,28 @@ test_that("R scripts that appear destined for knitr::spin() are detected", {
   expect_contains(result$Package, c("knitr", "rmarkdown"))
 })
 
+test_that("R script header checks tolerate non-native encodings", {
+
+  # https://github.com/rstudio/renv/issues/2362
+  comment <- paste("#", intToUtf8(c(0x4e2d, 0x6587, 0x6d4b, 0x8bd5)))
+
+  # musl's iconv() can't encode to GBK, so spell out the bytes.
+  # https://github.com/rstudio/renv/issues/2434
+  comments <- list(
+    "UTF-8" = charToRaw(enc2utf8(comment)),
+    "GBK"   = as.raw(c(0x23, 0x20, 0xd6, 0xd0, 0xce, 0xc4, 0xb2, 0xe2, 0xca, 0xd4))
+  )
+
+  for (bytes in comments) {
+    file <- renv_scope_tempfile(fileext = ".R")
+    writeBin(c(bytes, charToRaw("\nlibrary(dplyr)\n")), file)
+
+    expect_no_warning(deps <- dependencies(file, quiet = TRUE))
+    expect_equal(deps$Package, "dplyr")
+  }
+
+})
+
 test_that("renv infers a dev. dependency on lintr", {
   project <- renv_tests_scope()
   file.create(".lintr")
@@ -844,4 +1355,326 @@ test_that("system.file() dependencies are handled", {
   path <- renv_tests_path("resources/system-file.R")
   result <- dependencies(path, quiet = TRUE)
   expect_contains(result$Package, c("A", "B", "C"))
+})
+
+test_that("DESCRIPTION dependency constraints are parsed, including '!='", {
+
+  renv_tests_scope()
+  writeLines("Imports: bread (>= 1.0.0), toast (!= 0.1.0), oatmeal", con = "DESCRIPTION")
+
+  deps <- renv_dependencies_discover_description("DESCRIPTION")
+  deps <- deps[order(deps$Package), ]
+
+  expect_equal(deps$Package, c("bread", "oatmeal", "toast"))
+  expect_equal(deps$Require, c(">=", "", "!="))
+  expect_equal(deps$Version, c("1.0.0", "", "0.1.0"))
+
+})
+
+test_that("discovery methods are dispatched on the called function's name", {
+
+  name <- renv_dependencies_discover_r_head
+  expect_equal(name(quote(library(foo))), "library")
+  expect_equal(name(quote(base::library(foo))), "library")
+  expect_equal(name(quote(base:::library(foo))), "library")
+  expect_equal(name(quote(opts_chunk$set(dev = "png"))), "set")
+  expect_equal(name(quote(JunitReporter$new)), "$")
+  expect_null(name(quote(f()())))
+  expect_null(name(quote(foo)))
+  expect_null(name(quote(`$`(x, )())))
+
+})
+
+test_that("a call with a missing member name doesn't stop discovery", {
+
+  file <- renv_scope_tempfile("renv-test-", fileext = ".R")
+  writeLines(c("`$`(x, )()", "library(foo)"), con = file)
+  deps <- dependencies(file, quiet = TRUE)
+  expect_equal(deps$Package, "foo")
+
+})
+
+test_that("the dependencies database can be customized", {
+
+  db <- list(foo = list(bar = "baz"))
+  renv_scope_binding(the, "dependencies_database", db)
+
+  file <- renv_scope_tempfile("renv-test-", fileext = ".R")
+  writeLines(c("bar()", "foo::bar()"), con = file)
+  deps <- dependencies(file, quiet = TRUE)
+  expect_setequal(deps$Package, c("baz", "foo"))
+
+})
+
+test_that("unnamed rules in a customized database are ignored", {
+
+  db <- list(foo = list("unused", bar = "baz"))
+  renv_scope_binding(the, "dependencies_database", db)
+
+  file <- renv_scope_tempfile("renv-test-", fileext = ".R")
+  writeLines(c("bar()", "library(qux)"), con = file)
+  deps <- dependencies(file, quiet = TRUE)
+  expect_setequal(deps$Package, c("baz", "qux"))
+
+})
+
+test_that("dependencies in default arguments are discovered", {
+
+  file <- renv_scope_tempfile("renv-test-", fileext = ".R")
+  writeLines("f <- function(open = rlang::is_interactive()) NULL", con = file)
+  deps <- dependencies(file, quiet = TRUE)
+  expect_contains(deps$Package, "rlang")
+
+})
+
+test_that("recursion visits default arguments and calls returned by the callback", {
+
+  # the compiled recursion evaluates the callback's body directly,
+  # so the callback cannot use return()
+  visited <- list()
+  callback <- function(node) {
+    visited[[length(visited) + 1L]] <<- node
+    if (identical(node, quote(rewrite())))
+      quote(replaced(inner()))
+  }
+
+  code <- quote({
+    f <- function(x = pkg::fn(), y) NULL
+    rewrite()
+  })
+
+  renv_dependencies_recurse(code, callback)
+
+  seen <- function(call) any(map_lgl(visited, identical, call))
+  expect_true(seen(quote(pkg::fn())))
+  expect_true(seen(quote(inner())))
+
+})
+
+test_that("bslib is only implied by an html_document theme", {
+
+  skip_if_not_installed("yaml")
+  check <- function(header, expected) {
+    file <- renv_scope_tempfile("renv-test-", fileext = ".Rmd")
+    writeLines(c("---", header, "---"), con = file)
+    deps <- dependencies(file, quiet = TRUE)
+    expect_equal("bslib" %in% deps$Package, expected)
+  }
+
+  check(c("output:", "  html_document:", "    theme:", "      version: 5"), TRUE)
+  check("output: html_document", FALSE)
+  check(c("output:", "  html_document:", "    toc: true"), FALSE)
+  check(c("output:", "  html_document:", "    theme: cerulean"), FALSE)
+
+})
+
+test_that("dependency errors are reported even when the file scan was cached", {
+
+  renv_tests_scope()
+  renv_scope_options(renv.config.filebacked.cache = TRUE)
+  renv_scope_caution(FALSE)
+
+  writeLines(c("library(A)", "foo("), con = "broken.R")
+
+  # the initial (uncached) scan should report the parse error exactly once
+  problems <- NULL
+  withCallingHandlers(
+    dependencies(errors = "reported"),
+    renv.dependencies.problems = function(cnd) problems <<- cnd$data
+  )
+
+  expect_length(problems, 1L)
+  expect_equal(basename(problems[[1L]]$file), "broken.R")
+
+  # a later scan in the same session (now served from the per-file cache)
+  # should report it again, still exactly once
+  # https://github.com/rstudio/renv/issues/2430
+  problems <- NULL
+  withCallingHandlers(
+    dependencies(errors = "reported"),
+    renv.dependencies.problems = function(cnd) problems <<- cnd$data
+  )
+
+  expect_length(problems, 1L)
+  expect_equal(basename(problems[[1L]]$file), "broken.R")
+
+})
+
+test_that("dependency errors are reported once when the file cache is disabled", {
+
+  renv_tests_scope()
+  renv_scope_options(renv.config.filebacked.cache = FALSE)
+  renv_scope_caution(FALSE)
+
+  writeLines(c("library(A)", "foo("), con = "broken.R")
+
+  problems <- NULL
+  withCallingHandlers(
+    dependencies(errors = "reported"),
+    renv.dependencies.problems = function(cnd) problems <<- cnd$data
+  )
+
+  expect_length(problems, 1L)
+  expect_equal(basename(problems[[1L]]$file), "broken.R")
+
+})
+
+# https://github.com/rstudio/renv/issues/2472
+test_that("an error while scanning a file is reported as a problem", {
+
+  renv_tests_scope()
+  renv_scope_caution(FALSE)
+
+  writeLines("library(A)", con = "script.R")
+
+  # stand in for a bug in the code that scans the file
+  renv_scope_binding(
+    envir       = asNamespace("renv"),
+    symbol      = "renv_dependencies_discover_r",
+    replacement = function(...) stop("scan failed")
+  )
+
+  problems <- NULL
+  deps <- withCallingHandlers(
+    expect_no_warning(dependencies("script.R", errors = "reported")),
+    renv.dependencies.problems = function(cnd) problems <<- cnd$data
+  )
+
+  expect_equal(nrow(deps), 0L)
+  expect_length(problems, 1L)
+  expect_equal(basename(problems[[1L]]$file), "script.R")
+  expect_equal(conditionMessage(problems[[1L]]$error), "scan failed")
+
+  expect_error(dependencies("script.R", errors = "fatal"))
+  expect_no_warning(dependencies("script.R", errors = "ignored"))
+
+})
+
+# https://github.com/rstudio/renv/issues/2320
+test_that("dependencies(follow = TRUE) scans the files a document reads", {
+
+  renv_tests_scope()
+  dir.create("R")
+
+  document <- heredoc('
+    ```{r}
+    box::use(R/module[get_hi])
+    source("R/utils.R")
+    get_hi()
+    ```
+  ')
+  writeLines(document, con = "report.qmd")
+
+  module <- heredoc('
+    box::use(A[a], helper = ./helper)
+  ')
+  writeLines(module, con = "R/module.R")
+
+  # this module and the one above import each other
+  helper <- heredoc('
+    box::use(B)
+    box::use(../R/module)
+  ')
+  writeLines(helper, con = "R/helper.R")
+
+  writeLines("library(C)", con = "R/utils.R")
+  writeLines("library(D)", con = "R/unused.R")
+
+  deps <- dependencies("report.qmd")
+  expect_setequal(deps$Package, c("box", "rmarkdown"))
+
+  deps <- dependencies("report.qmd", follow = TRUE)
+  expect_setequal(deps$Package, c("A", "B", "C", "box", "rmarkdown"))
+
+  sources <- unique(basename(deps$Source[deps$Package %in% c("A", "B", "C")]))
+  expect_setequal(sources, c("module.R", "helper.R", "utils.R"))
+
+})
+
+# https://github.com/rstudio/renv/issues/2320
+test_that("followed files are looked for beside the file and in the project", {
+
+  renv_tests_scope()
+  dir.create("R")
+  dir.create("chapters")
+
+  chapter <- heredoc('
+    box::use(R/module)
+    source("local.inc")
+    source("R/utils.R")
+    source(here::here("R", "here.R"))
+  ')
+  writeLines(chapter, con = "chapters/chapter.R")
+
+  writeLines("library(A)", con = "R/module.R")
+  writeLines("library(B)", con = "chapters/local.inc")
+  writeLines("library(C)", con = "R/utils.R")
+  writeLines("library(D)", con = "R/here.R")
+
+  deps <- dependencies("chapters/chapter.R", follow = TRUE)
+  expect_setequal(deps$Package, c("A", "B", "C", "D", "box", "here"))
+
+  # 'local.inc' is listed when its directory is scanned, but only scanned
+  # because the chapter reads it
+  deps <- dependencies("chapters", follow = TRUE, quiet = TRUE)
+  expect_setequal(deps$Package, c("A", "B", "C", "D", "box", "here"))
+
+})
+
+# https://github.com/rstudio/renv/issues/2320
+test_that("followed box modules are looked for in the box search path", {
+
+  renv_tests_scope()
+  dir.create("modules/tools/plots", recursive = TRUE)
+
+  writeLines("box::use(tools/plots, tools/tables)", con = "script.R")
+  writeLines("library(A)", con = "modules/tools/plots/__init__.r")
+
+  # '.' is the module in the importing file's directory
+  writeLines(c("library(B)", "box::use(tools = .)"), con = "modules/tools/tables.R")
+  writeLines("library(C)", con = "modules/tools/__init__.R")
+
+  renv_scope_envvars(R_BOX_PATH = NULL)
+  renv_scope_options(box.path = file.path(getwd(), "modules"))
+  deps <- dependencies("script.R", follow = TRUE)
+  expect_setequal(deps$Package, c("A", "B", "C", "box"))
+
+  renv_scope_options(box.path = NULL)
+  renv_scope_envvars(R_BOX_PATH = file.path(getwd(), "modules"))
+  deps <- dependencies("script.R", follow = TRUE)
+  expect_setequal(deps$Package, c("A", "B", "C", "box"))
+
+})
+
+# https://github.com/rstudio/renv/issues/2320
+test_that("files that can't be followed are reported as problems", {
+
+  renv_tests_scope()
+  renv_scope_caution(FALSE)
+
+  code <- heredoc('
+    library(A)
+    source("missing.R")
+    box::use(./absent)
+    source(path)
+    source("https://example.com/script.R")
+  ')
+  writeLines(code, con = "script.R")
+
+  problems <- NULL
+  deps <- withCallingHandlers(
+    dependencies("script.R", follow = TRUE, errors = "reported"),
+    renv.dependencies.problems = function(cnd) problems <<- cnd$data
+  )
+
+  expect_setequal(deps$Package, c("A", "box"))
+  expect_length(problems, 2L)
+  expect_equal(unique(basename(map_chr(problems, `[[`, "file"))), "script.R")
+
+  messages <- map_chr(problems, function(problem) conditionMessage(problem$error))
+  expect_match(messages[[1L]], "missing.R", fixed = TRUE)
+  expect_match(messages[[2L]], "absent", fixed = TRUE)
+
+  expect_no_warning(dependencies("script.R", errors = "fatal"))
+
 })

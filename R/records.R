@@ -94,6 +94,19 @@ renv_record_source_normalize <- function(record, source) {
 
 }
 
+# is this record for a package built for a different operating system?
+# e.g. a Windows-only package recorded in a lockfile restored on Linux
+renv_record_ostype_incompatible <- function(record) {
+
+  ostype <- tolower(record[["OS_type"]] %||% "")
+  if (!nzchar(ostype))
+    return(FALSE)
+
+  altos <- if (renv_platform_unix()) "windows" else "unix"
+  identical(ostype, altos)
+
+}
+
 renv_record_validate <- function(package, record) {
 
   # check for a record -- minimally, a list with a package name
@@ -117,13 +130,28 @@ renv_record_format_remote <- function(record,
                                       versioned = TRUE,
                                       pak = FALSE)
 {
-  # if we have a pkgref, we can use that directly
+  source <- renv_record_source(record, normalize = TRUE)
+
+  # pak records a pkgref for git remotes as they were requested, which may not
+  # pin the commit that was installed, so format these from the record instead
+  if (pak && identical(source, "git"))
+    return(renv_record_format_remote_pak_git(record, versioned = versioned))
+
+  # pak records a pkgref as the package was requested (e.g. 'user/repo'),
+  # which needn't pin the commit that was installed. when pak is asked for
+  # that commit, format the remote from the record's other fields instead
+  # https://github.com/rstudio/renv/issues/2566
   pkgref <- record$RemotePkgRef
-  if (!is.null(pkgref))
+  pinned <-
+    pak && versioned && !is.null(pkgref) &&
+    source %in% c("github", "gitlab") &&
+    !is.null(record[["RemoteSha"]])
+
+  # otherwise, if we have a pkgref, we can use that directly
+  if (!is.null(pkgref) && !pinned)
     return(pkgref)
 
   # extract some of the commonly used fields up-front
-  source <- renv_record_source(record, normalize = TRUE)
   package <- record[["Package"]]
   version <- record[["Version"]]
 
@@ -172,9 +200,11 @@ renv_record_format_remote <- function(record,
   if (pak && (identical(source, "gitlab") || identical(type, "gitlab")))
     return(renv_record_format_remote_pak_gitlab(record, versioned = versioned))
 
-  # skip type and host if they're defaults
+  # skip type and host if they're defaults. a record written by pak has the
+  # GitHub host pak was configured with, which pak (pkgdepends) has no syntax
+  # to be given back
   if (identical(type, "github")) {
-    if (is.null(host) || identical(host, "api.github.com")) {
+    if (pinned || is.null(host) || identical(host, "api.github.com")) {
       type <- NULL
       host <- NULL
     }
@@ -248,6 +278,11 @@ renv_record_format_remote_pak_gitlab <- function(record, versioned = TRUE) {
   sha     <- record[["RemoteSha"]]
   subdir  <- record[["RemoteSubdir"]]
 
+  # pak records the host without its protocol, which the repository's URL has
+  url <- record[["RemoteUrl"]] %||% ""
+  if (startsWith(url, paste0("http://", host, "/")))
+    host <- paste0("http://", host)
+
   stk <- stack(mode = "character")
 
   # pkgdepends infers the package name from the last path component, which is
@@ -269,6 +304,46 @@ renv_record_format_remote_pak_gitlab <- function(record, versioned = TRUE) {
     stk$push("@", sha %||% ref %||% "HEAD")
   else if (length(ref))
     stk$push("@", ref)
+
+  paste(stk$data(), collapse = "")
+
+}
+
+# format a git record using pkgdepends' own remote syntax, as used by pak:
+#
+#   [<package>=]git::<url>[@<commitish>]
+#
+renv_record_format_remote_pak_git <- function(record, versioned = TRUE) {
+
+  package <- record[["Package"]]
+  url     <- record[["RemoteUrl"]]
+  subdir  <- record[["RemoteSubdir"]] %||% ""
+  ref     <- record[["RemoteRef"]] %||% ""
+  sha     <- record[["RemoteSha"]] %||% ""
+
+  # pkgdepends has no syntax for a package within a sub-directory of a git
+  # repository, and would otherwise install from the repository's root
+  if (nzchar(subdir)) {
+    fmt <- "cannot install '%s' with pak: pak does not support packages within a sub-directory of a git repository"
+    stopf(fmt, package %||% url)
+  }
+
+  # pkgdepends uses the default branch when no ref is given, and has no
+  # syntax for pull request refspecs (e.g. 'pull/1/head:pull/1')
+  if (identical(ref, "HEAD") || grepl(":", ref, fixed = TRUE))
+    ref <- ""
+
+  commitish <- if (versioned && nzchar(sha)) sha else ref
+
+  stk <- stack(mode = "character")
+
+  if (!is.null(package))
+    stk$push(package, "=")
+
+  stk$push("git::", url)
+
+  if (nzchar(commitish))
+    stk$push("@", commitish)
 
   paste(stk$data(), collapse = "")
 

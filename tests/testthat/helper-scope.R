@@ -76,6 +76,34 @@ renv_tests_scope_repos <- function(scope = parent.frame()) {
 
 }
 
+# use a repository holding only the packages described, each one given as
+# the text of its DESCRIPTION file, in place of the test repository
+renv_tests_scope_repos_custom <- function(descriptions, scope = parent.frame()) {
+
+  repopath <- renv_scope_tempfile("renv-repos-", scope = scope)
+  contrib <- file.path(repopath, "src/contrib")
+  ensure_directory(contrib)
+
+  sources <- renv_scope_tempfile("renv-sources-", scope = scope)
+  ensure_directory(sources)
+  renv_scope_wd(sources)
+
+  for (description in descriptions) {
+    desc <- renv_dcf_read(text = description)
+    ensure_directory(desc$Package)
+    writeLines(description, con = file.path(desc$Package, "DESCRIPTION"))
+    tarball <- sprintf("%s/%s_%s.tar.gz", contrib, desc$Package, desc$Version)
+    tar(tarball, desc$Package, compression = "gzip")
+  }
+
+  tools::write_PACKAGES(contrib, type = "source", latestOnly = FALSE)
+
+  fmt <- if (renv_platform_windows()) "file:///%s" else "file://%s"
+  repos <- c(CRAN = sprintf(fmt, renv_path_normalize(repopath)))
+  renv_scope_options(repos = repos, scope = scope)
+
+}
+
 renv_tests_scope_crandb <- function(enabled = FALSE, scope = parent.frame()) {
 
   if (enabled)
@@ -92,10 +120,17 @@ renv_tests_scope_crandb <- function(enabled = FALSE, scope = parent.frame()) {
 
 }
 
+# use the package cache of the user running the tests, so that packages
+# which are slow to build are only built once. only the cache is shared;
+# packages are still downloaded to the root set up for the tests
 renv_tests_scope_system_cache <- function(scope = parent.frame()) {
   skip_on_cran()
   renv_scope_options(repos = c(CRAN = "https://cloud.r-project.org"), scope = scope)
-  renv_scope_envvars(RENV_PATHS_ROOT = renv_paths_root_default_impl(), scope = scope)
+
+  # a cache that's been configured explicitly is already the one to use
+  default <- file.path(renv_paths_root_default_impl(), "cache")
+  cache <- renv_paths_override("cache") %||% default
+  renv_scope_envvars(RENV_PATHS_CACHE = cache, scope = scope)
 }
 
 renv_scope_local <- function() {

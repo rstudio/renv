@@ -35,6 +35,40 @@ test_that("reports installation problems with non-installed packages", {
 
 })
 
+test_that("suggests restore() for missing packages recorded in the lockfile", {
+
+  renv_tests_scope()
+  init()
+
+  writeLines("library(egg)", con = "script.R")
+  record("egg")
+
+  expect_snapshot(. <- status())
+
+})
+
+test_that("suggests install() for missing packages not in the lockfile", {
+
+  renv_tests_scope()
+  init()
+
+  writeLines("library(egg)", con = "script.R")
+
+  expect_snapshot(. <- status())
+
+})
+
+test_that("does not suggest restore() for a missing package that is not used", {
+
+  renv_tests_scope()
+  init()
+
+  record("egg")
+
+  expect_snapshot(. <- status())
+
+})
+
 test_that("reports synchronisation problems with installed packages", {
 
   renv_tests_scope()
@@ -52,8 +86,14 @@ test_that("reports version differences", {
 
   renv_tests_scope(c("egg", "oatmeal"))
   init()
-  record("egg@2.0.0")
-  record("oatmeal@0.9.0")
+
+  # these versions aren't available from the repository, so change the
+  # versions of the existing records, rather than resolving new ones
+  lockfile <- renv_lockfile_read("renv.lock")
+  records <- renv_lockfile_records(lockfile)
+  records$egg$Version <- "2.0.0"
+  records$oatmeal$Version <- "0.9.0"
+  record(records[c("egg", "oatmeal")])
 
   expect_snapshot(. <- status())
 

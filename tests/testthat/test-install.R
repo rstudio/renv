@@ -7,6 +7,31 @@ test_that("install works when DESCRIPTION contains no dependencies", {
   expect_length(install(), 0L)
 })
 
+test_that("binary installs are rejected on source-only macOS builds", {
+
+  renv_tests_scope()
+  platform <- .Platform
+  platform$pkgType <- "source"
+  renv_scope_binding(baseenv(), ".Platform", platform)
+  local_mocked_bindings(renv_platform_macos = function() TRUE)
+
+  expect_error(
+    install("bread", type = "binary"),
+    "type 'binary' is not supported by this build of R"
+  )
+  expect_false(renv_package_installed("bread"))
+
+  expect_error(
+    update("bread", type = "binary"),
+    "type 'binary' is not supported by this build of R"
+  )
+
+  # only an explicit request for binaries is rejected
+  expect_true(renv_install_preamble(type = "source"))
+  expect_true(renv_install_preamble(type = NULL))
+
+})
+
 test_that("requested version in DESCRIPTION file is honored", {
 
   renv_tests_scope()
@@ -20,6 +45,45 @@ test_that("requested version in DESCRIPTION file is honored", {
 
   install()
   expect_true(renv_package_version("bread") == "0.1.0")
+
+})
+
+test_that("version constraints in the project DESCRIPTION are honored", {
+
+  renv_tests_scope()
+  init(bare = TRUE)
+
+  # install an old version of 'bread'; toast depends on bread without
+  # any version constraint, so installing toast would normally keep it
+  install("bread@0.1.0")
+  expect_equal(renv_package_version("bread"), "0.1.0")
+
+  desc <- c(
+    "Type: Project",
+    "Package: myproject",
+    "Imports: bread (>= 1.0.0)"
+  )
+  writeLines(desc, con = "DESCRIPTION")
+
+  install("toast")
+  expect_equal(renv_package_version("bread"), "1.0.0")
+
+})
+
+test_that("explicitly requested versions win over project DESCRIPTION constraints", {
+
+  renv_tests_scope()
+  init(bare = TRUE)
+
+  desc <- c(
+    "Type: Project",
+    "Package: myproject",
+    "Imports: bread (>= 1.0.0)"
+  )
+  writeLines(desc, con = "DESCRIPTION")
+
+  install("bread@0.1.0")
+  expect_equal(renv_package_version("bread"), "0.1.0")
 
 })
 
@@ -54,6 +118,56 @@ test_that("installation failure is well-reported", {
   # try to build it and confirm error
   record <- list(Package = package, Path = package)
   expect_error(renv_install_package_impl(record))
+
+})
+
+# https://github.com/rstudio/renv/issues/2497
+test_that("an after.install hook can be interrupted", {
+
+  skip_on_cran()
+  skip_on_os("windows")
+  skip_if(getRversion() < "3.5.0", "allowInterrupts() is not available")
+
+  renv_scope_tempdir()
+
+  library <- renv_scope_tempfile("renv-library-")
+  ensure_directory(library)
+  renv_scope_libpaths(library)
+
+  envir <- new.env(parent = emptyenv())
+  envir[["hello"]] <- function() {}
+
+  package <- "renv.hook.package"
+  suppressMessages(utils::package.skeleton(package, environment = envir))
+  unlink(file.path(package, "Read-and-delete-me"))
+  unlink(file.path(package, "man"), recursive = TRUE)
+
+  # the hook stands in for one that never returns, and the signal for the
+  # user pressing Ctrl-C while it runs
+  finished <- FALSE
+  hook <- function(package) {
+    tools::pskill(Sys.getpid(), tools::SIGINT)
+    renv_test_spin(0.3)
+    finished <<- TRUE
+  }
+
+  hooks <- list(after.install = hook)
+  renv_scope_options(renv.install.package.options = list(renv.hook.package = hooks))
+
+  # an interrupt that didn't reach the hook is still pending after the
+  # install; give R the chance to signal it in here, where it is caught
+  record <- list(Package = package, Path = package)
+  interrupted <- tryCatch(
+    {
+      renv_install_package_impl(record)
+      renv_test_spin(0.1)
+      FALSE
+    },
+    interrupt = function(cnd) TRUE
+  )
+
+  expect_true(interrupted)
+  expect_false(finished)
 
 })
 
@@ -226,6 +340,34 @@ test_that("install() writes out Github fields for backwards compatibility", {
 
 })
 
+test_that("renv_package_augment() writes GithubSubdir for GitHub remotes", {
+
+  renv_tests_scope()
+  pkgpath <- file.path(renv_scope_tempdir(), "example")
+  dir.create(pkgpath)
+  writeLines(c("Package: example", "Version: 1.0.0"), file.path(pkgpath, "DESCRIPTION"))
+
+  record <- list(
+    Package        = "example",
+    Version        = "1.0.0",
+    Source         = "GitHub",
+    RemoteType     = "github",
+    RemoteHost     = "api.github.com",
+    RemoteUsername = "user",
+    RemoteRepo     = "repo",
+    RemoteRef      = "main",
+    RemoteSha      = "0123456789abcdef0123456789abcdef01234567",
+    RemoteSubdir   = "pkg"
+  )
+
+  # https://github.com/rstudio/renv/issues/2165
+  renv_package_augment(pkgpath, record)
+  dcf <- renv_description_read(file.path(pkgpath, "DESCRIPTION"))
+  expect_equal(dcf$GithubSubdir, "pkg")
+  expect_equal(dcf$GithubSHA1, record$RemoteSha)
+
+})
+
 test_that("renv uses safe library paths on Windows", {
   skip_if_not(renv_platform_windows())
   renv_tests_scope()
@@ -289,6 +431,93 @@ test_that("install() installs inferred dependencies", {
   # try calling install once more; nothing should happen
   records <- install()
   expect_length(records, 0L)
+
+})
+
+test_that("install() installs the dependencies of a package given by URL", {
+
+  skip_on_cran()
+  renv_tests_scope()
+
+  # keep the copies installed from the URL out of the cache other tests use
+  renv_scope_envvars(RENV_PATHS_CACHE = renv_scope_tempfile("renv-cache-"))
+
+  # breakfast depends on oatmeal and toast; toast depends on bread
+  repos <- getOption("repos")[["CRAN"]]
+  url <- file.path(repos, "src/contrib/breakfast_1.0.0.tar.gz")
+  install(url)
+
+  expect_true(renv_package_installed("breakfast"))
+  expect_true(renv_package_installed("oatmeal"))
+  expect_true(renv_package_installed("toast"))
+  expect_true(renv_package_installed("bread"))
+
+  # the package is still recorded as installed from the URL
+  record <- renv_snapshot_description(package = "breakfast")
+  expect_equal(record$Source, "URL")
+  expect_equal(record$RemoteUrl, url)
+
+})
+
+test_that("install() from a URL ignores the remote fields of the archive", {
+
+  skip_on_cran()
+  renv_tests_scope()
+
+  # keep the copy installed from the URL out of the cache other tests use
+  renv_scope_envvars(RENV_PATHS_CACHE = renv_scope_tempfile("renv-cache-"))
+
+  # an archive can say where it was built from, as those from r-universe do
+  root <- renv_scope_tempfile("renv-url-")
+  ensure_directory(root)
+  renv_file_copy(renv_tests_path("packages/toast"), file.path(root, "toast"))
+
+  descpath <- file.path(root, "toast/DESCRIPTION")
+  desc <- renv_description_read(descpath)
+  desc$RemoteType <- "github"
+  desc$RemoteUrl <- "https://github.com/baker/toast"
+  desc$RemoteSha <- "0123456789abcdef"
+  renv_dcf_write(desc, file = descpath)
+
+  archive <- file.path(root, "toast_1.0.0.tar.gz")
+  local({
+    renv_scope_wd(root)
+    tar(archive, files = "toast", compression = "gzip")
+  })
+
+  fmt <- if (renv_platform_windows()) "file:///%s" else "file://%s"
+  url <- sprintf(fmt, renv_path_normalize(archive))
+  install(url)
+
+  expect_true(renv_package_installed("bread"))
+
+  record <- renv_snapshot_description(package = "toast")
+  expect_equal(record$Source, "URL")
+  expect_equal(record$RemoteType, "url")
+  expect_equal(record$RemoteUrl, url)
+
+})
+
+test_that("install() from a repository doesn't link a copy installed from a URL", {
+
+  skip_on_cran()
+  renv_tests_scope()
+  renv_scope_envvars(RENV_PATHS_CACHE = renv_scope_tempfile("renv-cache-"))
+
+  repos <- getOption("repos")[["CRAN"]]
+  url <- file.path(repos, "src/contrib/oatmeal_1.0.0.tar.gz")
+  install(url)
+
+  record <- renv_snapshot_description(package = "oatmeal")
+  expect_equal(record$Source, "URL")
+
+  # https://github.com/rstudio/renv/issues/2536
+  remove("oatmeal")
+  install("oatmeal")
+
+  record <- renv_snapshot_description(package = "oatmeal")
+  expect_equal(record$Source, "Repository")
+  expect_null(record$RemoteUrl)
 
 })
 
@@ -507,6 +736,107 @@ test_that("custom dependency fields in install are supported", {
   expect_true(renv_package_installed("egg"))
 })
 
+test_that("install(dependencies = <fields>) installs what a requested package requires", {
+
+  renv_tests_scope()
+
+  # oatmeal and toast are in the Depends of breakfast; bread in that of toast
+  install("breakfast", dependencies = "Config/Needs/protein")
+  expect_true(renv_package_installed("breakfast"))
+  expect_true(renv_package_installed("oatmeal"))
+  expect_true(renv_package_installed("toast"))
+  expect_true(renv_package_installed("bread"))
+
+})
+
+test_that("required dependencies are read whatever fields are selected", {
+
+  desc <- list(
+    Package   = "example",
+    Depends   = "oatmeal",
+    Imports   = "bread",
+    LinkingTo = "toast",
+    Suggests  = "egg"
+  )
+
+  # the selected fields come first, in the order given
+  deps <- renv_graph_deps(desc, fields = "Suggests")
+  expect_equal(deps, c("egg", "oatmeal", "bread", "toast"))
+
+  deps <- renv_graph_deps(desc, fields = c("Imports", "Depends", "LinkingTo"))
+  expect_equal(deps, c("bread", "oatmeal", "toast"))
+
+  deps <- renv_graph_deps(desc)
+  expect_equal(deps, c("oatmeal", "bread", "toast"))
+
+})
+
+test_that("install(dependencies = 'Imports') installs the Depends of a requested package", {
+
+  renv_tests_scope()
+
+  install("toast", dependencies = "Imports")
+  expect_true(renv_package_installed("toast"))
+  expect_true(renv_package_installed("bread"))
+
+})
+
+test_that("install(dependencies = <fields>) installs what the project's packages require", {
+
+  renv_tests_scope()
+
+  contents <- heredoc("
+    Type: Project
+    Imports: egg
+    Config/Needs/website: breakfast
+  ")
+
+  writeLines(contents, con = "DESCRIPTION")
+  install(dependencies = "Config/Needs/website")
+
+  expect_true(renv_package_installed("breakfast"))
+  expect_true(renv_package_installed("oatmeal"))
+  expect_true(renv_package_installed("toast"))
+  expect_true(renv_package_installed("bread"))
+
+  # the fields still choose which of the project's packages are installed
+  expect_false(renv_package_installed("egg"))
+
+})
+
+test_that("install(exclude = ...) leaves out an excluded Suggests dependency", {
+
+  renv_tests_scope()
+
+  # egg is in the Suggests of breakfast; oatmeal is in its Depends
+  install("breakfast", dependencies = "most", exclude = c("egg", "oatmeal"))
+  expect_true(renv_package_installed("breakfast"))
+  expect_false(renv_package_installed("egg"))
+
+  # breakfast can't be installed without oatmeal, so that request is ignored
+  expect_true(renv_package_installed("oatmeal"))
+
+})
+
+test_that("install(exclude = ...) keeps a Suggests dependency another field needs", {
+
+  desc <- list(
+    Package  = "example",
+    Imports  = "bread",
+    Suggests = "bread, egg, toast"
+  )
+
+  excluded <- c("bread", "egg")
+
+  deps <- renv_graph_deps(desc, fields = c("Imports", "Suggests"), excluded = excluded)
+  expect_setequal(deps, c("bread", "toast"))
+
+  # bread is kept even when Imports wasn't selected
+  deps <- renv_graph_deps(desc, fields = "Suggests", excluded = excluded)
+  expect_setequal(deps, c("bread", "toast"))
+
+})
+
 test_that("install has user-friendly output", {
 
   renv_scope_libpaths()
@@ -617,7 +947,23 @@ test_that("install() reports failure when a 'bad' binary is installed", {
   # try installing the broken binary
   remove("bread")
   expect_false(renv_package_installed("bread"))
-  expect_error(install(tgt))
+  local({
+    workers <- list()
+    launch <- renv_graph_install_pool_launch
+    renv_scope_binding(asNamespace("renv"), "renv_graph_install_pool_launch", function(...) {
+      worker <- launch(...)
+      workers[[worker$id]] <<- worker
+      worker
+    })
+
+    connections <- getAllConnections()
+    expect_error(install(tgt))
+    expect_setequal(getAllConnections(), connections)
+    if (getRversion() >= "4.0")
+      expect_length(workers, 1L)
+    for (worker in workers)
+      expect_false(file.exists(worker$script))
+  })
   expect_false(renv_package_installed("bread"))
 
   # try skipping the load test
@@ -850,6 +1196,39 @@ test_that("irrelevant R version requirements don't prevent package installation"
 
 })
 
+# https://github.com/rstudio/renv/issues/1871
+test_that("install() keeps the installed version of a package the project depends on", {
+
+  renv_tests_scope()
+  init(bare = TRUE)
+
+  desc <- heredoc("
+    Type: Package
+    Package: myproject
+    Version: 0.1.0
+    Imports: toast
+    Suggests: bread
+  ")
+  writeLines(desc, con = "DESCRIPTION")
+
+  install()
+  expect_equal(renv_package_version("bread"), "1.0.0")
+
+  install("bread@0.1.0")
+  expect_equal(renv_package_version("bread"), "0.1.0")
+
+  # installing another package shouldn't bring bread back to the latest version
+  install("toast")
+  expect_equal(renv_package_version("bread"), "0.1.0")
+
+  install("toast", rebuild = TRUE)
+  expect_equal(renv_package_version("bread"), "0.1.0")
+
+  install()
+  expect_equal(renv_package_version("bread"), "0.1.0")
+
+})
+
 test_that("the remotes field in a package's DESCRIPTION is honoured", {
 
   skip_on_cran()
@@ -866,6 +1245,302 @@ test_that("the remotes field in a package's DESCRIPTION is honoured", {
   skeleton <- renv_description_read(package = "skeleton")
   expect_equal(skeleton$RemoteUsername, "kevinushey")
   expect_equal(skeleton$RemoteRepo, "skeleton")
+
+})
+
+test_that("the project's Remotes take precedence over a dependency's Remotes", {
+
+  skip_on_cran()
+  skip_if(!nzchar(Sys.which("git")), "git is not installed")
+
+  # use a separate cache, since the git version of 'bread' installed here would
+  # otherwise shadow the one from the test repositories in later tests
+  renv_tests_scope(isolated = TRUE)
+  init()
+
+  remotes <- renv_tests_git_remotes_unpinned()
+
+  # the project pins 'bread' to 0.5.0, while 'bagel' asks for it without a ref
+  # https://github.com/rstudio/renv/issues/2395
+  desc <- c(
+    "Type: Project",
+    "Imports: bagel, bread",
+    "Remotes: baker/bread@v0.5.0"
+  )
+
+  writeLines(desc, con = "DESCRIPTION")
+  install("baker/bagel")
+
+  desc <- renv_description_read(package = "bread")
+  expect_equal(desc$Version, "0.5.0")
+  expect_equal(desc$RemoteSha, remotes$bread$shas$old)
+
+})
+
+test_that("the project's Remotes apply to indirect dependencies", {
+
+  skip_on_cran()
+  skip_if(!nzchar(Sys.which("git")), "git is not installed")
+
+  # use a separate cache, since the git version of 'bread' installed here would
+  # otherwise shadow the one from the test repositories in later tests
+  renv_tests_scope(isolated = TRUE)
+  init()
+
+  remotes <- renv_tests_git_remotes_unpinned()
+
+  # the project only uses 'bread' through 'bagel', but still pins it
+  desc <- c(
+    "Type: Project",
+    "Imports: bagel",
+    "Remotes: baker/bread@v0.5.0"
+  )
+
+  writeLines(desc, con = "DESCRIPTION")
+  install("baker/bagel")
+
+  desc <- renv_description_read(package = "bread")
+  expect_equal(desc$Version, "0.5.0")
+  expect_equal(desc$RemoteSha, remotes$bread$shas$old)
+
+})
+
+test_that("the project's Remotes apply when the DESCRIPTION declares no dependencies", {
+
+  skip_on_cran()
+  skip_if(!nzchar(Sys.which("git")), "git is not installed")
+
+  # use a separate cache, since the git version of 'bread' installed here would
+  # otherwise shadow the one from the test repositories in later tests
+  renv_tests_scope(isolated = TRUE)
+  init()
+
+  remotes <- renv_tests_git_remotes_unpinned()
+
+  # the project pins 'bread' without depending on anything itself
+  desc <- c(
+    "Type: Project",
+    "Remotes: baker/bread@v0.5.0"
+  )
+
+  writeLines(desc, con = "DESCRIPTION")
+  install("baker/bagel")
+
+  desc <- renv_description_read(package = "bread")
+  expect_equal(desc$Version, "0.5.0")
+  expect_equal(desc$RemoteSha, remotes$bread$shas$old)
+
+})
+
+test_that("a dependency's Remotes entry for a pinned package is not resolved", {
+
+  skip_on_cran()
+  skip_if(!nzchar(Sys.which("git")), "git is not installed")
+
+  # use a separate cache, since the git version of 'bread' installed here would
+  # otherwise shadow the one from the test repositories in later tests
+  renv_tests_scope(isolated = TRUE)
+  init()
+
+  remotes <- renv_tests_git_remotes_unpinned()
+
+  # record the specs that get resolved
+  resolve <- get("renv_remotes_resolve", envir = asNamespace("renv"))
+  resolved <- character()
+  renv_scope_binding(
+    envir = asNamespace("renv"),
+    symbol = "renv_remotes_resolve",
+    replacement = function(spec, ...) {
+      if (is.character(spec))
+        resolved <<- c(resolved, spec)
+      resolve(spec, ...)
+    }
+  )
+
+  desc <- c(
+    "Type: Project",
+    "Imports: bagel",
+    "Remotes: baker/bread@v0.5.0"
+  )
+
+  writeLines(desc, con = "DESCRIPTION")
+  install("baker/bagel")
+
+  # the project's pin wins, so there is no need to resolve (here, clone) the
+  # remote that 'bagel' declares for 'bread'
+  expect_false("baker/bread" %in% resolved)
+
+  desc <- renv_description_read(package = "bread")
+  expect_equal(desc$RemoteSha, remotes$bread$shas$old)
+
+})
+
+test_that("a dependency's Remotes entry is resolved when its repository is named after a pinned package", {
+
+  skip_on_cran()
+  skip_if(!nzchar(Sys.which("git")), "git is not installed")
+
+  renv_tests_scope(isolated = TRUE)
+  init()
+
+  # a repository named 'bread' that actually holds 'crumpet'
+  crumpet <- renv_tests_git_init("bread")
+  renv_tests_git_commit(crumpet, "1.0.0", package = "crumpet")
+  crumpeturl <- paste0("file://", renv_path_normalize(crumpet))
+  renv_tests_git_scope_spec("baker/bread", list(url = crumpeturl, repo = "bread"))
+
+  bagel <- renv_tests_git_init("bagel")
+  renv_tests_git_commit(
+    repo    = bagel,
+    version = "1.0.0",
+    depends = "crumpet, bread",
+    remotes = "baker/bread",
+    package = "bagel"
+  )
+  bagelurl <- paste0("file://", renv_path_normalize(bagel))
+  renv_tests_git_scope_spec("baker/bagel", list(url = bagelurl, repo = "bagel"))
+
+  # the project pins 'bread' from the repositories; that must not stop the
+  # remote named 'bread' from being resolved, as it provides 'crumpet'
+  desc <- c(
+    "Type: Project",
+    "Imports: bagel, bread (== 0.1.0)"
+  )
+
+  writeLines(desc, con = "DESCRIPTION")
+  install("baker/bagel")
+
+  desc <- renv_description_read(package = "crumpet")
+  expect_equal(desc$RemoteUrl, crumpeturl)
+
+  desc <- renv_description_read(package = "bread")
+  expect_equal(desc$Version, "0.1.0")
+  expect_null(desc$RemoteUrl)
+
+})
+
+test_that("fallback retrieval respects indirect pins when retrieving a dependent first", {
+
+  skip_on_cran()
+  skip_if(!nzchar(Sys.which("git")), "git is not installed")
+
+  renv_tests_scope(isolated = TRUE)
+  init()
+
+  remotes <- renv_tests_git_remotes_unpinned()
+
+  # retrieve 'bagel' before 'bread', rather than relying on the order of
+  # descriptions in the graph's environment. the fallback for 'bread' must
+  # use the pinned record chosen by the graph
+  graph_install <- get("renv_graph_install", envir = asNamespace("renv"))
+  renv_scope_binding(
+    envir = asNamespace("renv"),
+    symbol = "renv_graph_install",
+    replacement = function(descriptions) {
+      graph_install(descriptions[c("bagel", "bread")])
+    }
+  )
+
+  desc <- c(
+    "Type: Project",
+    "Imports: bagel",
+    "Remotes: baker/bread@v0.5.0"
+  )
+
+  writeLines(desc, con = "DESCRIPTION")
+  install("baker/bagel")
+
+  desc <- renv_description_read(package = "bread")
+  expect_equal(desc$Version, "0.5.0")
+  expect_equal(desc$RemoteSha, remotes$bread$shas$old)
+
+})
+
+test_that("fallback retrieval reuses compatible installed dependencies without repositories", {
+
+  skip_on_cran()
+  skip_if(!nzchar(Sys.which("git")), "git is not installed")
+
+  renv_tests_scope(isolated = TRUE)
+  init(bare = TRUE)
+  install("bread@0.1.0")
+
+  repo <- renv_tests_git_init("bagel")
+  renv_tests_git_commit(repo, "1.0.0", depends = "bread", package = "bagel")
+  url <- paste0("file://", renv_path_normalize(repo))
+  renv_tests_git_scope_spec("baker/bagel", list(url = url, repo = "bagel"))
+
+  # the installed 'bread' satisfies 'bagel', so installing the git remote
+  # must not try to retrieve 'bread' from the now-empty repositories
+  repository <- renv_scope_tempfile("renv-repository-")
+  contrib <- file.path(repository, "src/contrib")
+  ensure_directory(contrib)
+  writeLines("", con = file.path(contrib, "PACKAGES"))
+
+  fmt <- if (renv_platform_windows()) "file:///%s" else "file://%s"
+  repos <- c(CRAN = sprintf(fmt, renv_path_normalize(repository)))
+  renv_scope_options(repos = repos)
+
+  install("baker/bagel")
+
+  expect_true(renv_package_installed("bagel"))
+  expect_equal(renv_package_version("bread"), "0.1.0")
+
+})
+
+test_that("the project's exact version requirements take precedence over a dependency's Remotes", {
+
+  skip_on_cran()
+  skip_if(!nzchar(Sys.which("git")), "git is not installed")
+
+  # use a separate cache, since the git version of 'bread' installed here would
+  # otherwise shadow the one from the test repositories in later tests
+  renv_tests_scope(isolated = TRUE)
+  init()
+
+  renv_tests_git_remotes_unpinned()
+
+  desc <- c(
+    "Type: Project",
+    "Imports: bagel, bread (== 0.1.0)"
+  )
+
+  writeLines(desc, con = "DESCRIPTION")
+  install("baker/bagel")
+
+  desc <- renv_description_read(package = "bread")
+  expect_equal(desc$Version, "0.1.0")
+  expect_null(desc$RemoteUrl)
+
+})
+
+test_that("a dependency's Remotes apply to project dependencies without a Remotes entry", {
+
+  skip_on_cran()
+  skip_if(!nzchar(Sys.which("git")), "git is not installed")
+
+  # use a separate cache, since the git version of 'bread' installed here would
+  # otherwise shadow the one from the test repositories in later tests
+  renv_tests_scope(isolated = TRUE)
+  init()
+
+  remotes <- renv_tests_git_remotes_unpinned()
+
+  # the project uses 'bread' without saying where it comes from, so the
+  # Remotes field of 'bagel' decides, rather than the package repositories
+  desc <- c(
+    "Type: Project",
+    "Imports: bagel, bread"
+  )
+
+  writeLines(desc, con = "DESCRIPTION")
+  install("baker/bagel")
+
+  # the package itself must come from git too, not just its metadata; the
+  # package from the repositories declares its repository
+  desc <- renv_description_read(package = "bread")
+  expect_equal(desc$RemoteSha, remotes$bread$shas$new)
+  expect_null(desc$Repository)
 
 })
 
@@ -941,5 +1616,239 @@ test_that("install() reinstalls packages loaded from outside the active libpaths
   )
 
   expect_true(renv_graph_needs_update("bread", record, list()))
+
+})
+
+test_that("install() doesn't report rolled-back packages as failures", {
+
+  renv_tests_scope()
+
+  # use a fresh cache so that breakfast is actually built (and fails)
+  # rather than being copied from the cache
+  renv_scope_envvars(RENV_PATHS_CACHE = renv_scope_tempfile())
+
+  # breakfast fails to install after its dependencies have been built
+  renv_scope_options(install.opts = list(breakfast = "--version"))
+
+  # https://github.com/rstudio/renv/issues/2380
+  error <- expect_error(install(c("oatmeal", "breakfast"), transactional = TRUE))
+  expect_match(conditionMessage(error), "breakfast")
+  expect_false(grepl("oatmeal", conditionMessage(error)))
+  expect_false(renv_package_installed("oatmeal"))
+  expect_false(renv_package_installed("breakfast"))
+
+})
+
+test_that("install() reports failures when an older version remains installed", {
+
+  renv_tests_scope()
+  install("bread")
+
+  # use a fresh cache so that bread is actually re-built (and fails)
+  # rather than being copied from the cache
+  renv_scope_envvars(RENV_PATHS_CACHE = renv_scope_tempfile())
+  renv_scope_options(install.opts = list(bread = "--version"))
+
+  # the rollback keeps the old bread, but the requested install still failed
+  # https://github.com/rstudio/renv/issues/2384
+  error <- expect_error(install(c("oatmeal", "bread"), transactional = TRUE))
+  expect_match(conditionMessage(error), "bread")
+  expect_false(grepl("oatmeal", conditionMessage(error)))
+  expect_false(renv_package_installed("oatmeal"))
+  expect_true(renv_package_installed("bread"))
+
+  # likewise when nothing else was installed, so nothing was rolled back
+  error <- expect_error(install("bread", transactional = TRUE))
+  expect_match(conditionMessage(error), "bread")
+  expect_true(renv_package_installed("bread"))
+
+  # and for non-transactional installs
+  error <- expect_error(install("bread", transactional = FALSE))
+  expect_match(conditionMessage(error), "bread")
+  expect_true(renv_package_installed("bread"))
+
+})
+
+test_that("install() says why each package failed to install", {
+
+  renv_tests_scope()
+
+  # use a fresh cache so that bread is actually built (and fails)
+  # rather than being copied from the cache
+  renv_scope_envvars(RENV_PATHS_CACHE = renv_scope_tempfile())
+
+  # R CMD INSTALL fails, and says why
+  renv_scope_options(install.opts = list(bread = "--libs-only"))
+  error <- expect_error(install("bread"))
+  expect_match(conditionMessage(error), "- bread: install failed: ", fixed = TRUE)
+
+  # toast was never attempted, as it depends on bread
+  error <- expect_error(install("toast"))
+  expect_match(conditionMessage(error), "- toast: dependency failed (bread)", fixed = TRUE)
+
+  # R CMD INSTALL exits successfully, without installing anything
+  renv_scope_options(install.opts = list(bread = "--version"))
+  error <- expect_error(install("bread"))
+  expect_match(conditionMessage(error), "- bread: install succeeded, but", fixed = TRUE)
+
+})
+
+test_that("install() doesn't report up-to-date packages as failures after a rollback", {
+
+  renv_tests_scope(c("bread", "oatmeal", "breakfast"))
+  install("bread")
+
+  renv_scope_envvars(RENV_PATHS_CACHE = renv_scope_tempfile())
+  renv_scope_options(install.opts = list(breakfast = "--version"))
+
+  # bread is already up to date, so it was never attempted
+  error <- expect_error(install(transactional = TRUE))
+  expect_match(conditionMessage(error), "breakfast")
+  expect_false(grepl("- bread", conditionMessage(error), fixed = TRUE))
+  expect_false(grepl("oatmeal", conditionMessage(error)))
+
+})
+
+# https://github.com/rstudio/renv/issues/2520
+test_that("install() installs the dependencies a package gains when upgraded", {
+
+  renv_tests_scope()
+  renv_scope_envvars(RENV_PATHS_CACHE = renv_scope_tempfile("renv-cache-"))
+  init(bare = TRUE)
+
+  # sauce gains a dependency on garnish in 2.0.0, which dish requires
+  descriptions <- list(
+    heredoc("
+      Package: garnish
+      Version: 1.0.0
+    "),
+    heredoc("
+      Package: sauce
+      Version: 1.0.0
+    "),
+    heredoc("
+      Package: sauce
+      Version: 2.0.0
+      Imports: garnish
+    "),
+    heredoc("
+      Package: dish
+      Version: 1.0.0
+      Imports: sauce (>= 2.0.0)
+    ")
+  )
+
+  renv_tests_scope_repos_custom(descriptions)
+
+  # the project depends on sauce, so the installed version is kept
+  # when another package is installed
+  writeLines("Imports: sauce", con = "DESCRIPTION")
+  install("sauce@1.0.0")
+  expect_equal(renv_package_version("sauce"), "1.0.0")
+  expect_false(renv_package_installed("garnish"))
+
+  # unless that package needs a newer version
+  install("dish")
+  expect_true(renv_package_installed("dish"))
+  expect_equal(renv_package_version("sauce"), "2.0.0")
+  expect_true(renv_package_installed("garnish"))
+
+})
+
+test_that("install() upgrades what the new version of an upgraded package requires", {
+
+  renv_tests_scope()
+  renv_scope_envvars(RENV_PATHS_CACHE = renv_scope_tempfile("renv-cache-"))
+  init(bare = TRUE)
+
+  # relish 2.0.0 requires a newer pickle than relish 1.0.0 does
+  descriptions <- list(
+    heredoc("
+      Package: pickle
+      Version: 1.0.0
+    "),
+    heredoc("
+      Package: pickle
+      Version: 2.0.0
+    "),
+    heredoc("
+      Package: relish
+      Version: 1.0.0
+      Imports: pickle
+    "),
+    heredoc("
+      Package: relish
+      Version: 2.0.0
+      Imports: pickle (>= 2.0.0)
+    "),
+    heredoc("
+      Package: hotdog
+      Version: 1.0.0
+      Imports: relish (>= 2.0.0)
+    ")
+  )
+
+  renv_tests_scope_repos_custom(descriptions)
+
+  writeLines("Imports: pickle, relish", con = "DESCRIPTION")
+  install(c("pickle@1.0.0", "relish@1.0.0"))
+  expect_equal(renv_package_version("pickle"), "1.0.0")
+  expect_equal(renv_package_version("relish"), "1.0.0")
+
+  # hotdog needs the newer relish, which in turn needs the newer pickle
+  install("hotdog")
+  expect_true(renv_package_installed("hotdog"))
+  expect_equal(renv_package_version("relish"), "2.0.0")
+  expect_equal(renv_package_version("pickle"), "2.0.0")
+
+})
+
+test_that("install() upgrades a package to a version in the cellar", {
+
+  renv_tests_scope()
+  renv_scope_envvars(RENV_PATHS_CACHE = renv_scope_tempfile("renv-cache-"))
+  init(bare = TRUE)
+
+  descriptions <- list(
+    heredoc("
+      Package: chutney
+      Version: 1.0.0
+    "),
+    heredoc("
+      Package: curry
+      Version: 1.0.0
+      Imports: chutney
+    ")
+  )
+
+  renv_tests_scope_repos_custom(descriptions)
+
+  # the newer chutney is only in the cellar
+  cellar <- renv_scope_tempfile("renv-cellar-")
+  ensure_directory(cellar)
+  renv_scope_envvars(RENV_PATHS_CELLAR = cellar)
+
+  sources <- renv_scope_tempfile("renv-cellar-sources-")
+  ensure_directory(file.path(sources, "chutney"))
+  description <- heredoc("
+    Package: chutney
+    Version: 2.0.0
+  ")
+  writeLines(description, con = file.path(sources, "chutney/DESCRIPTION"))
+
+  local({
+    renv_scope_wd(sources)
+    tar(file.path(cellar, "chutney_2.0.0.tar.gz"), "chutney", compression = "gzip")
+  })
+
+  install("chutney@1.0.0")
+  expect_equal(renv_package_version("chutney"), "1.0.0")
+
+  # the project's requirement is what upgrades chutney, so it has to
+  # still apply once chutney comes from the cellar
+  writeLines("Imports: chutney (>= 2.0.0)", con = "DESCRIPTION")
+  install("curry")
+  expect_true(renv_package_installed("curry"))
+  expect_equal(renv_package_version("chutney"), "2.0.0")
 
 })

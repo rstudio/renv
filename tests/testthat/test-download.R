@@ -21,6 +21,75 @@ test_that("we avoid downloading files twice", {
 
 })
 
+test_that("an up-to-date copy of a file at an alternate path is used as-is", {
+
+  url <- "https://example.com/file.txt"
+  destfile <- renv_scope_tempfile("renv-download-", fileext = ".txt")
+  alternate <- renv_scope_tempfile("renv-download-", fileext = ".txt")
+  writeLines("an earlier download", con = alternate)
+
+  # the size the server reports for the file, and what it then sends
+  size <- file.size(alternate)
+  renv_scope_binding(
+    envir = asNamespace("renv"),
+    symbol = "renv_download_size",
+    replacement = function(url, type = NULL, headers = NULL) size
+  )
+
+  downloads <- 0L
+  renv_scope_binding(
+    envir = asNamespace("renv"),
+    symbol = "renv_download_impl",
+    replacement = function(url, destfile, ...) {
+      downloads <<- downloads + 1L
+      writeLines("a newer, longer download", con = destfile)
+      0L
+    }
+  )
+
+  # a copy matching the server's is returned, with nothing downloaded
+  path <- download(url, destfile, quiet = TRUE, alternates = alternate)
+  expect_equal(path, alternate)
+  expect_equal(downloads, 0L)
+  expect_false(file.exists(destfile))
+
+  # a stale copy is left alone, and the file downloaded to 'destfile'
+  size <- size + 1
+  path <- download(url, destfile, quiet = TRUE, alternates = alternate)
+  expect_equal(path, destfile)
+  expect_equal(downloads, 1L)
+  expect_equal(readLines(destfile), "a newer, longer download")
+  expect_equal(readLines(alternate), "an earlier download")
+
+  # the stand-in for the parallel downloaders uses such a copy as well,
+  # leaving the file where its caller will look for it
+  unlink(destfile)
+  size <- file.size(alternate)
+  ok <- renv_download_parallel_sequential(
+    urls       = c(file = url),
+    destfiles  = destfile,
+    types      = "unknown",
+    alternates = list(alternate)
+  )
+
+  expect_true(ok[["file"]])
+  expect_equal(downloads, 1L)
+  expect_equal(readLines(destfile), "an earlier download")
+
+  # if that copy can't be put there, the download is reported as failed
+  missing <- file.path(tempdir(), "no-such-directory", "file.txt")
+  ok <- renv_download_parallel_sequential(
+    urls       = c(file = url),
+    destfiles  = missing,
+    types      = "unknown",
+    alternates = list(alternate)
+  )
+
+  expect_false(ok[["file"]])
+  expect_equal(downloads, 1L)
+
+})
+
 test_that("we can successfully tweak the user agent string", {
 
   utils <- asNamespace("utils")
@@ -154,6 +223,30 @@ test_that("we can check that a URL is available", {
   expect_true(renv_download_available_fallback(url))
 })
 
+# https://github.com/rstudio/renv/issues/2455
+test_that("a download error says whether the server could be reached", {
+  skip_on_cran()
+  skip_if_not_installed("webfakes")
+  skip_if_not(nzchar(Sys.which("curl")))
+
+  renv_scope_envvars(RENV_DOWNLOAD_METHOD = "curl")
+  app <- webfakes::new_app_process(webfakes::httpbin_app())
+  destfile <- renv_scope_tempfile("renv-download-")
+
+  # the server answers, with an error
+  url <- paste0(app$url(), "/status/404")
+  error <- catch(download(url, destfile = destfile, quiet = TRUE))
+  expect_s3_class(error, "error")
+  expect_false(renv_download_error_unreachable(error))
+
+  # nothing is listening at this address once the server has stopped
+  app$stop()
+  error <- catch(download(url, destfile = destfile, quiet = TRUE))
+  expect_s3_class(error, "error")
+  expect_true(renv_download_error_unreachable(error))
+
+})
+
 test_that("download failures are reported if destfile not writable", {
   skip_on_cran()
   skip_on_os("windows")
@@ -258,8 +351,13 @@ test_that("renv_download_parallel works with curl backend", {
   }, character(1L))
   types <- rep("unknown", 3L)
 
+  finished <- character()
+  callback <- function(destfile, ...) {
+    finished <<- c(finished, destfile)
+  }
+
   renv_scope_envvars(RENV_DOWNLOAD_METHOD = "curl")
-  ok <- renv_download_parallel(urls, destfiles, types)
+  ok <- renv_download_parallel(urls, destfiles, types, callback = callback)
 
   expect_true(all(ok))
   expect_equal(names(ok), names(urls))
@@ -267,6 +365,55 @@ test_that("renv_download_parallel works with curl backend", {
     expect_true(file.exists(destfiles[[i]]))
     expect_equal(file.size(destfiles[[i]]), c(100, 200, 300)[[i]])
   }
+
+  # each download was reported, by the helper process which ran the command
+  expect_setequal(basename(finished), basename(destfiles))
+
+  unlink(destfiles)
+
+})
+
+test_that("renv_download_parallel downloads in this session when its helper isn't recognized", {
+
+  skip_on_cran()
+  skip_if(getRversion() < "4.0")
+  skip_if_not_installed("webfakes")
+  skip_if_not(nzchar(Sys.which("curl")))
+
+  version <- catch(renv_curl_version())
+  skip_if(inherits(version, "error") || version < "7.66.0",
+          "curl >= 7.66.0 required for --parallel")
+
+  app <- webfakes::new_app_process(webfakes::httpbin_app())
+
+  urls <- paste0(app$url(), "/bytes/", c(100, 200, 300))
+  names(urls) <- c("a", "b", "c")
+  destfiles <- vapply(names(urls), function(nm) {
+    tempfile(paste0("renv-parallel-fallback-", nm, "-"))
+  }, character(1L))
+  types <- rep("unknown", 3L)
+
+  # as when something other than the helper process answers the port
+  renv_scope_binding(
+    envir       = asNamespace("renv"),
+    symbol      = "renv_socket_hello",
+    replacement = function(...) NULL
+  )
+
+  finished <- character()
+  callback <- function(destfile, ...) {
+    finished <<- c(finished, destfile)
+  }
+
+  renv_scope_envvars(RENV_DOWNLOAD_METHOD = "curl")
+  ok <- renv_download_parallel(urls, destfiles, types, callback = callback)
+
+  expect_true(all(ok))
+  expect_equal(unname(file.size(destfiles)), c(100, 200, 300))
+
+  # each download was reported, by the command this session ran itself
+  expect_setequal(basename(finished), basename(destfiles))
+  expect_length(finished, 3L)
 
   unlink(destfiles)
 

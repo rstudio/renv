@@ -90,6 +90,13 @@ hydrate <- function(packages = NULL,
   # figure out required packages which aren't installed
   missing <- deps[!nzchar(deps)]
 
+  # packages already installed in the target library don't need to be
+  # re-installed, even if they're not available in the source libraries
+  # https://github.com/rstudio/renv/issues/2172
+  installed <- renv_package_installed(names(missing), lib.loc = library)
+  deps <- deps[renv_vector_diff(names(deps), names(missing)[installed])]
+  missing <- missing[!installed]
+
   # also consider remotes; if a package is listed within Remotes,
   # then choose to install that package instead of linking it
   filter <- function(specs, remotes) {
@@ -109,6 +116,10 @@ hydrate <- function(packages = NULL,
     keep(specs, packages)
 
   }
+
+  # share clones of git remotes between resolving the project's remotes, and
+  # installing them
+  renv_scope_git_clones()
 
   remotes <- renv_project_remotes(project, filter = filter, resolve = TRUE)
   missing[map_chr(remotes, `[[`, "Package")] <- ""
@@ -342,7 +353,7 @@ renv_hydrate_resolve_missing <- function(project, library, remotes, missing) {
   # if pak is enabled, delegate installation to it
   # https://github.com/rstudio/renv/issues/2282
   if (config$pak.enabled() && !recursing()) {
-    renv_pak_init()
+    renv_pak_init(project = project)
     specs <- map_chr(packages, function(package) {
       record <- remotes[[package]]
       if (is.null(record))
@@ -361,12 +372,23 @@ renv_hydrate_resolve_missing <- function(project, library, remotes, missing) {
     return(invisible())
   }
 
-  # set up restore state for graph resolution
+  # set up restore state for graph resolution; the graph resolves
+  # dependencies, so legacy retrieval must not crawl them again
   renv_scope_restore(
-    project  = project,
-    library  = library,
-    packages = packages,
-    records  = remotes
+    project   = project,
+    library   = library,
+    packages  = packages,
+    records   = remotes,
+    recursive = FALSE
+  )
+
+  # hydration is best-effort: install what can be installed and report the
+  # rest, rather than rolling everything back on the first failure (#2380).
+  # staged installs fall back to the transactional setting when unset, so
+  # pin the effective value first to keep installing via a staging library
+  renv_scope_options(
+    renv.config.install.staged = renv_config_install_staged(),
+    renv.config.install.transactional = FALSE
   )
 
   # resolve dependency graph and install in parallel waves;
@@ -378,7 +400,7 @@ renv_hydrate_resolve_missing <- function(project, library, remotes, missing) {
   records <- renv_graph_install(descriptions)
 
   # determine which requested packages failed to install
-  failed <- setdiff(packages, names(records))
+  failed <- renv_graph_install_failed(records, packages)
   if (empty(failed))
     return()
 

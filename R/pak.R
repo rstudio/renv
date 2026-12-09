@@ -2,14 +2,157 @@
 # the minimum-required version of 'pak' for renv integration
 the$pak_minver <- numeric_version("0.9.0")
 
-renv_pak_init <- function(stream = NULL, force = FALSE) {
+renv_pak_init <- function(stream = NULL,
+                          force = FALSE,
+                          lockfile = NULL,
+                          project = NULL)
+{
+  # if the lockfile records a compatible version of pak, install and use that
+  # version, rather than the latest version from the pak repositories.
+  #
+  # restore() provides the lockfile it's restoring, and so gets the version
+  # of pak recorded there, as with any other package. otherwise, the project
+  # lockfile is only consulted when pak needs to be installed anyway, so that
+  # a version of pak installed since (e.g. via install() or update()) isn't
+  # replaced before the lockfile is next updated
+  # https://github.com/rstudio/renv/issues/2169
+  required <- force || !renv_pak_available()
+  pinned <- !is.null(lockfile)
 
-  if (force || !renv_pak_available()) {
-    stream <- stream %||% renv_pak_stream()
-    renv_pak_init_impl(stream)
-  }
+  record <- if (is.null(stream) && (pinned || required))
+    renv_pak_record(lockfile, project)
+
+  if (!is.null(record))
+    renv_pak_init_record(record, force, project)
+  else if (required)
+    renv_pak_init_impl(stream %||% renv_pak_stream(), project)
 
   renv_namespace_load("pak")
+
+}
+
+# the lockfile record for pak, if any; used so that renv can install the
+# version of pak recorded in the lockfile when initializing pak for use with
+# a project. reads the project lockfile if one wasn't explicitly provided.
+renv_pak_record <- function(lockfile = NULL, project = NULL) {
+
+  if (is.null(lockfile)) {
+
+    project <- renv_project_resolve(project)
+    path <- renv_lockfile_path(project)
+    if (!file.exists(path))
+      return(NULL)
+
+    lockfile <- catch(renv_lockfile_read(path))
+    if (inherits(lockfile, "error"))
+      return(NULL)
+
+    lockfile <- renv_lockfile_override(lockfile)
+
+  }
+
+  record <- renv_lockfile_records(lockfile)[["pak"]]
+  if (is.null(record))
+    return(NULL)
+
+  version <- catch(numeric_version(record[["Version"]]))
+  if (inherits(version, "error") || length(version) == 0L)
+    return(NULL)
+
+  # ignore records for versions of pak too old for renv integration
+  if (version < the$pak_minver) {
+    fmt <- "- The lockfile records pak %s, but renv requires pak (>= %s); ignoring."
+    caution(fmt, format(version), format(the$pak_minver))
+    return(NULL)
+  }
+
+  record
+
+}
+
+# when pak is enabled, the version of pak in use is part of the project's
+# state, since restore() installs the version recorded in the lockfile. renv
+# installs pak itself the first time it's needed, so pak only counts as a
+# package used by the project once the project has it
+# https://github.com/rstudio/renv/issues/2168
+renv_pak_dependency <- function(present) {
+  if (config$pak.enabled() && present)
+    "pak"
+}
+
+# is pak installed, in the active library paths, as 'record' describes it?
+# the comparison is the one restore() and status() make for other packages,
+# so that they agree on whether pak needs to be installed. a pak namespace
+# loaded from some other library doesn't count: it isn't in the library
+# being restored
+# https://github.com/rstudio/renv/issues/2561
+renv_pak_record_installed <- function(record) {
+
+  path <- renv_package_find("pak", lib.loc = renv_libpaths_all())
+  if (!nzchar(path))
+    return(FALSE)
+
+  installed <- catch(renv_snapshot_description(path = path))
+  if (inherits(installed, "error"))
+    return(FALSE)
+
+  is.null(renv_lockfile_diff_record(installed, record))
+
+}
+
+renv_pak_init_record <- function(record, force = FALSE, project = NULL) {
+
+  if (!force && renv_pak_record_installed(record))
+    return(invisible(NULL))
+
+  # if another version of pak is already loaded, try to unload it, so that
+  # the version we're about to install can be loaded in its place. it may
+  # have been loaded from a library which isn't on the library paths, so
+  # remember where it came from
+  origin <- if (isNamespaceLoaded("pak"))
+    dirname(renv_namespace_path("pak"))
+
+  if (!is.null(origin))
+    catch(renv_namespace_unload("pak"))
+
+  renv_scope_options(renv.config.pak.enabled = FALSE)
+
+  # pak is being installed so that it can carry out an operation which will
+  # itself ask the user (if they wanted to be asked) before touching the
+  # project library, so don't ask about pak separately. that operation's
+  # project is the one pak should be installed for, which needn't be the
+  # active project
+  library <- renv_libpaths_active()
+  status <- catch(
+    install(
+      packages = list(pak = record),
+      library  = library,
+      prompt   = FALSE,
+      project  = project
+    )
+  )
+
+  # if we couldn't install the requested version of pak, fall back to the
+  # version of pak that's already installed, if any; otherwise, to installing
+  # the latest available version
+  if (inherits(status, "error")) {
+    fmt <- "- Failed to install pak %s as recorded in the lockfile (%s)."
+    caution(fmt, record[["Version"]], conditionMessage(status))
+
+    # without a pak in the library paths, the pak that was loaded is the
+    # installed one, if it's one renv can use
+    if (!force && !renv_pak_available() && renv_pak_available(origin))
+      loadNamespace("pak", lib.loc = origin)
+
+    if (force || !renv_pak_available()) {
+      caution("- Falling back to the latest available version of pak.")
+      renv_pak_init_impl(renv_pak_stream(), project)
+    } else {
+      caution("- Falling back to the installed version of pak.")
+    }
+  }
+
+  invisible(NULL)
 
 }
 
@@ -19,7 +162,11 @@ renv_pak_stream <- function() {
   streams <- c("stable", "rc", "devel")
   for (stream in streams) {
     repos <- renv_pak_repos(stream)
-    latest <- renv_available_packages_latest("pak", repos = repos)
+    latest <- renv_available_packages_latest(
+      "pak",
+      repos  = repos,
+      crandb = FALSE
+    )
     version <- numeric_version(latest$Version)
     if (version >= the$pak_minver)
       return(stream)
@@ -30,9 +177,9 @@ renv_pak_stream <- function() {
 
 }
 
-renv_pak_available <- function() {
+renv_pak_available <- function(lib.loc = NULL) {
   tryCatch(
-    packageVersion("pak") >= the$pak_minver,
+    packageVersion("pak", lib.loc = lib.loc) >= the$pak_minver,
     error = function(e) FALSE
   )
 }
@@ -49,7 +196,7 @@ renv_pak_repos <- function(stream) {
 
 }
 
-renv_pak_init_impl <- function(stream) {
+renv_pak_init_impl <- function(stream, project = NULL) {
 
   renv_scope_options(
     renv.config.pak.enabled = FALSE,
@@ -57,8 +204,9 @@ renv_pak_init_impl <- function(stream) {
     repos = c("r-lib" = renv_pak_repos(stream))
   )
 
+  # as in renv_pak_init_record(), the operation which needs pak will prompt
   library <- renv_libpaths_active()
-  install("pak", library = library)
+  install("pak", library = library, prompt = FALSE, project = project)
   loadNamespace("pak", lib.loc = library)
 
 }
@@ -67,16 +215,20 @@ renv_pak_update <- function(project, library, prompt) {
   
   pak <- renv_namespace_load("pak")
 
-  # if this project contains a DESCRIPTION file, use it when
-  # determining which packages to update
-  if (file.exists(file.path(project, "DESCRIPTION"))) {
-    
+  # if this project is a package, use its DESCRIPTION file when determining
+  # which packages to update. pak can't do that for other projects: it only
+  # treats a directory as a package if its DESCRIPTION has a 'Package' field,
+  # and a DESCRIPTION used just to declare explicit dependencies needs none
+  # https://github.com/rstudio/renv/issues/1692
+  if (renv_project_type(project) == "package") {
+
     result <- pak$local_install_dev_deps(
       root = project,
       lib  = library[[1L]],
       ask  = prompt
     )
-    
+
+    renv_pak_cache_synchronize(result, project = project)
     return(result)
   }
   
@@ -91,12 +243,15 @@ renv_pak_update <- function(project, library, prompt) {
   }
   
   # update those packages
-  pak$pkg_install(
+  result <- pak$pkg_install(
     pkg = unname(remotes),
     lib = library[[1L]],
     upgrade = TRUE,
     ask = prompt
   )
+
+  renv_pak_cache_synchronize(result, project = project)
+  invisible(result)
 
 }
 
@@ -169,6 +324,10 @@ renv_pak_install <- function(packages,
       renv_pak_remote(as.character(package))
   })
 
+  # keep those records by package name, for renv_pak_augment()
+  records <- Filter(is.list, as.list(packages))
+  names(records) <- map_chr(records, function(record) record[["Package"]] %||% "")
+
   # associate each spec with its package name where we know it, so include /
   # exclude filter by package name rather than by remote specification
   nms <- names(packages) %||% rep.int("", length(specs))
@@ -232,17 +391,32 @@ renv_pak_install <- function(packages,
 
   })
 
-  pak$pkg_install(
+  result <- pak$pkg_install(
     pkg     = packages,
     lib     = library[[1L]],
     ask     = prompt,
     upgrade = FALSE
   )
+
+  # as when renv installs a package itself, a package which was to be
+  # rebuilt replaces its cache entry
+  renv_scope_restore(
+    project  = project,
+    library  = library[[1L]],
+    packages = result$package[result$direct %in% TRUE],
+    rebuild  = rebuild
+  )
+
+  renv_pak_augment(result, records)
+  renv_pak_cache_synchronize(result, project = project)
+  invisible(result)
+
 }
 
 renv_pak_restore <- function(lockfile,
                              packages = NULL,
                              exclude = NULL,
+                             rebuild = FALSE,
                              prompt = FALSE,
                              project = NULL)
 {
@@ -261,12 +435,31 @@ renv_pak_restore <- function(lockfile,
     renv_scope_envvars("_R_CHECK_PACKAGE_NAME_" = NULL)
 
   # get records to install
+  # 'exclude' applies to the packages asked for: an excluded package is
+  # still restored when another package depends on it
+  ignored <- c("pak", "renv")
   records <- renv_lockfile_records(lockfile)
-  packages <- setdiff(packages %||% names(records), c(exclude, "pak", "renv"))
-  records <- records[packages]
+  records <- records[setdiff(names(records), ignored)]
+  packages <- setdiff(packages %||% names(records), c(exclude, ignored))
+
+  # a package which is to be rebuilt isn't installed from the cache, and
+  # replaces its cache entry once pak has installed it
+  renv_scope_restore(
+    project  = project,
+    library  = renv_libpaths_active(),
+    records  = records,
+    packages = packages,
+    rebuild  = rebuild
+  )
+
+  # install what we can from the cache, and leave the rest to pak
+  # https://github.com/rstudio/renv/issues/1846
+  restored <- renv_pak_restore_cache(records, packages, prompt, project)
+  requests <- records[restored$pak]
+  records <- records[c(restored$cached, restored$pak)]
 
   # convert into specs compatible with pak, and install
-  remotes <- map_chr(records, renv_record_format_remote, pak = TRUE)
+  remotes <- map_chr(requests, renv_record_format_remote, pak = TRUE)
 
   # TODO: We previously tried converting version-ed remotes into "plain" remotes
   # if the package version happened to be current, but then 'pak' would choose
@@ -275,17 +468,183 @@ renv_pak_restore <- function(lockfile,
 
   # return early if there are zero remotes to restore
   if (length(remotes) == 0L) {
-    return(invisible(TRUE))
+    return(invisible(records))
   }
 
   # perform installation
-  pak$pkg_install(
+  result <- pak$pkg_install(
     pkg = remotes,
     ask = prompt
   )
 
+  renv_pak_augment(result, requests)
+  renv_pak_cache_synchronize(result, requests, project)
+
   # return installed records
   records
+
+}
+
+# did pak install what 'record' describes? 'installed' describes the package
+# now in the library
+renv_pak_matches <- function(record, installed) {
+  sha <- record$RemoteSha
+  identical(record$Version, installed$Version) &&
+    (is.null(sha) || identical(sha, installed$RemoteSha))
+}
+
+# pak describes a package it installs by the remote it was given, which names
+# the recorded commit rather than what was first asked for (e.g. a branch).
+# describe such packages as their 'records' do, as renv does for the packages
+# it installs itself; otherwise the library would differ from the lockfile it
+# was just restored from, and a later update would stay on that commit.
+# 'result' is the value returned by pak
+# https://github.com/rstudio/renv/issues/2566
+renv_pak_augment <- function(result, records) {
+
+  library <- renv_libpaths_active()
+
+  # skip the packages pak found in the library and left alone; those may be
+  # links into the cache, whose entries are shared with other projects
+  packages <- result$package[!result$type %in% "installed"]
+
+  for (package in intersect(packages, names(records))) {
+
+    record <- records[[package]]
+    if (is.null(record$RemoteSha) || renv_record_cranlike(record))
+      next
+
+    # read the DESCRIPTION file itself: a snapshot of the package would leave
+    # its hash cached, from fields which are about to change
+    path <- file.path(library, package)
+    installed <- renv_description_read(path)
+    if (!renv_pak_matches(record, installed))
+      next
+
+    # replace pak's remote fields outright; renv_package_augment() would keep
+    # those the record doesn't have, like the 'RemoteRef' pak sets to the commit
+    remotes <- record[grep("^Remote", names(record))]
+    renv_package_augment_description(path, remotes)
+    renv_package_augment_metadata(path, remotes)
+
+  }
+
+  invisible(NULL)
+
+}
+
+# install those of 'packages' which are available in the cache, using the
+# lockfile's 'records'. returns the names of the packages installed from the
+# cache ('cached'), and of those left for pak to install ('pak')
+renv_pak_restore_cache <- function(records, packages, prompt, project) {
+
+  library <- renv_libpaths_active()
+
+  caches <- list()
+  pending <- character()
+  remaining <- character()
+
+  queue <- packages
+  while (length(queue)) {
+
+    package <- queue[[1L]]
+    queue <- queue[-1L]
+    if (package %in% c(names(caches), remaining))
+      next
+
+    cache <- renv_graph_install_cache_find(records[[package]], project)
+    if (is.null(cache)) {
+      remaining <- c(remaining, package)
+      next
+    }
+
+    # pak isn't asked for a cached package, so it won't install the
+    # dependencies which aren't among 'packages'. as pak would, install those
+    # which are missing, and leave those which are installed alone
+    deps <- renv_graph_deps(renv_description_read(cache))
+    deps <- setdiff(deps, c(packages, "renv", "pak"))
+    missing <- deps[!map_lgl(deps, renv_package_installed)]
+    queue <- c(queue, intersect(missing, names(records)))
+
+    # only pak can find a dependency the lockfile doesn't record, and it needs
+    # the package's own remotes and version requirements to do so; leave the
+    # package to pak as well
+    if (!all(missing %in% names(records))) {
+      remaining <- c(remaining, package)
+      next
+    }
+
+    caches[[package]] <- cache
+
+    # the library may have this cache entry already, as a link to it or
+    # (without symlinks) as a copy, which shouldn't be made again each time
+    # the project is restored
+    target <- file.path(library, package)
+    current <-
+      file.exists(file.path(target, "DESCRIPTION")) &&
+      identical(renv_hash_description(target), renv_hash_description(cache))
+
+    if (!current)
+      pending <- c(pending, package)
+
+  }
+
+  restored <- list(cached = names(caches), pak = remaining)
+  if (empty(pending))
+    return(restored)
+
+  # pak asks about the packages it installs; ask about these ones here
+  if (prompt || renv_verbose()) {
+    preamble <- "The following package(s) will be installed from the cache:"
+    renv_pretty_print_records(preamble, records[pending])
+    cancel_if(prompt && !proceed())
+  }
+
+  linkable <- renv_cache_linkable(project = project, library = library)
+  linker <- if (linkable) renv_file_link else renv_file_copy
+  for (package in pending)
+    renv_install_package_cache(records[[package]], caches[[package]], linker)
+
+  restored
+
+}
+
+# move the packages pak has just installed into the cache, as renv does
+# for the packages it installs itself. 'result' is the value returned by pak;
+# 'records' has the lockfile records pak was asked to install, if any
+renv_pak_cache_synchronize <- function(result, records = NULL, project = NULL) {
+
+  if (!renv_cache_config_enabled(project = project))
+    return(invisible(NULL))
+
+  library <- renv_libpaths_active()
+  linkable <- renv_cache_linkable(project = project, library = library)
+
+  # skip the packages pak found in the library and left alone ('installed'),
+  # and the '<package>-deps' entry it reports for a package project ('deps').
+  # as with renv's own installer, packages installed from a local directory
+  # or archive ('local') aren't cached: their sources can change without
+  # their version changing
+  skip <- c("installed", "deps", "local")
+  packages <- result$package[!result$type %in% skip]
+
+  for (package in packages) {
+
+    path <- file.path(library, package)
+
+    # a package goes under the hash in its lockfile record, which is where
+    # the next restore looks for it -- but only if pak installed what the
+    # record describes, or other projects would get the wrong package
+    installed <- renv_snapshot_description(path = path)
+    record <- records[[package]]
+    if (!renv_pak_matches(record, installed))
+      record <- installed
+
+    renv_cache_synchronize(record, linkable = linkable)
+
+  }
+
+  invisible(NULL)
 
 }
 

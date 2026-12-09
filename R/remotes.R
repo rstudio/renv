@@ -42,7 +42,7 @@ renv_remotes_resolve <- function(spec, latest = FALSE, infer = FALSE) {
 
   # check for archive URLs -- this is a bit hacky
   if (grepl("^(?:file|https?)://", spec)) {
-    for (suffix in c(".zip", ".tar.gz", ".tgz", "/tarball"))
+    for (suffix in c(renv_package_extensions(), "/tarball"))
       if (endsWith(spec, suffix))
         return(renv_remotes_resolve_url(spec, quiet = TRUE))
   }
@@ -71,8 +71,7 @@ renv_remotes_resolve <- function(spec, latest = FALSE, infer = FALSE) {
   # check for requests to install local packages -- note that depending on how
   # the R package was built / generated, it's possible that it might not adhere
   # to the "typical" R package names, so we try to be a bit flexible here
-  ext <- "(?:\\.tar\\.gz|\\.tgz|\\.zip)$"
-  if (grepl(ext, spec, perl = TRUE)) {
+  if (grepl(renv_package_ext_pattern(), spec, perl = TRUE)) {
     pathlike <- tryCatch(file.exists(spec), condition = identity)
     if (identical(pathlike, TRUE)) {
       return(renv_remotes_resolve_path(spec))
@@ -286,12 +285,11 @@ renv_remotes_parse_url <- function(spec) {
     "^",
     "(?:([[:alpha:]][[:alnum:].]*[[:alnum:]])=)?",  # optional package name
     "(url)::",                                      # type (required for URL remotes)
-    "((https?)://([^:]+))",                         # url, protocol, path
-    "(?::([^@#:]+))?",                              # optional subdir
+    "((https?|file)://(.+))",                       # complete archive URL
     "$"
   )
 
-  fields <- c("spec", "package", "type", "url", "protocol", "path", "subdir")
+  fields <- c("spec", "package", "type", "url", "protocol", "path")
   remote <- renv_remotes_parse_impl(spec, pattern, fields)
   if (!nzchar(remote$url))
     stopf("'%s' is not a valid remote", spec)
@@ -331,6 +329,15 @@ renv_remotes_parse_finalize_github <- function(remote) {
 
 renv_remotes_parse <- function(spec) {
 
+  # the 'url::' prefix is unambiguous, so check for it first: a URL can
+  # contain almost anything, and the other parsers would otherwise claim
+  # some of them (e.g. 'user@host:port' looks like a git ssh remote)
+  remote <- catch(renv_remotes_parse_url(spec))
+  if (!inherits(remote, "error")) {
+    remote$type <- remote$type %||% "url"
+    return(remote)
+  }
+
   remote <- catch(renv_remotes_parse_repos(spec))
   if (!inherits(remote, "error")) {
     remote$type <- "repository"
@@ -346,12 +353,6 @@ renv_remotes_parse <- function(spec) {
   remote <- catch(renv_remotes_parse_gitssh(spec))
   if (!inherits(remote, "error")) {
     remote$type <- remote$type %||% "git"
-    return(remote)
-  }
-
-  remote <- catch(renv_remotes_parse_url(spec))
-  if (!inherits(remote, "error")) {
-    remote$type <- remote$type %||% "url"
     return(remote)
   }
 
@@ -403,7 +404,11 @@ renv_remotes_resolve_bioc <- function(remote) {
   package <- remote$repo
   biocversion <- renv_remotes_resolve_bioc_version(remote$user)
   biocrepos <- renv_bioconductor_repos(version = biocversion)
-  record <- renv_available_packages_latest(package, repos = biocrepos)
+  record <- renv_available_packages_latest(
+    package,
+    repos  = biocrepos,
+    crandb = FALSE
+  )
 
   # update fields
   record$Source <- "Bioconductor"
@@ -755,13 +760,15 @@ renv_remotes_resolve_git <- function(remote) {
   url     <- remote$url
   subdir  <- remote$subdir
 
-  # handle git ref
+  # handle git ref; an empty ref requests the remote's default branch
   pull <- remote$pull %||% ""
   ref  <- remote$ref %||% ""
 
   # resolve ref from pull if set
   if (nzchar(pull))
-    ref <- renv_remotes_resolve_git_pull(ref)
+    ref <- renv_remotes_resolve_git_pull(pull)
+  else if (!nzchar(ref))
+    ref <- "HEAD"
 
   record <- list(
     Package        = package,
@@ -773,22 +780,36 @@ renv_remotes_resolve_git <- function(remote) {
     RemoteRef      = ref
   )
 
+  # clone the repository, and record the commit that was checked out, so that
+  # the package is pinned to that commit rather than to whatever the ref
+  # happens to point at when the lockfile is later restored
+  # https://github.com/rstudio/renv/issues/2378
   desc <- renv_remotes_resolve_git_description(record)
 
-  record$Package <- desc$Package
-  record$Version <- desc$Version
+  record$Package   <- desc$Package
+  record$Version   <- desc$Version
+  record$RemoteSha <- desc$RemoteSha
 
   record
+
 }
 
 
 renv_remotes_resolve_git_sha_ref <- function(record) {
 
   renv_git_preflight()
+  renv_git_record_validate(record)
 
+  # pull request refs are recorded as refspecs, e.g. 'pull/1/head:pull/1';
+  # 'ls-remote' only needs the remote side of these
   origin <- record$RemoteUrl
-  ref <- record$RemoteRef %||% record$RemoteSha
-  args <- c("ls-remote", origin, ref)
+  ref <- sub(":.*", "", renv_git_ref(record))
+
+  # an annotated tag has its own sha; ask for the commit it points at as well,
+  # which 'ls-remote' lists as '<ref>^{}'. these are passed through the shell,
+  # and refs can contain characters that the shell would interpret
+  patterns <- c(ref, paste0(ref, "^{}"))
+  args <- c("ls-remote", renv_shell_quote(origin), renv_shell_quote(patterns))
 
   output <- local({
     renv_scope_auth(record)
@@ -796,38 +817,70 @@ renv_remotes_resolve_git_sha_ref <- function(record) {
     renv_system_exec("git", args, "checking git remote")
   })
 
-  if (empty(output))
-    return("")
-
   # format of output is, for example:
   #
   #   $ git ls-remote https://github.com/rstudio/renv refs/tags/0.14.0
   #   20ca74bdcc3c87848e5665effa2fc8ee8b039c69        refs/tags/0.14.0
   #
-  # take first line of output, split on tab character, and take leftmost entry
-  strsplit(output[[1L]], "\t", fixed = TRUE)[[1L]][[1L]]
+  # skip anything else that git might have written, e.g. warnings
+  pattern <- "^([[:xdigit:]]{40,64})\t(.*)$"
+  matches <- grep(pattern, output, value = TRUE)
+  if (empty(matches))
+    return(character())
+
+  shas <- sub(pattern, "\\1", matches)
+  refs <- sub(pattern, "\\2", matches)
+
+  # 'ls-remote' lists every ref whose name ends with the requested ref (e.g.
+  # 'main' also matches 'refs/heads/feature/main'), so pick the one that
+  # 'git fetch' would check out, using git's own rules for expanding a ref
+  rules <- c(
+    "%s",
+    "refs/%s",
+    "refs/tags/%s",
+    "refs/heads/%s",
+    "refs/remotes/%s",
+    "refs/remotes/%s/HEAD"
+  )
+
+  index <- match(sprintf(rules, ref), refs)
+  index <- index[!is.na(index)]
+  if (empty(index))
+    return(character())
+
+  # return the commit an annotated tag points at first, since that's what we
+  # check out; the tag's own sha follows, since that's what remotes records
+  refname <- refs[[index[[1L]]]]
+  index <- match(c(paste0(refname, "^{}"), refname), refs, nomatch = 0L)
+  shas[index]
 
 }
 
 
-renv_remotes_resolve_git_description <- function(record) {
-
-  path <- renv_scope_tempfile("renv-git-")
-  ensure_directory(path)
+renv_remotes_resolve_git_clone <- function(record) {
 
   # TODO: is there a cheaper way for us to accomplish this?
   # it'd be nice if we could retrieve the contents of a single
   # file, without needing to pull an entire repository branch
-  local({
-    renv_scope_options(renv.verbose = FALSE)
-    renv_retrieve_git_impl(record, path)
-  })
+  renv_scope_options(renv.verbose = FALSE)
+  renv_git_clone(record)
 
-  # subdir may be NULL
-  subdir <- record$RemoteSubdir
-  desc <- renv_description_read(path, subdir = subdir)
+}
+
+# read the DESCRIPTION of a git record from a clone of its repository; the
+# commit that was cloned is reported as the description's 'RemoteSha', so
+# that the record can be pinned to the commit its description came from
+renv_remotes_resolve_git_description <- function(record) {
+
+  renv_scope_git_clones()
+  path <- renv_remotes_resolve_git_clone(record)
+  desc <- renv_description_read(path, subdir = record$RemoteSubdir)
+
+  record <- renv_git_record_pin(record, path)
+  desc$RemoteSha <- record$RemoteSha
 
   desc
+
 }
 
 renv_remotes_resolve_git_pull <- function(pr) {

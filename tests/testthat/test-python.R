@@ -88,6 +88,89 @@ test_that("renv can bind to virtualenvs in WORKON_HOME", {
 
 })
 
+# https://github.com/rstudio/renv/issues/2137
+test_that("virtualenvs in WORKON_HOME are recorded by name, however it is spelled", {
+
+  skip_on_os("windows")
+
+  project <- renv_scope_tempfile("renv-project-")
+  dir.create(project)
+
+  root <- renv_scope_tempfile("renv-virtualenvs-")
+  dir.create(file.path(root, "home", ".virtualenvs", "foo"), recursive = TRUE)
+  dir.create(file.path(root, "work", "foo"), recursive = TRUE)
+
+  # the default location is the unexpanded '~/.virtualenvs'
+  local({
+    renv_scope_envvars(HOME = file.path(root, "home"), WORKON_HOME = NULL)
+    path <- renv_path_normalize(file.path(root, "home", ".virtualenvs", "foo"))
+    expect_equal(renv_python_envname(project, path, "virtualenv"), "foo")
+  })
+
+  # a trailing slash does not make a different location
+  local({
+    renv_scope_envvars(WORKON_HOME = paste0(file.path(root, "work"), "/"))
+    path <- renv_path_normalize(file.path(root, "work", "foo"))
+    expect_equal(renv_python_envname(project, path, "virtualenv"), "foo")
+  })
+
+  # environments elsewhere are still recorded by path
+  local({
+    renv_scope_envvars(WORKON_HOME = file.path(root, "work"))
+    path <- renv_path_normalize(file.path(root, "home", ".virtualenvs", "foo"))
+    expect_equal(renv_python_envname(project, path, "virtualenv"), path)
+  })
+
+})
+
+# https://github.com/rstudio/renv/issues/1933
+test_that("the requirements file can be placed with RENV_PATHS_PIP_REQUIREMENTS", {
+
+  project <- renv_tests_scope()
+  renv_scope_envvars(RENV_PATHS_PIP_REQUIREMENTS = "env/requirements.txt")
+  writeLines("other==1.0", con = "requirements.txt")
+
+  # snapshot writes the requested file, creating its directory
+  renv_scope_options(renv.hooks.pip_freeze = function(python) "example==2.0")
+  renv_python_virtualenv_snapshot(project, prompt = FALSE, python = "python")
+  expect_equal(readLines("env/requirements.txt"), "example==2.0")
+  expect_equal(readLines("requirements.txt"), "other==1.0")
+
+  # restore reads it back
+  restored <- NULL
+  renv_scope_options(
+    renv.hooks.pip_freeze = function(python) character(),
+    renv.hooks.pip_install_requirements = function(requirements, python) {
+      restored <<- requirements
+    }
+  )
+
+  renv_python_virtualenv_restore(project, prompt = FALSE, python = "python")
+  expect_equal(restored, "example==2.0")
+
+})
+
+test_that("use_python(FALSE) reports a requirements file placed elsewhere", {
+
+  project <- renv_tests_scope()
+  renv_scope_envvars(RENV_PATHS_PIP_REQUIREMENTS = "env/requirements.txt")
+
+  lockfile <- renv_lockfile_init(project)
+  lockfile$Python <- list(Version = "3.12", Type = "virtualenv")
+  renv_lockfile_write(lockfile, file = "renv.lock")
+
+  dir.create("env")
+  writeLines("example==2.0", con = "env/requirements.txt")
+
+  messages <- character()
+  emitter <- function(text) messages <<- c(messages, text)
+  renv_scope_options(renv.pretty.print.emitter = emitter)
+
+  renv_python_deactivate(project)
+  expect_match(messages, "env/requirements.txt", fixed = TRUE, all = FALSE)
+
+})
+
 test_that("installed Python packages are snapshotted / restored [virtualenv]", {
 
   skip_slow()

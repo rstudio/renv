@@ -114,3 +114,50 @@ test_that("RENV_PATHS_LOCKFILE appends renv.lock for trailing slash", {
   expect_equal(result, file.path(project, "custom/renv.lock"))
 
 })
+
+# https://github.com/rstudio/renv/issues/1933
+test_that("RENV_PATHS_PIP_REQUIREMENTS sets the path to the requirements file", {
+
+  renv_tests_scope()
+  project <- getwd()
+
+  result <- renv_paths_pip_requirements(project = project)
+  expect_equal(result, file.path(project, "requirements.txt"))
+
+  renv_scope_envvars(RENV_PATHS_PIP_REQUIREMENTS = "env/python.txt")
+  result <- renv_paths_pip_requirements(project = project)
+  expect_equal(result, file.path(project, "env/python.txt"))
+
+  renv_scope_envvars(RENV_PATHS_PIP_REQUIREMENTS = "env/")
+  result <- renv_paths_pip_requirements(project = project)
+  expect_equal(result, file.path(project, "env/requirements.txt"))
+
+  abspath <- file.path(tempdir(), "my-requirements.txt")
+  renv_scope_envvars(RENV_PATHS_PIP_REQUIREMENTS = abspath)
+  result <- renv_paths_pip_requirements(project = project)
+  expect_equal(result, abspath)
+
+})
+
+test_that("RENV_PATHS_CONDA_EXPORT sets the path to the environment file", {
+
+  renv_tests_scope()
+  project <- getwd()
+
+  result <- renv_paths_conda_export(project = project)
+  expect_equal(result, file.path(project, "environment.yml"))
+
+  renv_scope_envvars(RENV_PATHS_CONDA_EXPORT = "env/conda.yml")
+  result <- renv_paths_conda_export(project = project)
+  expect_equal(result, file.path(project, "env/conda.yml"))
+
+  renv_scope_envvars(RENV_PATHS_CONDA_EXPORT = "env/")
+  result <- renv_paths_conda_export(project = project)
+  expect_equal(result, file.path(project, "env/environment.yml"))
+
+  abspath <- file.path(tempdir(), "my-environment.yml")
+  renv_scope_envvars(RENV_PATHS_CONDA_EXPORT = abspath)
+  result <- renv_paths_conda_export(project = project)
+  expect_equal(result, abspath)
+
+})

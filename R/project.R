@@ -118,11 +118,9 @@ renv_project_remotes <- function(project, filter = NULL, resolve = FALSE) {
     project = project
   )
 
-  if (empty(deps))
-    return(list())
-
-  # split according to package
-  specs <- split(deps, deps$Package)
+  # split according to package; a DESCRIPTION without dependencies can still
+  # pin packages through its Remotes field, so carry on with no specs
+  specs <- if (empty(deps)) list() else split(deps, deps$Package)
 
   # drop ignored specs
   ignored <- renv_project_ignored_packages(project = project)
@@ -148,6 +146,9 @@ renv_project_remotes <- function(project, filter = NULL, resolve = FALSE) {
   if (!is.null(filter))
     specs <- filter(specs, remotes)
 
+  # exact version requirements, e.g. 'bread (== 1.0.0)'
+  versions <- map(specs, renv_project_remotes_version)
+
   # now, try to resolve the packages
   records <- enumerate(specs, function(package, spec) {
 
@@ -164,13 +165,10 @@ renv_project_remotes <- function(project, filter = NULL, resolve = FALSE) {
       }
 
       # check for explicit version requirement
-      explicit <- spec[spec$Require == "==", ]
-      if (nrow(explicit)) {
-        version <- explicit$Version[[1L]]
-        if (nzchar(version)) {
-          entry <- paste(package, version, sep = "@")
-          return(renv_remotes_resolve(entry))
-        }
+      version <- versions[[package]]
+      if (!is.null(version)) {
+        entry <- paste(package, version, sep = "@")
+        return(renv_remotes_resolve(entry))
       }
 
       # check if we're being invoked during restore or install
@@ -183,7 +181,63 @@ renv_project_remotes <- function(project, filter = NULL, resolve = FALSE) {
 
   })
 
-  if (resolve) map(records, resolve) else records
+  records <- if (resolve) map(records, resolve) else records
+
+  # pass along the project's Remotes, including those for packages that are
+  # only indirect dependencies; the graph treats these as pinned
+  attr(records, "remotes") <- remotes[setdiff(names(remotes), ignored)]
+
+  # note which packages have an exact version requirement; the graph prefers
+  # these over a dependency's Remotes
+  exact <- !map_lgl(versions, is.null)
+  attr(records, "exact") <- names(specs)[exact]
+
+  records
+
+}
+
+# the version a project DESCRIPTION pins a package to via an exact
+# requirement, e.g. 'Imports: bread (== 1.0.0)'; NULL if there is none
+renv_project_remotes_version <- function(spec) {
+
+  explicit <- spec[spec$Require == "==" & nzchar(spec$Version), ]
+  if (nrow(explicit))
+    explicit$Version[[1L]]
+
+}
+
+# explicit version constraints declared in the project's DESCRIPTION file,
+# e.g. 'Imports: dplyr (>= 1.1.0)'. these are not attached to any installed
+# package, so they'd otherwise be invisible to install() and snapshot()
+renv_project_requirements <- function(project, dev = TRUE) {
+
+  if (is.null(project))
+    return(NULL)
+
+  descpath <- file.path(project, "DESCRIPTION")
+  if (!file.exists(descpath))
+    return(NULL)
+
+  deps <- renv_dependencies_discover_description(descpath, project = project)
+  if (empty(deps))
+    return(NULL)
+
+  keep <- nzchar(deps$Require) & nzchar(deps$Version) & deps$Dev %in% c(dev, FALSE)
+  explicit <- deps[keep, ]
+  if (nrow(explicit) == 0L)
+    return(NULL)
+
+  # label these with the project's package name, if any, so
+  # they can be reported alongside installed packages
+  desc <- renv_description_read(descpath)
+  label <- desc$Package %||% "DESCRIPTION"
+
+  data_frame(
+    Source  = label,
+    Package = explicit$Package,
+    Require = explicit$Require,
+    Version = explicit$Version
+  )
 
 }
 
@@ -226,11 +280,6 @@ renv_project_ignored_packages_self <- function(project) {
   include <- desc[["Config/renv/snapshot/include-self"]]
   if (!is.null(include))
     return(if (truthy(include)) NULL else package)
-
-  # don't ignore self in golem projets
-  golem <- file.path(project, "inst/golem-config.yml")
-  if (file.exists(golem))
-    return(NULL)
 
   # hack for renv: don't depend on self
   if (identical(package, "renv"))

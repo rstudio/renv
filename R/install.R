@@ -47,10 +47,9 @@ the$install_step_width <- 40L
 #'
 #' will install the latest-available version of Biobase from Bioconductor.
 #'
-#' renv depends on BiocManager (or, for older versions of \R, BiocInstaller)
-#' for the installation of packages from Bioconductor. If these packages are
-#' not available, renv will attempt to automatically install them before
-#' fulfilling the installation request.
+#' renv depends on BiocManager for the installation of packages from
+#' Bioconductor. If BiocManager is not available, renv will attempt to
+#' automatically install it before fulfilling the installation request.
 #'
 #' @inherit renv-params
 #'
@@ -61,7 +60,12 @@ the$install_step_width <- 40L
 #'
 #' @param exclude Packages which should not be installed. `exclude` is useful
 #'   when using `renv::install()` to install all dependencies in a project,
-#'   except for a specific set of packages.
+#'   except for a specific set of packages. An excluded package is also left
+#'   out when it is an optional dependency of a package being installed, e.g.
+#'   a package in `Suggests` that the `dependencies` argument would otherwise
+#'   install. A package which is required by a package being installed (in
+#'   its `Depends`, `Imports` or `LinkingTo`) is installed even when it is
+#'   excluded.
 #'
 #' @param verbose Boolean; report output from `R CMD build` and `R CMD INSTALL`
 #'   during installation? When `NULL` (the default), the value of `config$install.verbose()`
@@ -126,6 +130,7 @@ install <- function(packages = NULL,
 {
   renv_consent_check()
   renv_scope_error_handler()
+  renv_install_preamble(type = type)
 
   # allow user to provide additional package names as part of '...'
   if (!missing(...)) {
@@ -171,7 +176,7 @@ install <- function(packages = NULL,
 
   # if users have requested the use of pak, delegate there
   if (config$pak.enabled() && !recursing()) {
-    renv_pak_init()
+    renv_pak_init(project = project)
     return(
       renv_pak_install(
         packages = packages,
@@ -185,6 +190,9 @@ install <- function(packages = NULL,
       )
     )
   }
+
+  # share clones of git remotes across the steps of this install
+  renv_scope_git_clones()
 
   # resolve remotes from explicitly-requested packages
   remotes <- if (length(packages)) {
@@ -219,7 +227,7 @@ install <- function(packages = NULL,
   # so they're available for transitive dependency resolution in graph_init
   if (renv_bioconductor_enabled(project = project) && renv_bioconductor_required(remotes)) {
     renv_scope_bioconductor(project = project)
-    bioc <- c(renv_bioconductor_manager(), "BiocVersion")
+    bioc <- c("BiocManager", "BiocVersion")
     packages <- unique(c(packages, bioc))
   }
 
@@ -242,18 +250,25 @@ install <- function(packages = NULL,
   if (!renv_install_preflight(project, libpaths, records))
     cancel_if(prompt && !proceed())
 
-  # we're now ready to start installation
+  # we're now ready to start installation; the dependency graph resolves
+  # dependencies below, so legacy retrieval must not crawl them again
   renv_scope_restore(
-    project  = project,
-    library  = renv_libpaths_active(),
-    packages = names(remotes),
-    records  = records,
-    rebuild  = rebuild
+    project   = project,
+    library   = renv_libpaths_active(),
+    packages  = names(remotes),
+    records   = records,
+    rebuild   = rebuild,
+    recursive = FALSE
   )
 
   # build dependency graph; this resolves transitive dependencies
   # and fetches DESCRIPTION metadata without downloading tarballs
-  descriptions <- renv_graph_init(packages, records = records, project = project)
+  descriptions <- renv_graph_init(
+    packages,
+    records  = records,
+    project  = project,
+    excluded = exclude
+  )
   if (empty(descriptions)) {
     writef("- There are no packages to install.")
     return(invisible(list()))
@@ -263,7 +278,7 @@ install <- function(packages = NULL,
   # the report only lists packages that will actually be installed;
   # renv_graph_install performs the same filtering internally
   library <- renv_libpaths_active()
-  requirements <- renv_graph_requirements(descriptions)
+  requirements <- renv_graph_requirements(descriptions, project = project)
   needed <- Filter(function(pkg) {
     renv_graph_needs_update(pkg, descriptions[[pkg]], requirements)
   }, names(descriptions))
@@ -272,6 +287,12 @@ install <- function(packages = NULL,
     writef("- All packages are already installed.")
     return(invisible(list()))
   }
+
+  # report which of the resolved packages will be built from source; this
+  # has to wait until dependencies are resolved, as compiled dependencies
+  # of the requested packages are just as likely to need a toolchain
+  if (!renv_install_preflight_binaries(descriptions[needed], project))
+    cancel_if(prompt && !proceed())
 
   if (prompt || renv_verbose()) {
     renv_install_report(descriptions[needed], library = library)
@@ -287,22 +308,22 @@ install <- function(packages = NULL,
   # download and install packages in dependency-wave order
   records <- renv_graph_install(descriptions)
 
-  # if any explicitly-requested packages failed, signal an error
-  # (this preserves the old behavior where install("nonexistent") errors)
-  # but don't error for packages that are already installed —
-  # unless resolution itself failed (e.g. incompatible R version)
+  # if any requested packages failed to install, signal an error
+  # (this preserves the old behavior where install("nonexistent") errors);
+  # check only the packages that needed installing, rather than whether
+  # some version is installed, as a failed or rolled-back install leaves
+  # the old version in place (#2384). packages whose resolution failed
+  # (e.g. incompatible R version) are always checked
   requested <- names(remotes) %||% packages
-  failed <- setdiff(requested, names(records))
-  failed <- intersect(failed, names(descriptions))
-  library <- renv_libpaths_active()
-  failed <- Filter(function(pkg) {
-    if (isTRUE(attr(descriptions[[pkg]], "resolution_failed")))
-      return(TRUE)
-    !renv_package_installed(pkg, lib.loc = library)
-  }, failed)
+  expected <- Filter(function(pkg) {
+    pkg %in% needed || isTRUE(attr(descriptions[[pkg]], "resolution_failed"))
+  }, intersect(requested, names(descriptions)))
+
+  failed <- renv_graph_install_failed(records, expected)
   if (length(failed)) {
+    recorded <- attr(records, "reasons", exact = TRUE)
     reasons <- vapply(failed, function(pkg) {
-      attr(descriptions[[pkg]], "resolution_error") %||% ""
+      attr(descriptions[[pkg]], "resolution_error") %||% recorded[[pkg]] %||% ""
     }, character(1L))
     lines <- ifelse(
       nzchar(reasons),
@@ -400,12 +421,13 @@ renv_install_staged_library_path_impl <- function() {
     if (!is.na(override))
       return(override)
 
-    # if we have an active project, use that path
+    # keep staging with the project library, even when it is relocated;
+    # use its root to avoid the longer R version and platform suffixes
     project <- renv_project_get(default = NULL)
-    if (!is.null(project))
-      return(renv_paths_renv("staging", project = project))
+    if (!is.null(project) && renv_path_same(libpath, renv_paths_library(project = project)))
+      return(file.path(renv_paths_library_root(project), ".renv-staging"))
 
-    # otherwise, stage within library path
+    # otherwise, stage within the actual destination library
     file.path(libpath, ".renv")
 
   })
@@ -440,10 +462,9 @@ renv_install_staged_library_path_impl <- function() {
 # we may want to try and avoid installing on one mount and then
 # copying to another mount (as that could be slow).
 #
-# note that using the renv folder might be counter-productive,
-# since users will want to use renv in projects sync'ed via
-# OneDrive and friends, and we don't want those to lock files
-# in the staging directory
+# staging within the library root also keeps temporary installs out of
+# the project directory when the library has been moved elsewhere, e.g.
+# to avoid a network share or a directory managed by OneDrive
 renv_install_staged_library_path <- function() {
 
   # compute path
@@ -666,8 +687,10 @@ renv_install_package_impl <- function(record, quiet = TRUE) {
   before <- options$before.install %||% identity
   after  <- options$after.install %||% identity
 
+  # handlers run with interrupts suspended, and 'after' is the user's code,
+  # not cleanup that is known to finish: it has to stay interruptible
   before(package)
-  defer(after(package))
+  defer(allowInterrupts(after(package)))
 
   # backup an existing installation of the package if it exists
   library <- renv_libpaths_active()
@@ -724,55 +747,100 @@ renv_install_package_impl <- function(record, quiet = TRUE) {
 
 renv_install_test <- function(package) {
 
+  spec <- renv_install_test_spec(package)
+  if (is.null(spec))
+    return(TRUE)
+
+  renv_install_test_impl(package, spec)
+
+  # return TRUE to indicate successful validation
+  TRUE
+
+}
+
+# describe how to load-test 'package' in a separate process, or NULL if it
+# shouldn't be tested; binary workers receive this alongside their requests
+renv_install_test_spec <- function(package) {
+
   # add escape hatch, just in case
   # (test binaries by default on Linux, but not Windows or macOS)
   enabled <- Sys.getenv("RENV_INSTALL_TEST_LOAD", unset = renv_platform_linux())
   if (!truthy(enabled))
-    return(TRUE)
+    return(NULL)
 
   # check whether we should skip installation testing
   opts <- r_cmd_install_option(package, c("install.opts", "INSTALL_opts"), FALSE)
   if (is.character(opts)) {
     flags <- unlist(strsplit(opts, "\\s+", perl = TRUE))
     if ("--no-test-load" %in% flags)
-      return(TRUE)
+      return(NULL)
   }
 
-  # make sure we use the current library paths in the launched process
-  rlibs <- paste(renv_libpaths_all(), collapse = .Platform$path.sep)
-  renv_scope_envvars(R_LIBS = rlibs, R_LIBS_USER = "NULL", R_LIBS_SITE = "NULL")
-
-  # also hide from user .Renviron files
+  # use the current library paths in the launched process, hide user
+  # .Renviron files, and make sure R_TESTS is unset, just in case
   # https://github.com/wch/r-source/blob/1c0a2dc8ce6c05f68e1959ffbe6318a309277df3/src/library/tools/R/check.R#L273-L276
-  renv_scope_envvars(R_ENVIRON_USER = "NULL")
-
-  # make sure R_TESTS is unset here, just in case
   # https://github.com/wch/r-source/blob/1c0a2dc8ce6c05f68e1959ffbe6318a309277df3/src/library/tools/R/install.R#L76-L79
-  renv_scope_envvars(R_TESTS = NULL)
+  envvars <- c(
+    R_LIBS         = paste(renv_libpaths_all(), collapse = .Platform$path.sep),
+    R_LIBS_USER    = "NULL",
+    R_LIBS_SITE    = "NULL",
+    R_ENVIRON_USER = "NULL",
+    R_TESTS        = NA_character_
+  )
 
-  # the actual code we'll run in the other process
+  list(R = R(), libpaths = .libPaths(), envvars = envvars)
+
+}
+
+# This function is embedded in binary worker scripts: keep it self-contained,
+# with no references to the renv namespace. It checks that 'package' can be
+# loaded by a separate R process, as described by 'spec' (an NA environment
+# variable is unset). A failure is signaled with class 'renv_install_test_error'
+# so that callers can tell it apart from a failed install.
+renv_install_test_impl <- function(package, spec) {
+
+  # apply the environment, restoring it afterwards when run in-process
+  envvars <- spec$envvars
+  previous <- Sys.getenv(names(envvars), unset = NA, names = TRUE)
+  on.exit({
+    Sys.unsetenv(names(previous)[is.na(previous)])
+    if (any(!is.na(previous)))
+      do.call(Sys.setenv, as.list(previous[!is.na(previous)]))
+  }, add = TRUE)
+  Sys.unsetenv(names(envvars)[is.na(envvars)])
+  if (any(!is.na(envvars)))
+    do.call(Sys.setenv, as.list(envvars[!is.na(envvars)]))
+
   # we use 'loadNamespace()' rather than 'library()' because some packages might
   # intentionally throw an error in their .onAttach() hooks
   # https://github.com/rstudio/renv/issues/1611
-  code <- expr({
-    .libPaths(!!.libPaths())
-    options(warn = 1L)
-    loadNamespace(!!package)
-  })
-
-  # write it to a tempfile
-  script <- renv_scope_tempfile("renv-install-", fileext = ".R")
-  writeLines(deparse(code), con = script)
-
-  # check that the package can be loaded in a separate process
-  renv_system_exec(
-    command = R(),
-    args    = c("--vanilla", "-s", "-f", renv_shell_path(script)),
-    action  = sprintf("testing if '%s' can be loaded", package)
+  code <- c(
+    sprintf(".libPaths(%s)", paste(deparse(spec$libpaths), collapse = " ")),
+    "options(warn = 1L)",
+    sprintf("loadNamespace(%s)", deparse(package))
   )
 
-  # return TRUE to indicate successful validation
-  TRUE
+  script <- tempfile("renv-install-test-", fileext = ".R")
+  on.exit(unlink(script), add = TRUE)
+  writeLines(code, con = script)
+
+  output <- suppressWarnings(system2(
+    command = spec$R,
+    args    = c("--vanilla", "-s", "-f", shQuote(script)),
+    stdout  = TRUE,
+    stderr  = TRUE
+  ))
+
+  status <- attr(output, "status")
+  if (is.null(status) || identical(status, 0L))
+    return(invisible(TRUE))
+
+  fmt <- "error testing if '%s' can be loaded [error code %i]"
+  message <- paste(c(sprintf(fmt, package, status), output), collapse = "\n")
+  stop(structure(
+    class = c("renv_install_test_error", "error", "condition"),
+    list(message = message, call = NULL)
+  ))
 
 }
 
@@ -781,7 +849,25 @@ renv_install_package_options <- function(package) {
   options[[package]]
 }
 
+# checks run before install() or update() do any work
+renv_install_preamble <- function(type = NULL) {
+
+  # builds of R on macOS without binary package support (e.g. Homebrew R)
+  # can't install binaries; fail the way install.packages() does (#1945)
+  srconly <- renv_platform_macos() && identical(.Platform$pkgType, "source")
+  if (srconly && identical(type, "binary"))
+    stopf("type 'binary' is not supported by this build of R. Use type = 'source'.")
+
+  invisible(TRUE)
+
+}
+
 renv_install_postamble <- function(packages) {
+
+  # restarting R wouldn't help after use(), which warns about the loaded
+  # packages it couldn't replace by itself; see renv_use_check_loaded()
+  if (the$use_active)
+    return(TRUE)
 
   # only diagnose packages currently loaded
   packages <- renv_vector_intersect(packages, loadedNamespaces())
@@ -847,6 +933,145 @@ renv_install_preflight <- function(project, libpaths, records) {
   all(
     renv_install_preflight_unknown_source(records),
     renv_install_preflight_permissions(library)
+  )
+
+}
+
+# report the packages which will be compiled from source because no binary
+# is available for the requested version. on Windows without Rtools, such
+# installs are going to fail, so this doubles as a toolchain check there.
+#
+# 'records' should be the packages actually being installed (after dependency
+# resolution), and the restore state should be scoped so that the same cache
+# and rebuild policy as the installer applies
+renv_install_preflight_binaries <- function(records, project) {
+
+  binaries <- "binary" %in% renv_graph_url_repository_types()
+  rtools <- !renv_platform_windows() || renv_rtools_available()
+
+  # when binaries aren't in use, every package is built from source by
+  # choice (or by necessity, on Linux), so there's nothing to report
+  # unless those builds are going to fail
+  if (!binaries && rtools)
+    return(TRUE)
+
+  renv_install_preflight_binaries_impl(records, project, rtools = rtools)
+
+}
+
+renv_install_preflight_binaries_impl <- function(records,
+                                                 project = NULL,
+                                                 rtools = TRUE,
+                                                 version = getRversion())
+{
+  # packages whose resolution failed have no description to classify; the
+  # failure is reported after the install, with the other failures
+  records <- filter(records, function(record) {
+    !isTRUE(attr(record, "resolution_failed", exact = TRUE))
+  })
+
+  types <- map_chr(records, renv_install_preflight_binaries_type, project = project)
+
+  compiled <- renv_install_preflight_binaries_format(records[types == "compiled"])
+  unknown  <- renv_install_preflight_binaries_format(records[types == "unknown"])
+
+  # with a toolchain, only packages known to need compiling are worth noting
+  if (rtools) {
+    fmt <- "The following %s will be compiled from source, as no binaries are available:"
+    bulletin(sprintf(fmt, nplural("package", length(compiled))), compiled)
+    return(TRUE)
+  }
+
+  # without one, any package which might need compiling is going to fail;
+  # packages whose descriptions don't say (as is common for packages not yet
+  # built, e.g. from GitHub) are reported separately, as the install may
+  # well succeed for those
+  if (empty(compiled) && empty(unknown))
+    return(TRUE)
+
+  fmt <- "The following %s will need to be compiled from source, as no binaries are available:"
+  bulletin(sprintf(fmt, nplural("package", length(compiled))), compiled)
+
+  fmt <- "The following %s will be built from source, and may need to be compiled:"
+  bulletin(sprintf(fmt, nplural("package", length(unknown))), unknown)
+
+  fmt <- "Compiling packages requires Rtools %s, which was not found."
+  caution(fmt, renv_rtools_required(version))
+  caution("Call renv::equip() to install it, or download it from https://cran.r-project.org/bin/windows/Rtools/.")
+  caution()
+
+  FALSE
+
+}
+
+renv_install_preflight_binaries_format <- function(records) {
+
+  values <- map_chr(records, function(record) {
+    sprintf("%s [%s]", record$Package, record$Version %||% "*")
+  })
+
+  sort(unname(values))
+
+}
+
+# how will this record be installed? one of:
+#
+#   "none"     -- no build is needed (binary, cache, or not checked),
+#   "source"   -- built from source, without compiled code,
+#   "compiled" -- built from source, with compiled code,
+#   "unknown"  -- built from source; unknown whether it has compiled code
+#
+renv_install_preflight_binaries_type <- function(record, project = NULL) {
+
+  # an already-built copy in the cache is reused as-is, unless the installer
+  # is going to ignore it (cache disabled, or a rebuild was requested)
+  if (!is.null(renv_graph_install_cache_find(record, project)))
+    return("none")
+
+  package <- record$Package
+  version <- record$Version
+  source <- renv_record_source(record, normalize = TRUE)
+
+  # Bioconductor repositories are only added to the repos option later
+  # during the install, so we can't yet tell whether a binary is available
+  if (source == "bioconductor")
+    return("none")
+
+  # packages from the cellar may be available as binaries
+  if (source %in% c("cellar", "local")) {
+    path <- catch(renv_retrieve_cellar_find(record))
+    if (!inherits(path, "error") && identical(names(path), "binary"))
+      return("none")
+  }
+
+  if (source == "repository") {
+
+    # ask the resolver how it would retrieve this record, so that the
+    # repositories, P3M, strict mode and the archive are weighed exactly as
+    # the installer will. a record it can't resolve is retrieved sequentially,
+    # where a binary might yet be found; assume a source build for those, as
+    # that errs towards reporting
+    info <- catch(renv_graph_url_repository(record))
+    if (!inherits(info, "error") && identical(info$pkgtype, "binary"))
+      return("none")
+
+  }
+
+  # a source build is needed. a resolved description already says whether
+  # compiling is needed; otherwise, that can only be read from the current
+  # release of the package in the source repositories
+  needs <- record[["NeedsCompilation"]]
+  if (is.null(needs)) {
+    entry <- catch(renv_available_packages_entry(package, type = "source"))
+    if (inherits(entry, "error"))
+      return("unknown")
+    needs <- entry[["NeedsCompilation"]]
+  }
+
+  case(
+    identical(needs, "yes") ~ "compiled",
+    identical(needs, "no")  ~ "source",
+    ~ "unknown"
   )
 
 }

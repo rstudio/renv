@@ -23,24 +23,13 @@ renv_python_conda_select <- function(name, version = NULL) {
 
 }
 
-renv_python_conda_export_path <- function(project) {
-
-  # check override
-  override <- renv_paths_override("CONDA_EXPORT")
-  if (!is.null(override))
-    return(override)
-
-  # use default
-  file.path(project, "environment.yml")
-
-}
-
 # TODO: support prompt
 renv_python_conda_snapshot <- function(project, prompt, python) {
 
   renv_scope_wd(project)
 
-  path <- renv_python_conda_export_path(project = project)
+  path <- renv_paths_conda_export(project = project)
+  ensure_parent_directory(path)
 
   # find the root of the associated conda environment
   lockfile <- renv_lockfile_load(project = project)
@@ -68,7 +57,7 @@ renv_python_conda_restore <- function(project, prompt, python) {
 
   renv_scope_wd(project)
 
-  path <- renv_python_conda_export_path(project = project)
+  path <- renv_paths_conda_export(project = project)
 
   # find the root of the associated conda environment
   lockfile <- renv_lockfile_load(project = project)

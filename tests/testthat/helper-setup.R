@@ -51,11 +51,11 @@ renv_tests_setup_envvars <- function(scope = parent.frame()) {
     RENV_PATHS_LIBRARY = NULL,
     RENV_PATHS_LIBRARY_ROOT = NULL,
     RENV_PATHS_LOCAL = NULL,
+    RENV_PATHS_CONDA_EXPORT = NULL,
     RENV_PATHS_LOCKFILE = NULL,
+    RENV_PATHS_PIP_REQUIREMENTS = NULL,
     RENV_PATHS_RENV = NULL,
     RENV_PATHS_SANDBOX = sandbox,
-    RENV_WATCHDOG_ENABLED = FALSE,
-    RENV_WATCHDOG_DEBUG = FALSE,
     scope = scope
   )
 
@@ -72,7 +72,6 @@ renv_tests_setup_options <- function(scope = parent.frame()) {
   renv_scope_options(
     renv.bootstrap.quiet = TRUE,
     renv.caution.verbose = interactive(),
-    renv.config.install.transactional = FALSE,
     renv.config.sandbox.enabled = TRUE,
     renv.config.user.library = FALSE,
     renv.consent = TRUE,
@@ -170,11 +169,19 @@ renv_tests_setup_repos <- function(scope = parent.frame()) {
   ensure_directory(contrib)
 
   # copy package stuff to tempdir (because we'll mutate them a bit)
+  #
+  # don't copy file times here: on Windows, R opens the source file
+  # exclusively to read its timestamp, so parallel test workers copying
+  # these files at the same time can fail with 'Permission denied'
   source <- renv_tests_path("packages")
   target <- renv_scope_tempfile("renv-packages-", scope = scope)
-  renv_file_copy(source, target)
-  if (!file.exists(target))
+  ensure_directory(target)
+
+  sources <- list.files(source, full.names = TRUE)
+  copied <- file.copy(sources, target, recursive = TRUE)
+  if (!all(copied))
     stopf("failed to copy '%s' to '%s'", source, target)
+
   renv_scope_wd(target)
 
   # update the local packrat package version to match what's available
@@ -312,3 +319,35 @@ renv_tests_setup_repos <- function(scope = parent.frame()) {
 
 }
 
+renv_tests_archive_repo <- function(package = "gravy",
+                                    version = "0.5.0",
+                                    tarball = NULL,
+                                    scope = parent.frame())
+{
+  repopath <- renv_scope_tempfile("renv-repos-", scope = scope)
+  meta <- file.path(repopath, "src/contrib/Meta")
+  root <- file.path(repopath, "src/contrib/Archive", package)
+  ensure_directory(meta)
+  ensure_directory(root)
+
+  filename <- sprintf("%s_%s.tar.gz", package, version)
+  relpath <- file.path(package, filename)
+  size <- 1024L
+  if (!is.null(tarball)) {
+    target <- file.path(root, filename)
+    if (!file.copy(tarball, target))
+      stopf("failed to copy test archive '%s'", tarball)
+    size <- file.info(target)$size
+  }
+
+  entries <- data.frame(size = size, row.names = relpath)
+  database <- named(list(entries), package)
+  saveRDS(database, file = file.path(meta, "archive.rds"))
+
+  fmt <- if (renv_platform_windows()) "file:///%s" else "file://%s"
+  list(
+    path = repopath,
+    root = root,
+    url = sprintf(fmt, repopath)
+  )
+}

@@ -3,13 +3,17 @@
 # argument tells us the remote type, which is used to motivate
 # what form of authentication is appropriate; the 'quiet'
 # argument is used to display / suppress output. use 'headers'
-# (as a named character vector) to supply additional headers
+# (as a named character vector) to supply additional headers.
+# 'alternates' names other paths the file may have been saved to by
+# an earlier download; an up-to-date copy at any of them is used as-is.
+# returns the path to the downloaded file
 download <- function(url,
                      destfile,
                      preamble = NULL,
                      type = NULL,
                      quiet = FALSE,
-                     headers = NULL)
+                     headers = NULL,
+                     alternates = NULL)
 {
   # allow for user-defined overrides
   override <- getOption("renv.download.override")
@@ -63,12 +67,14 @@ download <- function(url,
 
   # if the file already exists, compare its size with
   # the server's reported size for that file
-  info <- renv_file_info(destfile)
-  if (identical(info$isdir, FALSE)) {
-    size <- renv_download_size(url, type, headers)
-    if (info$size == size) {
-      renv_download_status("OK [file is up to date]")
-      return(destfile)
+  for (existing in c(destfile, alternates)) {
+    info <- renv_file_info(existing)
+    if (identical(info$isdir, FALSE)) {
+      size <- renv_download_size(url, type, headers)
+      if (info$size == size) {
+        renv_download_status("OK [file is up to date]")
+        return(existing)
+      }
     }
   }
 
@@ -76,8 +82,9 @@ download <- function(url,
   callback <- renv_file_backup(destfile)
   defer(callback())
 
-  # form path to temporary file
-  tempfile <- renv_scope_tempfile(tmpdir = dirname(destfile))
+  # form path to temporary file. keep the destination's extension so that
+  # the archive check below can recognize the download as an archive
+  tempfile <- renv_scope_tempfile(tmpdir = dirname(destfile), fileext = fileext(destfile))
 
   # request the download
   before <- Sys.time()
@@ -96,8 +103,15 @@ download <- function(url,
   if (inherits(status, "condition"))
     renv_download_error(url, "%s", conditionMessage(status))
 
-  if (status != 0L)
-    renv_download_error(url, "error code %i", status)
+  if (status != 0L) {
+    renv_download_error(
+      url,
+      "error code %i",
+      status,
+      method = renv_download_method(),
+      status = status
+    )
+  }
 
   if (!file.exists(tempfile))
     renv_download_error(url, "%s", "unknown reason")
@@ -401,7 +415,15 @@ renv_download_curl_config <- function() {
 
 }
 
-renv_download_parallel <- function(urls, destfiles, types, callback = NULL) {
+# 'alternates' lists, for each download, other paths that the file may have
+# been saved to by an earlier download; see download(). only the sequential
+# backend looks for an earlier download, as the parallel ones always download
+renv_download_parallel <- function(urls,
+                                   destfiles,
+                                   types,
+                                   callback = NULL,
+                                   alternates = NULL)
+{
 
   # make sure we're using forward slashes uniformly
   urls <- chartr("\\", "/", urls)
@@ -419,7 +441,7 @@ renv_download_parallel <- function(urls, destfiles, types, callback = NULL) {
   switch(method,
     libcurl = renv_download_parallel_libcurl(urls, destfiles, types),
     curl    = renv_download_parallel_curl(urls, destfiles, types, callback = callback),
-    renv_download_parallel_sequential(urls, destfiles, types)
+    renv_download_parallel_sequential(urls, destfiles, types, alternates)
   )
 
 }
@@ -560,7 +582,7 @@ renv_download_parallel_curl_pipe <- function(command, callback) {
   while (TRUE) {
 
     # check for input
-    line <- readLines(conn, n = 1L, warn = FALSE)
+    line <- renv_pipe_readline(conn)
     if (length(line) == 0L)
       break
 
@@ -591,24 +613,29 @@ renv_download_parallel_curl_socket <- function(command, callback) {
   defer(close(server$socket))
 
   # on Windows, pipe() invokes cmd.exe /c <command>; wrap the whole
-  # command in an extra pair of quotes so inner quotes are preserved
+  # command in an extra pair of quotes so inner quotes are preserved.
+  # only for the child: renv_pipe_create() does the same for the fallback
+  piped <- command
   if (renv_platform_windows())
-    command <- paste0("\"", command, "\"")
+    piped <- paste0("\"", command, "\"")
 
   # build a self-contained R script that runs the curl command,
   # reads completion events from the pipe, and sends each one
-  # to the parent over a persistent socket connection
+  # to the parent over a persistent socket connection. the command isn't
+  # run unless the parent answers, as the parent then runs it itself
   code <- expr({
 
-    socket <- socketConnection(
-      host = "127.0.0.1",
-      port = !!server$port,
-      open = "wb",
-      blocking = TRUE,
+    connect <- !!renv_socket_client
+    socket <- connect(
+      port    = !!server$port,
+      token   = !!server$token,
+      reply   = !!server$reply,
+      hello   = list(type = "hello"),
       timeout = 60
     )
 
-    conn <- pipe(!!command, open = "r")
+    conn <- pipe(!!piped, open = !!renv_pipe_mode())
+    readline <- !!renv_pipe_readline
 
     on.exit(close(conn), add = TRUE)
 
@@ -616,7 +643,7 @@ renv_download_parallel_curl_socket <- function(command, callback) {
 
       while (TRUE) {
 
-        line <- readLines(conn, n = 1L, warn = FALSE)
+        line <- readline(conn)
         if (length(line) == 0L)
           break
 
@@ -659,7 +686,7 @@ renv_download_parallel_curl_socket <- function(command, callback) {
 
   # accept the single child connection; short timeout to detect launch failure
   conn <- tryCatch(
-    renv_socket_accept(server$socket, open = "rb", timeout = 30),
+    renv_socket_accept(server$socket, open = "r+b", timeout = 30),
     error = function(e) NULL
   )
 
@@ -670,6 +697,15 @@ renv_download_parallel_curl_socket <- function(command, callback) {
   }
 
   defer(close(conn))
+
+  # likewise if something other than the child connected, or the child has
+  # gone. the child runs nothing unless it's welcomed, so the command still
+  # runs only once
+  hello <- renv_socket_hello(conn, server)
+  if (is.null(hello) || !renv_socket_welcome(conn, server)) {
+    renv_download_parallel_curl_pipe(command, callback)
+    return(invisible())
+  }
 
   # receive results until the child sends "done" or the connection closes
   repeat {
@@ -755,11 +791,13 @@ renv_download_parallel_libcurl <- function(urls, destfiles, types) {
 
 }
 
-renv_download_parallel_sequential <- function(urls, destfiles, types) {
+renv_download_parallel_sequential <- function(urls, destfiles, types, alternates = NULL) {
+
+  alternates <- alternates %||% vector("list", length(urls))
 
   ok <- as.logical(.mapply(
     renv_download_parallel_sequential_impl,
-    list(urls, destfiles, types),
+    list(urls, destfiles, types, alternates),
     NULL
   ))
 
@@ -768,18 +806,30 @@ renv_download_parallel_sequential <- function(urls, destfiles, types) {
 
 }
 
-renv_download_parallel_sequential_impl <- function(url, destfile, type) {
+renv_download_parallel_sequential_impl <- function(url, destfile, type, alternates = NULL) {
 
-  status <- catch(
+  path <- catch(
     download(
-      url      = url,
-      destfile = destfile,
-      type     = type,
-      quiet    = TRUE
+      url        = url,
+      destfile   = destfile,
+      type       = type,
+      quiet      = TRUE,
+      alternates = alternates
     )
   )
 
-  !inherits(status, "error") && file.exists(destfile)
+  if (inherits(path, "error"))
+    return(FALSE)
+
+  # an up-to-date copy of the file at an alternate path stood in for the
+  # download, but the file is expected at 'destfile'; copy it there
+  if (!file.exists(destfile)) {
+    copied <- suppressWarnings(file.copy(path, destfile))
+    if (!copied)
+      unlink(destfile)
+  }
+
+  file.exists(destfile)
 
 }
 
@@ -827,12 +877,14 @@ renv_download_wget <- function(url, destfile, type, request, headers) {
   args$push("--config", renv_shell_path(configfile))
 
   # NOTE: '-O' does not write headers to file; we need to manually redirect
-  # in that case
-  status <- if (request == "HEAD") {
-    args$push("--server-response", "--spider")
-    args$push(">", renv_shell_path(destfile), "2>&1")
-    cmdline <- paste("wget", paste(args$data(), collapse = " "))
-    return(suppressWarnings(system(cmdline)))
+  # in that case. let system2() perform the redirection, as system() doesn't
+  # use a shell on Windows and so would pass '>' and '2>&1' to wget verbatim
+  if (request == "HEAD") {
+    args$push("--server-response", "--spider", renv_shell_quote(url))
+    status <- suppressWarnings(
+      system2("wget", args$data(), stdout = destfile, stderr = destfile)
+    )
+    return(status)
   }
 
   args$push("-O", renv_shell_path(destfile))
@@ -1022,9 +1074,10 @@ renv_download_headers <- function(url, type = NULL, headers = NULL) {
   splat <- strsplit(contents, "\n\n", fixed = TRUE)[[1]]
   text <- strsplit(splat[[length(splat)]], "\n", fixed = TRUE)[[1]]
 
-  # keep only header lines
+  # keep only header lines; wget indents its header lines, which the
+  # properties reader would otherwise treat as continuation lines
   lines <- grep(":", text, fixed = TRUE, value = TRUE)
-  headers <- catch(renv_properties_read(text = lines))
+  headers <- catch(renv_properties_read(text = trimws(lines)))
   names(headers) <- tolower(names(headers))
   if (inherits(headers, "error"))
     return(list())
@@ -1327,10 +1380,29 @@ renv_download_available_fallback <- function(url) {
 
 }
 
-renv_download_error <- function(url, fmt, ...) {
+# 'method' and 'status' are the download method and the exit code of the
+# program it ran, when that is how the failure was reported
+renv_download_error <- function(url, fmt, ..., method = NULL, status = NULL) {
+
   msg <- sprintf(fmt, ...)
   renv_download_status(sprintf("\tERROR [%s]", msg))
-  stopf("error downloading '%s' [%s]", url, msg, call. = FALSE)
+
+  error <- simpleError(sprintf("error downloading '%s' [%s]", url, msg))
+  error$method <- method
+  error$status <- status
+  stop(error)
+
+}
+
+# did this download fail without the server having answered? only the exit
+# codes of curl can tell us: the proxy (5) or the host (6) could not be
+# resolved, the connection failed (7), or the request timed out (28).
+#
+# don't add codes that curl uses when the server answered with an error, e.g.
+# for a file it does not have. that is 22, but the curl 8.7.1 included with
+# macOS exits with 56 when such an answer arrives over HTTP/2
+renv_download_error_unreachable <- function(error) {
+  identical(error$method, "curl") && isTRUE(error$status %in% c(5L, 6L, 7L, 28L))
 }
 
 # report the status of a completed download attempt -- printed eagerly by

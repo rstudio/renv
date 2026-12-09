@@ -14,10 +14,10 @@
 # system requirements for alternate distributions are reported
 
     Code
-      . <- sysreqs(packages, distro = "redhat:8")
+      . <- sysreqs(packages, source = "crandb", recursive = FALSE, distro = "redhat:8")
     Output
-      dnf install -y https://dl.fedoraproject.org/pub/epel/epel-release-latest-8.noarch.rpm
-      subscription-manager repos --enable codeready-builder-for-rhel-8-$(arch)-rpms
+      sudo dnf install -y https://dl.fedoraproject.org/pub/epel/epel-release-latest-8.noarch.rpm
+      sudo subscription-manager repos --enable codeready-builder-for-rhel-8-$(arch)-rpms
       sudo dnf install -y ImageMagick-c++-devel
       sudo dnf install -y ImageMagick-devel
       sudo dnf install -y tesseract-devel

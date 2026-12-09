@@ -277,6 +277,63 @@ test_that("restore() translates gitlab remotes for pak (#2180)", {
 
 })
 
+test_that("restore() describes a package pak installed as the lockfile does (#2566)", {
+
+  skip_on_cran()
+  skip_on_windows()
+  skip_if_not_installed("pak")
+  pak <- renv_namespace_load("pak")
+  renv_scope_options(renv.config.pak.enabled = TRUE)
+  renv_scope_options(renv.config.cache.enabled = FALSE)
+  renv_tests_scope()
+
+  # as recorded after pak::pkg_install("kevinushey/skeleton")
+  record <- list(
+    Package        = "skeleton",
+    Version        = "1.0.1",
+    Source         = "GitHub",
+    RemoteType     = "github",
+    RemoteHost     = "api.github.com",
+    RemoteUsername = "kevinushey",
+    RemoteRepo     = "skeleton",
+    RemotePkgRef   = "kevinushey/skeleton",
+    RemoteSha      = "62dd94955465c543469ec168b52e08d9e19124b2"
+  )
+
+  # pak describes what it installs by the remote it was given
+  path <- file.path(renv_libpaths_active(), "skeleton")
+  local_mocked_bindings(
+    .package = "pak",
+    pkg_install = function(pkg, ...) {
+
+      installed <- record
+      installed$Source <- NULL
+      installed$RemotePkgRef <- unname(pkg)
+      installed$RemoteRef <- record$RemoteSha
+
+      ensure_directory(path)
+      renv_dcf_write(installed, file = file.path(path, "DESCRIPTION"))
+      invisible(data.frame(package = "skeleton", type = "github"))
+
+    }
+  )
+
+  renv_pak_restore(list(Packages = list(skeleton = record)))
+
+  installed <- renv_snapshot_description(path = path)
+  expect_equal(installed$RemoteSha, record$RemoteSha)
+  expect_equal(installed$RemotePkgRef, record$RemotePkgRef)
+  expect_null(renv_lockfile_diff_record(installed, record))
+
+  # the same goes for a package asked for by its record, as repair() does
+  local_mocked_bindings(renv_pak_init = function(...) invisible(NULL))
+  quietly(install(list(record)))
+
+  installed <- renv_snapshot_description(path = path)
+  expect_null(renv_lockfile_diff_record(installed, record))
+
+})
+
 test_that("install() does not upgrade transitively-pulled recommended packages (#2329)", {
 
   skip_on_cran()
@@ -303,6 +360,11 @@ test_that("renv::update() works in projects using pak", {
   skip_on_windows()
   skip_if_not_installed("pak")
   pak <- renv_namespace_load("pak")
+
+  tempcache <- renv_scope_tempfile("renv-tempcache-")
+  ensure_directory(tempcache)
+  renv_scope_envvars(RENV_PATHS_CACHE = tempcache)
+
   renv_scope_options(renv.config.pak.enabled = TRUE)
   project <- renv_tests_scope()
 
@@ -315,6 +377,49 @@ test_that("renv::update() works in projects using pak", {
   quietly(update())
   expect_true(renv_package_installed("breakfast"))
   expect_equal(renv_package_version("breakfast"), "1.0.0")
+
+  # the updated package is cached (#1846)
+  cache <- renv_cache_list(packages = "breakfast")
+  expect_true("1.0.0" %in% renv_cache_path_components(cache)$Version)
+
+})
+
+# https://github.com/rstudio/renv/issues/1692
+test_that("update() with pak ignores a DESCRIPTION without a Package field (#1692)", {
+
+  skip_on_cran()
+  skip_on_windows()
+  skip_if_not_installed("pak")
+  pak <- renv_namespace_load("pak")
+  renv_scope_options(renv.config.pak.enabled = TRUE)
+  project <- renv_tests_scope()
+  quietly(install("bread"))
+
+  called <- character()
+  local_mocked_bindings(renv_pak_init = function(...) invisible(NULL))
+  local_mocked_bindings(
+    .package = "pak",
+    local_install_dev_deps = function(...) {
+      called <<- c(called, "local_install_dev_deps")
+      invisible(NULL)
+    },
+    pkg_install = function(...) {
+      called <<- c(called, "pkg_install")
+      invisible(NULL)
+    }
+  )
+
+  # explicit dependencies: pak can't treat the project as a package without
+  # a 'Package' field, so the installed packages are updated instead
+  writeLines("Imports: bread", con = file.path(project, "DESCRIPTION"))
+  quietly(update())
+  expect_equal(called, "pkg_install")
+
+  # with a 'Package' field, pak can install the development dependencies
+  called <- character()
+  writeLines(c("Package: example", "Imports: bread"), con = file.path(project, "DESCRIPTION"))
+  quietly(update())
+  expect_equal(called, "local_install_dev_deps")
 
 })
 
@@ -447,5 +552,803 @@ test_that("restore(clean = TRUE) honors `packages` on pak path", {
   quietly(restore(clean = TRUE, packages = "oatmeal"))
   expect_true(renv_package_installed("bread"))
   expect_true(renv_package_installed("oatmeal"))
+
+})
+
+test_that("renv_pak_record() returns the version of pak recorded in the lockfile", {
+
+  lockfile <- list(
+    Packages = list(
+      pak = list(
+        Package    = "pak",
+        Version    = "99.99.99",
+        Source     = "Repository",
+        Repository = "CRAN"
+      )
+    )
+  )
+
+  record <- renv_pak_record(lockfile)
+  expect_equal(record$Version, "99.99.99")
+
+})
+
+test_that("renv_pak_record() ignores records for incompatible versions of pak", {
+
+  # too old for renv's pak integration
+  lockfile <- list(Packages = list(pak = list(Package = "pak", Version = "0.1.0")))
+  expect_null(quietly(renv_pak_record(lockfile)))
+
+  # no record at all
+  lockfile <- list(Packages = list())
+  expect_null(renv_pak_record(lockfile))
+
+  # record with a missing or invalid version
+  lockfile <- list(Packages = list(pak = list(Package = "pak")))
+  expect_null(renv_pak_record(lockfile))
+
+})
+
+test_that("renv_pak_record() reads the project lockfile when none is provided", {
+
+  project <- renv_tests_scope()
+
+  # no lockfile on disk
+  expect_null(renv_pak_record(project = project))
+
+  lockfile <- list(
+    Packages = list(
+      pak = list(
+        Package    = "pak",
+        Version    = "99.99.99",
+        Source     = "Repository",
+        Repository = "CRAN"
+      )
+    )
+  )
+  quietly(renv_lockfile_write(lockfile, file = file.path(project, "renv.lock")))
+
+  record <- renv_pak_record(project = project)
+  expect_equal(record$Version, "99.99.99")
+
+})
+
+test_that("renv_pak_init() installs the version of pak recorded in the lockfile (#2169)", {
+
+  args <- NULL
+  local_mocked_bindings(
+    install               = function(packages, ...) { args <<- packages; invisible(NULL) },
+    renv_namespace_load   = function(...) invisible(NULL),
+    renv_namespace_unload = function(...) invisible(NULL)
+  )
+
+  record <- list(
+    Package    = "pak",
+    Version    = "99.99.99",
+    Source     = "Repository",
+    Repository = "CRAN"
+  )
+
+  lockfile <- list(Packages = list(pak = record))
+  renv_pak_init(lockfile = lockfile)
+
+  expect_equal(args, list(pak = record))
+
+})
+
+test_that("renv_pak_init() skips installation when the recorded version of pak is installed", {
+
+  skip_if_not_installed("pak", as.character(the$pak_minver))
+
+  local_mocked_bindings(
+    install            = function(...) stop("unexpected call to install()"),
+    renv_pak_init_impl = function(...) stop("unexpected call to renv_pak_init_impl()")
+  )
+
+  record <- renv_snapshot_description(package = "pak")
+  lockfile <- list(Packages = list(pak = record))
+
+  expect_no_error(renv_pak_init(lockfile = lockfile))
+
+})
+
+test_that("renv_pak_init() falls back to the latest pak if the recorded version cannot be installed", {
+
+  fallback <- FALSE
+  local_mocked_bindings(
+    install               = function(...) stop("simulated installation failure"),
+    renv_pak_available    = function(...) FALSE,
+    renv_pak_stream       = function() "stable",
+    renv_pak_init_impl    = function(...) fallback <<- TRUE,
+    renv_namespace_load   = function(...) invisible(NULL),
+    renv_namespace_unload = function(...) invisible(NULL)
+  )
+
+  lockfile <- list(Packages = list(pak = list(Package = "pak", Version = "99.99.99")))
+  quietly(renv_pak_init(lockfile = lockfile))
+
+  expect_true(fallback)
+
+})
+
+test_that("renv_pak_init() keeps the installed pak if the recorded version cannot be installed", {
+
+  local_mocked_bindings(
+    install               = function(...) stop("simulated installation failure"),
+    renv_pak_available    = function() TRUE,
+    renv_pak_init_impl    = function(...) stop("unexpected call to renv_pak_init_impl()"),
+    renv_namespace_load   = function(...) invisible(NULL),
+    renv_namespace_unload = function(...) invisible(NULL)
+  )
+
+  lockfile <- list(Packages = list(pak = list(Package = "pak", Version = "99.99.99")))
+  expect_no_error(quietly(renv_pak_init(lockfile = lockfile)))
+
+})
+
+test_that("renv_pak_init() only replaces an installed pak when given a lockfile", {
+
+  project <- renv_tests_scope()
+
+  lockfile <- list(
+    Packages = list(
+      pak = list(
+        Package    = "pak",
+        Version    = "99.99.99",
+        Source     = "Repository",
+        Repository = "CRAN"
+      )
+    )
+  )
+  quietly(renv_lockfile_write(lockfile, file = file.path(project, "renv.lock")))
+
+  available <- TRUE
+  args <- NULL
+  local_mocked_bindings(
+    install               = function(packages, ...) { args <<- list(packages = packages, ...); invisible(NULL) },
+    renv_pak_available    = function() available,
+    renv_namespace_load   = function(...) invisible(NULL),
+    renv_namespace_unload = function(...) invisible(NULL)
+  )
+
+  # without a lockfile to restore, an installed pak is left alone, even if
+  # the project lockfile records some other version ...
+  renv_pak_init(project = project)
+  expect_null(args)
+
+  # ... but the recorded version is used if pak needs to be installed
+  available <- FALSE
+  renv_pak_init(project = project)
+  expect_equal(args$packages$pak$Version, "99.99.99")
+
+  # the operation which needs pak prompts for itself
+  expect_false(args$prompt)
+
+  # pak is installed for the project being operated on, which needn't be
+  # the active project
+  expect_equal(args$project, project)
+
+  args <- NULL
+  renv_pak_init(lockfile = lockfile, project = project)
+  expect_equal(args$project, project)
+
+})
+
+test_that("restore() installs the version of pak recorded in the lockfile (#2169)", {
+
+  skip_on_cran()
+  skip_on_windows()
+  skip_if_not_installed("pak")
+  pak <- renv_namespace_load("pak")
+  renv_scope_options(renv.config.pak.enabled = TRUE)
+  project <- renv_tests_scope("bread")
+  init()
+
+  # record a (fake) version of pak in the lockfile
+  path <- file.path(project, "renv.lock")
+  lockfile <- renv_lockfile_read(path)
+  lockfile$Packages$pak <- list(
+    Package    = "pak",
+    Version    = "99.99.99",
+    Source     = "Repository",
+    Repository = "CRAN"
+  )
+  quietly(renv_lockfile_write(lockfile, file = path))
+
+  # capture the record renv uses when bootstrapping pak; leave the
+  # currently-loaded version of pak in place for the restore itself
+  args <- NULL
+  local_mocked_bindings(
+    install               = function(packages, ...) { args <<- packages; invisible(NULL) },
+    renv_namespace_unload = function(...) invisible(NULL)
+  )
+
+  quietly(restore())
+
+  expect_equal(args$pak$Package, "pak")
+  expect_equal(args$pak$Version, "99.99.99")
+
+})
+
+test_that("crandb doesn't stand in for a pak stream without a usable pak", {
+
+  renv_tests_scope()
+  renv_scope_options(renv.config.crandb.enabled = TRUE)
+
+  # none of the pak streams provide pak
+  archive <- renv_tests_archive_repo()
+  local_mocked_bindings(renv_pak_repos = function(stream) archive$url)
+
+  # crandb knows the version of pak on CRAN, which isn't what a stream holds
+  local_mocked_bindings(
+    renv_available_packages_latest_crandb = function(package, ...) {
+      list(
+        Package    = package,
+        Version    = "9.9.9",
+        Source     = "Repository",
+        Repository = "CRAN"
+      )
+    }
+  )
+
+  expect_error(renv_pak_stream(), "not available")
+
+})
+
+# https://github.com/rstudio/renv/issues/1846
+test_that("restore() installs packages from the cache with pak (#1846)", {
+
+  skip_on_cran()
+  skip_on_windows()
+  skip_if_not_installed("pak")
+  pak <- renv_namespace_load("pak")
+
+  tempcache <- renv_scope_tempfile("renv-tempcache-")
+  ensure_directory(tempcache)
+  renv_scope_envvars(RENV_PATHS_CACHE = tempcache)
+
+  # fill the cache using renv's own installer, then empty the library
+  renv_tests_scope("breakfast")
+  init()
+  library <- renv_paths_library()
+  unlink(list.files(library, full.names = TRUE))
+
+  # every package is in the cache, so nothing is left for pak to install
+  renv_scope_options(renv.config.pak.enabled = TRUE)
+  local_mocked_bindings(
+    .package = "pak",
+    pkg_install = function(...) stop("unexpected call to pkg_install()")
+  )
+
+  quietly(restore())
+  packages <- list.files(library, full.names = TRUE)
+  expect_setequal(basename(packages), c("bread", "breakfast", "oatmeal", "toast"))
+  expect_true(all(renv_file_type(packages) == "symlink"))
+
+})
+
+test_that("restore() asks before installing from the cache with pak (#1846)", {
+
+  skip_on_cran()
+  skip_on_windows()
+  skip_if_not_installed("pak")
+  pak <- renv_namespace_load("pak")
+
+  tempcache <- renv_scope_tempfile("renv-tempcache-")
+  ensure_directory(tempcache)
+  renv_scope_envvars(RENV_PATHS_CACHE = tempcache)
+
+  renv_tests_scope("bread")
+  init()
+  library <- renv_paths_library()
+  unlink(list.files(library, full.names = TRUE))
+
+  renv_scope_options(renv.config.pak.enabled = TRUE)
+  local_mocked_bindings(proceed = function(...) FALSE)
+  expect_error(quietly(restore(prompt = TRUE)))
+  expect_length(list.files(library), 0L)
+
+})
+
+test_that("restore() doesn't copy a package from the cache twice with pak (#1846)", {
+
+  skip_on_cran()
+  skip_on_windows()
+  skip_if_not_installed("pak")
+  pak <- renv_namespace_load("pak")
+
+  tempcache <- renv_scope_tempfile("renv-tempcache-")
+  ensure_directory(tempcache)
+  renv_scope_envvars(RENV_PATHS_CACHE = tempcache)
+
+  # without symlinks, packages are copied from the cache into the library
+  renv_scope_options(renv.config.cache.symlinks = FALSE)
+  renv_tests_scope("bread")
+  init()
+  bread <- file.path(renv_paths_library(), "bread")
+  expect_equal(renv_file_type(bread), "directory")
+
+  renv_scope_options(renv.config.pak.enabled = TRUE)
+  local_mocked_bindings(
+    .package = "pak",
+    pkg_install = function(...) stop("unexpected call to pkg_install()")
+  )
+
+  # the copy in the library is the package in the cache already
+  local_mocked_bindings(
+    renv_install_package_cache = function(...) stop("unexpected copy from the cache")
+  )
+  expect_no_error(quietly(restore()))
+
+})
+
+test_that("restore() leaves packages missing from the cache to pak (#1846)", {
+
+  skip_on_cran()
+  skip_on_windows()
+  skip_if_not_installed("pak")
+  pak <- renv_namespace_load("pak")
+
+  tempcache <- renv_scope_tempfile("renv-tempcache-")
+  ensure_directory(tempcache)
+  renv_scope_envvars(RENV_PATHS_CACHE = tempcache)
+
+  # 'toast' depends on 'bread'; keep only 'bread' in the cache
+  renv_tests_scope("toast")
+  init()
+  library <- renv_paths_library()
+  unlink(list.files(library, full.names = TRUE))
+  unlink(renv_cache_list(packages = "toast"), recursive = TRUE)
+
+  renv_scope_options(renv.config.pak.enabled = TRUE)
+  requested <- NULL
+  install <- pak$pkg_install
+  local_mocked_bindings(
+    .package = "pak",
+    pkg_install = function(pkg, ...) {
+      requested <<- pkg
+      install(pkg, ...)
+    }
+  )
+
+  quietly(restore())
+  expect_equal(unname(requested), "toast@1.0.0")
+
+  # the package pak installed is in the cache now, too
+  expect_length(renv_cache_list(packages = "toast"), 1L)
+  packages <- file.path(library, c("bread", "toast"))
+  expect_true(all(renv_file_type(packages) == "symlink"))
+
+})
+
+test_that("install() caches the packages installed by pak (#1846)", {
+
+  skip_on_cran()
+  skip_on_windows()
+  skip_if_not_installed("pak")
+  pak <- renv_namespace_load("pak")
+
+  tempcache <- renv_scope_tempfile("renv-tempcache-")
+  ensure_directory(tempcache)
+  renv_scope_envvars(RENV_PATHS_CACHE = tempcache)
+
+  renv_scope_options(renv.config.pak.enabled = TRUE)
+  renv_tests_scope()
+  init()
+
+  # install 'bread' while the cache is disabled
+  renv_scope_options(renv.config.cache.enabled = FALSE)
+  quietly(install("bread"))
+  renv_scope_options(renv.config.cache.enabled = TRUE)
+
+  # 'breakfast' depends on 'oatmeal' and 'toast', and 'toast' on 'bread'
+  quietly(install("breakfast"))
+
+  # the packages pak installed are cached; 'bread', which it left alone, isn't
+  cached <- c("breakfast", "oatmeal", "toast")
+  expect_setequal(basename(renv_cache_list()), cached)
+
+  library <- renv_paths_library()
+  expect_true(all(renv_file_type(file.path(library, cached)) == "symlink"))
+  expect_equal(renv_file_type(file.path(library, "bread")), "directory")
+
+})
+
+test_that("install() doesn't cache packages pak installs from a local path (#1846)", {
+
+  skip_on_cran()
+  skip_on_windows()
+  skip_if_not_installed("pak")
+  pak <- renv_namespace_load("pak")
+
+  tempcache <- renv_scope_tempfile("renv-tempcache-")
+  ensure_directory(tempcache)
+  renv_scope_envvars(RENV_PATHS_CACHE = tempcache)
+
+  renv_scope_options(renv.config.pak.enabled = TRUE)
+  renv_tests_scope()
+  init()
+
+  source <- renv_scope_tempfile("renv-pakcachelocal-")
+  ensure_directory(file.path(source, "R"))
+
+  description <- heredoc('
+    Package: pakcachelocal
+    Version: 1.0.0
+    Title: A Local Package
+    Description: A local package.
+    License: MIT
+  ')
+
+  writeLines(description, con = file.path(source, "DESCRIPTION"))
+  writeLines("export(value)", con = file.path(source, "NAMESPACE"))
+
+  # its sources change, but its version doesn't
+  for (value in 1:2) {
+    code <- sprintf("value <- function() %i", value)
+    writeLines(code, con = file.path(source, "R/value.R"))
+    quietly(install(source))
+  }
+
+  path <- file.path(renv_paths_library(), "pakcachelocal")
+  expect_equal(renv_file_type(path), "directory")
+  expect_length(renv_cache_list(packages = "pakcachelocal"), 0L)
+
+})
+
+test_that("update() caches the dependencies pak installs for a package (#1846)", {
+
+  skip_on_cran()
+  skip_on_windows()
+  skip_if_not_installed("pak")
+  pak <- renv_namespace_load("pak")
+
+  tempcache <- renv_scope_tempfile("renv-tempcache-")
+  ensure_directory(tempcache)
+  renv_scope_envvars(RENV_PATHS_CACHE = tempcache)
+
+  renv_scope_options(renv.config.pak.enabled = TRUE)
+  project <- renv_tests_scope()
+  init()
+
+  # pak reports on the project itself as well, which it doesn't install
+  desc <- c("Package: example", "Version: 1.0.0", "Imports: toast")
+  writeLines(desc, con = file.path(project, "DESCRIPTION"))
+  quietly(update())
+  expect_setequal(basename(renv_cache_list()), c("bread", "toast"))
+
+})
+
+test_that("restore() installs the dependencies of a cached package with pak (#1846)", {
+
+  skip_on_cran()
+  skip_on_windows()
+  skip_if_not_installed("pak")
+  pak <- renv_namespace_load("pak")
+
+  tempcache <- renv_scope_tempfile("renv-tempcache-")
+  ensure_directory(tempcache)
+  renv_scope_envvars(RENV_PATHS_CACHE = tempcache)
+
+  renv_tests_scope("toast")
+  init()
+  library <- renv_paths_library()
+  unlink(list.files(library, full.names = TRUE))
+
+  renv_scope_options(renv.config.pak.enabled = TRUE)
+  local_mocked_bindings(
+    .package = "pak",
+    pkg_install = function(...) stop("unexpected call to pkg_install()")
+  )
+
+  # 'toast' depends on 'bread', which pak would have installed along with it
+  quietly(restore(packages = "toast"))
+  expect_setequal(list.files(library), c("bread", "toast"))
+
+  # excluding a package that another package needs is ignored
+  unlink(list.files(library, full.names = TRUE))
+  quietly(restore(exclude = "bread"))
+  expect_setequal(list.files(library), c("bread", "toast"))
+
+  # renv and pak aren't restored by pak, even when asked for
+  unlink(list.files(library, full.names = TRUE))
+  quietly(restore(packages = c("renv", "pak", "bread")))
+  expect_equal(list.files(library), "bread")
+
+  # a dependency which is installed, but wasn't asked for, is left alone
+  unlink(list.files(library, full.names = TRUE))
+  local({
+    renv_scope_options(
+      renv.config.pak.enabled    = FALSE,
+      renv.config.cache.enabled  = FALSE,
+      renv.config.auto.snapshot  = FALSE
+    )
+    quietly(install("bread@0.1.0"))
+  })
+
+  quietly(restore(exclude = "bread"))
+  expect_setequal(list.files(library), c("bread", "toast"))
+  expect_equal(renv_package_version("bread"), "0.1.0")
+
+})
+
+test_that("restore() leaves a package to pak when the lockfile doesn't record a dependency (#1846)", {
+
+  skip_on_cran()
+  skip_on_windows()
+  skip_if_not_installed("pak")
+  pak <- renv_namespace_load("pak")
+
+  tempcache <- renv_scope_tempfile("renv-tempcache-")
+  ensure_directory(tempcache)
+  renv_scope_envvars(RENV_PATHS_CACHE = tempcache)
+
+  renv_tests_scope("toast")
+  init()
+  library <- renv_paths_library()
+  unlink(list.files(library, full.names = TRUE))
+
+  # drop 'bread', which 'toast' depends on, from the lockfile
+  path <- file.path(getwd(), "renv.lock")
+  lockfile <- renv_lockfile_read(path)
+  lockfile$Packages$bread <- NULL
+  quietly(renv_lockfile_write(lockfile, file = path))
+
+  renv_scope_options(renv.config.pak.enabled = TRUE)
+  requested <- NULL
+  install <- pak$pkg_install
+  local_mocked_bindings(
+    .package = "pak",
+    pkg_install = function(pkg, ...) {
+      requested <<- pkg
+      install(pkg, ...)
+    }
+  )
+
+  # 'toast' is in the cache, but pak has to resolve its dependencies
+  quietly(restore())
+  expect_equal(unname(requested), "toast@1.0.0")
+  expect_true(all(c("bread", "toast") %in% list.files(library)))
+
+})
+
+test_that("restore() caches a package as pak installed it (#1846)", {
+
+  skip_on_cran()
+  skip_on_windows()
+  skip_if_not_installed("pak")
+  pak <- renv_namespace_load("pak")
+
+  tempcache <- renv_scope_tempfile("renv-tempcache-")
+  ensure_directory(tempcache)
+  renv_scope_envvars(RENV_PATHS_CACHE = tempcache)
+
+  renv_tests_scope("bread")
+  init()
+  library <- renv_paths_library()
+  unlink(list.files(library, full.names = TRUE))
+  unlink(renv_cache_list(), recursive = TRUE)
+
+  # the lockfile has bread 1.0.0; have pak install another version, as it
+  # can when a record's remote doesn't pin what the lockfile recorded
+  renv_scope_options(renv.config.pak.enabled = TRUE)
+  install <- pak$pkg_install
+  local_mocked_bindings(
+    .package = "pak",
+    pkg_install = function(pkg, ...) install("bread@0.1.0", ...)
+  )
+
+  quietly(restore())
+  cache <- renv_cache_list(packages = "bread")
+  expect_equal(renv_cache_path_components(cache)$Version, "0.1.0")
+
+})
+
+test_that("a rebuilt package replaces its cache entry with pak (#1846)", {
+
+  skip_on_cran()
+  skip_on_windows()
+  skip_if_not_installed("pak")
+  pak <- renv_namespace_load("pak")
+
+  tempcache <- renv_scope_tempfile("renv-tempcache-")
+  ensure_directory(tempcache)
+  renv_scope_envvars(RENV_PATHS_CACHE = tempcache)
+
+  renv_scope_options(renv.config.pak.enabled = TRUE)
+  renv_tests_scope("bread")
+  init()
+
+  # mark the cache entry, to tell it from a newly installed package
+  bread <- file.path(renv_paths_library(), "bread")
+  marker <- file.path(renv_cache_list(packages = "bread"), "marker")
+
+  file.create(marker)
+  quietly(install("bread", rebuild = TRUE))
+  expect_false(file.exists(marker))
+  expect_equal(renv_file_type(bread), "symlink")
+
+  file.create(marker)
+  unlink(bread)
+  quietly(restore(rebuild = TRUE))
+  expect_false(file.exists(marker))
+  expect_equal(renv_file_type(bread), "symlink")
+
+})
+
+# an installed copy of pak, as far as snapshot() and status() can tell
+renv_tests_pak_stub <- function(library = renv_libpaths_active()) {
+
+  path <- file.path(library, "pak")
+  ensure_directory(path)
+
+  contents <- heredoc("
+    Package: pak
+    Version: 99.99.99
+    Repository: CRAN
+  ")
+
+  writeLines(contents, con = file.path(path, "DESCRIPTION"))
+
+}
+
+test_that("snapshot() records pak when pak is enabled (#2168)", {
+
+  renv_tests_scope("bread")
+  init()
+  renv_tests_pak_stub()
+
+  renv_scope_options(renv.config.pak.enabled = FALSE)
+  lockfile <- snapshot(lockfile = NULL)
+  expect_null(renv_lockfile_records(lockfile)[["pak"]])
+
+  renv_scope_options(renv.config.pak.enabled = TRUE)
+  lockfile <- snapshot(lockfile = NULL)
+  expect_equal(renv_lockfile_records(lockfile)[["pak"]]$Version, "99.99.99")
+
+  # a project can opt out
+  renv_scope_options(renv.settings = list(ignored.packages = "pak"))
+  lockfile <- snapshot(lockfile = NULL)
+  expect_null(renv_lockfile_records(lockfile)[["pak"]])
+
+})
+
+test_that("snapshot() doesn't ask for pak when pak is enabled but not installed (#2168)", {
+
+  renv_tests_scope("bread")
+  init()
+
+  reported <- NULL
+  local_mocked_bindings(
+    renv_snapshot_report_missing = function(missing, type) reported <<- missing
+  )
+
+  renv_scope_options(renv.config.pak.enabled = TRUE)
+  lockfile <- snapshot(lockfile = NULL)
+
+  expect_length(reported, 0L)
+  expect_named(renv_lockfile_records(lockfile), "bread")
+
+})
+
+test_that("status() expects pak in the lockfile once pak is installed (#2168)", {
+
+  renv_tests_scope("bread")
+  init()
+  renv_scope_options(renv.config.pak.enabled = TRUE)
+
+  # pak is installed on demand, so a project which hasn't needed it yet
+  # is still synchronized
+  expect_true(quietly(status())$synchronized)
+
+  renv_tests_pak_stub()
+  expect_false(quietly(status())$synchronized)
+
+  snapshot()
+  expect_true(quietly(status())$synchronized)
+
+  # and a project whose lockfile records pak needs it to be installed
+  unlink(file.path(renv_libpaths_active(), "pak"), recursive = TRUE)
+  expect_false(quietly(status())$synchronized)
+
+})
+
+test_that("renv_pak_init() installs a recorded pak that's only loaded from another library (#2561)", {
+
+  skip_if_not_installed("pak", as.character(the$pak_minver))
+
+  # pak is loaded from the user library, which the test project doesn't use
+  renv_namespace_load("pak")
+  record <- renv_snapshot_description(package = "pak")
+
+  project <- renv_tests_scope()
+  expect_false(renv_package_installed("pak"))
+
+  args <- NULL
+  local_mocked_bindings(
+    install               = function(packages, ...) { args <<- packages; invisible(NULL) },
+    renv_namespace_load   = function(...) invisible(NULL),
+    renv_namespace_unload = function(...) invisible(NULL)
+  )
+
+  lockfile <- list(Packages = list(pak = record))
+  renv_pak_init(lockfile = lockfile, project = project)
+
+  expect_equal(args, list(pak = record))
+
+})
+
+test_that("renv_pak_init() keeps a pak loaded from another library if the recorded one cannot be installed (#2561)", {
+
+  skip_if_not_installed("pak", as.character(the$pak_minver))
+
+  renv_namespace_load("pak")
+  record <- renv_snapshot_description(package = "pak")
+
+  project <- renv_tests_scope()
+  expect_false(renv_package_installed("pak"))
+
+  local_mocked_bindings(
+    install            = function(...) stop("simulated installation failure"),
+    renv_pak_init_impl = function(...) stop("unexpected call to renv_pak_init_impl()")
+  )
+
+  lockfile <- list(Packages = list(pak = record))
+  expect_no_error(quietly(renv_pak_init(lockfile = lockfile, project = project)))
+  expect_true(isNamespaceLoaded("pak"))
+
+})
+
+test_that("renv_pak_init() compares the installed pak with the whole lockfile record (#2561)", {
+
+  project <- renv_tests_scope()
+  renv_tests_pak_stub()
+
+  args <- NULL
+  local_mocked_bindings(
+    install               = function(packages, ...) { args <<- packages; invisible(NULL) },
+    renv_namespace_load   = function(...) invisible(NULL),
+    renv_namespace_unload = function(...) invisible(NULL)
+  )
+
+  # the installed pak is what this record describes
+  record <- list(
+    Package    = "pak",
+    Version    = "99.99.99",
+    Source     = "Repository",
+    Repository = "CRAN"
+  )
+
+  lockfile <- list(Packages = list(pak = record))
+  renv_pak_init(lockfile = lockfile, project = project)
+  expect_null(args)
+
+  # the same version from another source is a different package
+  record <- list(
+    Package        = "pak",
+    Version        = "99.99.99",
+    Source         = "GitHub",
+    RemoteType     = "github",
+    RemoteHost     = "api.github.com",
+    RemoteUsername = "r-lib",
+    RemoteRepo     = "pak",
+    RemoteRef      = "main",
+    RemoteSha      = "0123456789abcdef0123456789abcdef01234567"
+  )
+
+  lockfile <- list(Packages = list(pak = record))
+  renv_pak_init(lockfile = lockfile, project = project)
+  expect_equal(args, list(pak = record))
+
+})
+
+test_that("status() reports a missing pak that the project itself uses (#2168)", {
+
+  renv_tests_scope("bread")
+  init()
+  renv_scope_options(renv.config.pak.enabled = TRUE)
+
+  writeLines("library(pak)", con = "script.R")
+  expect_false(quietly(status())$synchronized)
 
 })

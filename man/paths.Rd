@@ -34,6 +34,8 @@ enumerated below:
 \code{RENV_PATHS_LIBRARY_STAGING} \tab The parent path used for staged package installs. \cr
 \code{RENV_PATHS_SANDBOX}         \tab The path to the sandboxed \R system library. \cr
 \code{RENV_PATHS_LOCKFILE}        \tab The path to the \link{lockfile}. \cr
+\code{RENV_PATHS_PIP_REQUIREMENTS} \tab The path to the \code{requirements.txt} file recording the Python packages in a virtual environment. \cr
+\code{RENV_PATHS_CONDA_EXPORT}    \tab The path to the \code{environment.yml} file recording the Python packages in a Conda environment. \cr
 \code{RENV_PATHS_CELLAR}          \tab The path to the cellar, containing local package binaries and sources. \cr
 \code{RENV_PATHS_SOURCE}          \tab The path containing downloaded package sources. \cr
 \code{RENV_PATHS_BINARY}          \tab The path containing downloaded package binaries. \cr
@@ -49,6 +51,27 @@ you add these to an appropriate \R startup file. For example, these could be
 set in: a project-local \code{.Renviron}, the user-level \code{.Renviron}, or a
 site-wide file at \code{file.path(R.home("etc"), "Renviron.site")}. See
 \link{Startup} for more details).
+
+The variables that set the location of the project library, such as
+\code{RENV_PATHS_LIBRARY} and \code{RENV_PATHS_LIBRARY_ROOT}, must be set before the
+project is loaded, which normally happens when \R starts. renv chooses the
+project library at that point, and changing these variables later in the
+session does not change the library that packages are installed into, which
+is the first entry of \code{.libPaths()}. \code{renv::paths$library()}, and functions
+that use it such as \code{renv::status()}, would then refer to a different path.
+
+\code{RENV_PATHS_LOCKFILE}, \code{RENV_PATHS_PIP_REQUIREMENTS} and
+\code{RENV_PATHS_CONDA_EXPORT} each name a file. A relative path is resolved from
+the project directory, and a path ending with a slash names a directory, in
+which the file keeps its usual name. For example, with
+\code{RENV_PATHS_PIP_REQUIREMENTS = "env/"}, renv uses \code{env/requirements.txt}
+within the project. These variables need to be set the same way wherever the
+project is restored.
+
+Staged package installations use a temporary directory within the project
+library root by default. When installing into a different library, or without
+an active project, staging takes place within the destination library instead.
+Set \code{RENV_PATHS_LIBRARY_STAGING} to override the staging location.
 
 Note that renv will append platform-specific and version-specific entries
 to the set paths as appropriate. For example, if you have set:
@@ -107,16 +130,20 @@ to use during restore. By default, these packages should be made available in
 the folder as specified by the \code{RENV_PATHS_CELLAR} environment variable. The
 package sources should be placed in a file at one of these locations:
 \itemize{
-\item \verb{$\{RENV_PATHS_CELLAR\}/<package>_<version>.<ext>}
-\item \verb{$\{RENV_PATHS_CELLAR\}/<package>/<package>_<version>.<ext>}
-\item \verb{<project>/renv/cellar/<package>_<version>.<ext>}
-\item \verb{<project>/renv/cellar/<package>/<package>_<version>.<ext>}
+\item \verb{$\{RENV_PATHS_CELLAR\}/<package>_<version>[_R_<build>].<ext>}
+\item \verb{$\{RENV_PATHS_CELLAR\}/<package>/<package>_<version>[_R_<build>].<ext>}
+\item \verb{<project>/renv/cellar/<package>_<version>[_R_<build>].<ext>}
+\item \verb{<project>/renv/cellar/<package>/<package>_<version>[_R_<build>].<ext>}
 }
 
-where \verb{.<ext>} is \code{.tar.gz} for source packages, or \code{.tgz} for binaries on
-macOS and \code{.zip} for binaries on Windows. During \code{restore()}, renv will
-search the cellar for a compatible package, and prefer installation with
-that copy of the package if appropriate.
+where \verb{.<ext>} is \code{.tar.gz} for source packages, \code{.tgz} for binaries on
+macOS, \code{.zip} for binaries on Windows, or any of \code{.tar.gz}, \code{.tar.bz2},
+\code{.tar.xz} and \code{.tar.zst} for binaries built for one of the custom binary
+package types introduced with R 4.6.0. For such binaries, \verb{R CMD INSTALL --build} embeds a build designation into the file name, as in
+\code{pkg_1.0_R_macos-arm64.tar.xz}; renv only uses binaries whose designation
+matches the running build of R. During \code{restore()}, renv will search the
+cellar for a compatible package, and prefer installation with that copy of
+the package if appropriate.
 }
 
 \section{Older versions}{

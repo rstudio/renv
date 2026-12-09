@@ -109,6 +109,37 @@
 #' all profiles.
 #'
 #'
+#' # Following files
+#'
+#' Each file is scanned on its own: renv doesn't look into the files that a
+#' file reads with `source()`, or imports as a
+#' [box](https://cran.r-project.org/package=box) module. That makes no
+#' difference when a whole project is scanned, since those files are normally
+#' part of the project and so are scanned as well. It does when only some files
+#' are scanned; for example, to find the packages needed to render one
+#' document. In that case, use `follow = TRUE` to also scan:
+#'
+#' * files read with `source()`, when the path is written as a string, or
+#'   is built from strings with `here::here()`;
+#'
+#' * modules imported with `box::use()`, as in `box::use(./module)` and
+#'   `box::use(path/to/module)`;
+#'
+#' and, in turn, the files that those files read.
+#'
+#' Because your code isn't run, renv can't know which directory a relative path
+#' will be read from, and so it looks in the places such files are normally
+#' found. A path given to `source()` is looked for in the directory of the file
+#' that uses it, and then in the project root. A box module is looked for in
+#' the box search path (the `R_BOX_PATH` environment variable, or the
+#' `box.path` option), then in the directory of the file that imports it, and
+#' then in the project root; a module whose name starts with `./` or `../` is
+#' only looked for relative to the file that imports it. A file that can't be
+#' found is reported as a problem; see **Errors** below.
+#'
+#' A file found this way is scanned even if it would otherwise be ignored.
+#'
+#'
 #' # Errors
 #'
 #' renv's attempts to enumerate package dependencies in your project can fail
@@ -180,6 +211,10 @@
 #'   their use is implied by other project metadata. They also include packages
 #'   used in `~/.Rprofile` if `config$user.profile()` is `TRUE`.
 #'
+#' @param follow Boolean; also scan the files that the scanned files read with
+#'   `source()` or import with `box::use()`? See **Following files** for more
+#'   details.
+#'
 #' @return An \R `data.frame` of discovered dependencies, mapping inferred
 #'   package names to the files in which they were discovered. Note that the
 #'   `Package` field might name a package remote, rather than just a plain
@@ -201,7 +236,8 @@ dependencies <- function(
   quiet = NULL,
   progress = TRUE,
   errors = c("reported", "fatal", "ignored"),
-  dev = FALSE)
+  dev = FALSE,
+  follow = FALSE)
 {
   renv_scope_error_handler()
 
@@ -216,6 +252,7 @@ dependencies <- function(
     progress = progress,
     errors   = errors,
     dev      = dev,
+    follow   = follow,
     ...
   )
 }
@@ -228,7 +265,8 @@ renv_dependencies_impl <- function(
   quiet = NULL,
   progress = FALSE,
   errors = c("reported", "fatal", "ignored"),
-  dev = FALSE)
+  dev = FALSE,
+  follow = FALSE)
 {
   renv_dots_check(...)
 
@@ -259,7 +297,7 @@ renv_dependencies_impl <- function(
   before <- Sys.time()
   renv_dependencies_scope(root = root)
   files <- renv_dependencies_find(path, root)
-  deps <- renv_dependencies_discover(files, progress, errors)
+  deps <- renv_dependencies_discover(files, progress, errors, follow)
   after <- Sys.time()
   elapsed <- difftime(after, before, units = "secs")
 
@@ -492,14 +530,18 @@ renv_dependencies_find_dir_children_overload <- function(path, count) {
 
 }
 
-renv_dependencies_discover <- function(paths, progress, errors) {
+renv_dependencies_discover <- function(paths, progress, errors, follow = FALSE) {
 
   if (!renv_dependencies_discover_preflight(paths, errors))
     return(invisible(list()))
 
   # short path if we're not showing progress
-  if (identical(progress, FALSE))
-    return(bapply(paths, renv_dependencies_discover_impl))
+  if (identical(progress, FALSE)) {
+    deps <- lapply(paths, renv_dependencies_discover_impl)
+    if (follow)
+      deps <- c(deps, renv_dependencies_discover_follow(paths))
+    return(bind(deps))
+  }
 
   # otherwise, run with progress reporting
 
@@ -507,6 +549,8 @@ renv_dependencies_discover <- function(paths, progress, errors) {
   printf("Finding R package dependencies ... ")
   callback <- renv_progress_callback(renv_dependencies_discover_impl, length(paths))
   deps <- lapply(paths, callback)
+  if (follow)
+    deps <- c(deps, renv_dependencies_discover_follow(paths))
   writef("Done!")
 
   bind(deps)
@@ -514,21 +558,166 @@ renv_dependencies_discover <- function(paths, progress, errors) {
 
 }
 
-renv_dependencies_discover_impl <- function(path) {
+# scan the files that the files in 'paths' read, and the files those read
+renv_dependencies_discover_follow <- function(paths) {
 
-  callback <- renv_dependencies_callback(path)
+  state <- renv_dependencies_state()
+  deps <- stack()
+
+  # a file that was listed but not scanned, as its name doesn't say that it
+  # holds R code, still needs to be scanned if another file reads it
+  scanned <- map_lgl(paths, function(path) !is.null(renv_dependencies_callback(path)))
+  paths <- paths[scanned]
+
+  repeat {
+
+    references <- state$unfollowed$data()
+    state$unfollowed$clear()
+
+    targets <- unique(uapply(references, renv_dependencies_reference_resolve))
+    targets <- setdiff(targets, paths)
+    if (empty(targets))
+      break
+
+    # a file that is read as R code holds R code, whatever its name
+    paths <- c(paths, targets)
+    for (target in targets) {
+      callback <- renv_dependencies_callback(target) %||% renv_dependencies_discover_r
+      deps$push(renv_dependencies_discover_impl(target, callback))
+    }
+
+  }
+
+  deps$data()
+
+}
+
+# find the file that a scanned file reads; a file that can't be found is
+# reported as a problem in the scanned file
+renv_dependencies_reference_resolve <- function(reference) {
+
+  root <- renv_dependencies_state("root")
+  beside <- dirname(reference$file)
+  target <- reference$target
+
+  candidates <- switch(
+    reference$type,
+    box    = renv_dependencies_reference_resolve_box(target, beside, root),
+    here   = file.path(root, target),
+    source = if (renv_path_absolute(target))
+      target
+    else
+      file.path(c(beside, root), target)
+  )
+
+  found <- candidates[utils::file_test("-f", candidates)]
+  if (length(found))
+    return(renv_path_normalize(found[[1L]]))
+
+  fmt <- if (reference$type == "box")
+    "could not find the module '%s' imported with box::use()"
+  else
+    "could not find the file '%s' read with source()"
+
+  error <- simpleError(sprintf(fmt, target))
+  renv_dependencies_error_push(reference$file, error)
+  NULL
+
+}
+
+# the files that could hold a box module, in the order box looks for them; see
+# the "Search path" section of ?box::use
+renv_dependencies_reference_resolve_box <- function(target, beside, root) {
+
+  # an import starting with './' or '../' is only looked for beside the
+  # importing file. the root isn't part of box's search path: it stands in
+  # for a search path that is set while the project's code runs
+  dirs <- beside
+  if (!grepl("^[.]{1,2}(/|$)", target)) {
+    path <- Sys.getenv("R_BOX_PATH")
+    path <- if (nzchar(path))
+      strsplit(path, .Platform$path.sep, fixed = TRUE)[[1L]]
+    else
+      getOption("box.path")
+    dirs <- c(path, beside, root)
+  }
+
+  suffixes <- c(".r", ".R", "/__init__.r", "/__init__.R")
+  bases <- rep(file.path(dirs, target), each = length(suffixes))
+  paste0(bases, suffixes)
+
+}
+
+renv_dependencies_discover_impl <- function(path, callback = renv_dependencies_callback(path)) {
+
   if (is.null(callback)) {
     return(NULL)
   }
 
-  status <- catch(filebacked("dependencies", path, callback))
+  status <- catch(filebacked("dependencies", path, renv_dependencies_discover_cached, callback))
   if (inherits(status, "error")) {
-    signalCondition(warnify(status))
-    NULL
+    renv_dependencies_error_push(path, status)
+    return(NULL)
   }
 
-  status
+  # report the problems recorded when this file was scanned. the cached scan
+  # hands these back rather than leaving them in the state, so they're pushed
+  # exactly once here whether this was a cache hit or a fresh scan; otherwise,
+  # a quiet scan (e.g. the synchronization check on load) would populate the
+  # cache and later scans would never report them
+  #
+  # https://github.com/rstudio/renv/issues/2430
+  state <- renv_dependencies_state()
+  if (!is.null(state)) {
+    do.call(state$problems$push, status$problems)
+    for (reference in status$references)
+      state$unfollowed$push(c(reference, file = path))
+  }
 
+  status$dependencies
+
+}
+
+renv_dependencies_discover_cached <- function(path, callback) {
+
+  # record how many problems were already reported, so we can
+  # pick out the ones added while scanning this file
+  state <- renv_dependencies_state()
+  before <- if (is.null(state)) 0L else length(state$problems$data())
+
+  # collect the files that this file reads, so that they're cached with it;
+  # the binding is scoped so that a failed scan leaves nothing behind
+  references <- stack()
+  if (!is.null(state))
+    renv_scope_binding(state, "references", references)
+
+  dependencies <- callback(path)
+
+  # move the newly-recorded problems out of the state and into the cached
+  # value; the caller is responsible for pushing them back
+  problems <- list()
+  if (!is.null(state)) {
+    all <- state$problems$data()
+    problems <- tail(all, n = length(all) - before)
+    for (i in seq_along(problems))
+      state$problems$pop()
+  }
+
+  list(
+    dependencies = dependencies,
+    problems     = problems,
+    references   = references$data()
+  )
+
+}
+
+# record a file that the code being scanned reads, to be scanned as well by
+# dependencies(follow = TRUE). 'type' says how 'target' is turned into a path;
+# see renv_dependencies_reference_resolve()
+renv_dependencies_reference_push <- function(type, target) {
+  references <- renv_dependencies_state("references")
+  if (!is.null(references))
+    references$push(list(type = type, target = target))
 }
 
 renv_dependencies_discover_preflight <- function(paths, errors) {
@@ -539,10 +728,20 @@ renv_dependencies_discover_preflight <- function(paths, errors) {
   if (length(paths) < config$dependencies.limit())
     return(TRUE)
 
+  ignore <- renv_renvignore_exists()
+
   lines <- c(
-    "A large number of files (%i in total) have been discovered.",
+    if (ignore) {
+      "A large number of files (%i in total) have been discovered using current .renvignore specifications."
+    } else {
+      "A large number of files (%i in total) have been discovered."
+    },
     "It may take renv a long time to scan these files for dependencies.",
-    "Consider using .renvignore to ignore irrelevant files.",
+    if (ignore) {
+      "Consider modifying .renvignore to ignore irrelevant files."
+    } else {
+      "Consider using .renvignore to ignore irrelevant files."
+    },
     "See `?renv::dependencies` for more information.",
     "Set `options(renv.config.dependencies.limit = Inf)` to disable this warning.",
     ""
@@ -621,7 +820,7 @@ renv_dependencies_discover_description <- function(path,
   if (nzchar(dcf[["biocViews"]] %||% "")) {
     data[[length(data) + 1L]] <- renv_dependencies_list(
       source = path,
-      packages = c(renv_bioconductor_manager(), "BiocVersion")
+      packages = c("BiocManager", "BiocVersion")
     )
     names(data)[[length(data)]] <- "Bioconductor"
   }
@@ -692,7 +891,7 @@ renv_dependencies_discover_description_impl <- function(dcf, field, path) {
   # match to split on remote, version
   pattern <- paste0(
     "([^,\\([:space:]]+)",                    # remote name
-    "(?:\\s*\\(([><=]+)\\s*([0-9.-]+)\\))?"   # optional version specification
+    "(?:\\s*\\(([!><=]+)\\s*([0-9.-]+)\\))?"  # optional version specification
   )
 
   m <- regexec(pattern, x)
@@ -840,15 +1039,19 @@ renv_dependencies_discover_rmd_yaml_header <- function(path, mode) {
     for (value in values) {
       call <- tryCatch(parse(text = value)[[1]], error = function(err) NULL)
       if (renv_call_matches(call, names = c("::", ":::"), nargs = 2L)) {
-        deps$push(as.character(call[[2L]]))
+        package <- as.character(call[[2L]])
+        if (!is.na(package) && nzchar(package))
+          deps$push(package)
       }
     }
 
   })
 
   # check for dependency on bslib
-  theme <- catchall(yaml[[c("output", "html_document", "theme")]])
-  if (!inherits(theme, "error") && is.list(theme))
+  output <- yaml[["output"]]
+  html <- if (is.list(output)) output[["html_document"]]
+  theme <- if (is.list(html)) html[["theme"]]
+  if (is.list(theme))
     deps$push("bslib")
 
   # check for knitr opts_chunk dev in the YAML header
@@ -1003,19 +1206,12 @@ renv_dependencies_discover_chunks <- function(path, mode) {
   })
 
   # check for dependencies in inline chunks as well
-  ideps <- renv_dependencies_discover_chunks_inline(path, contents)
+  ideps <- renv_dependencies_discover_chunks_inline(path, contents, patterns, ranges)
 
-  # if this is a .qmd, infer a dependency on rmarkdown if we have any R chunks
+  # if this is a .qmd, infer dependencies implied by the bound engine
   qdeps <- NULL
-  if (mode %in% "qmd") {
-    for (chunk in chunks) {
-      engine <- chunk$params[["engine"]]
-      if (is.character(engine) && tolower(engine) %in% c("r", "rscript")) {
-        qdeps <- renv_dependencies_list(path, "rmarkdown")
-        break
-      }
-    }
-  }
+  if (mode %in% "qmd")
+    qdeps <- renv_dependencies_discover_chunks_quarto(path, contents, chunks)
 
   # paste them all together
   deps <- bind(list(cdeps, ideps, qdeps))
@@ -1027,20 +1223,98 @@ renv_dependencies_discover_chunks <- function(path, mode) {
 
 }
 
-renv_dependencies_discover_chunks_inline <- function(path, contents) {
+renv_dependencies_discover_chunks_quarto <- function(path, contents, chunks) {
 
-  pasted <- paste(contents, collapse = "\n")
-  matches <- gregexpr("`r ([^`]+)`", pasted, perl = TRUE)
-  if (identical(c(matches[[1L]]), -1L))
-    return(list())
+  # collect the engines used by each chunk
+  engines <- map_chr(chunks, function(chunk) {
+    engine <- chunk$params[["engine"]]
+    if (pstring(engine)) tolower(engine) else ""
+  })
 
-  text <- unlist(regmatches(pasted, matches), use.names = FALSE, recursive = FALSE)
-  code <- substring(text, 4L, nchar(text) - 1L)
-  deps <- renv_dependencies_discover_r(path = path, text = code)
-  if (inherits(deps, "error"))
-    return(renv_dependencies_error(path, error = deps))
+  # only the knitr engine implies R package dependencies
+  if (!renv_dependencies_discover_chunks_quarto_knitr(contents, engines))
+    return(NULL)
 
-  deps
+  # Quarto's knitr engine renders documents via rmarkdown
+  packages <- "rmarkdown"
+
+  # knitr evaluates Python chunks via reticulate
+  if ("python" %in% engines)
+    packages <- c(packages, "reticulate")
+
+  renv_dependencies_list(path, packages)
+
+}
+
+# https://quarto.org/docs/computations/execution-options.html#engine-binding
+renv_dependencies_discover_chunks_quarto_knitr <- function(contents, engines) {
+
+  header <- renv_dependencies_discover_chunks_quarto_header(contents)
+
+  # a top-level 'knitr:' field binds the document to knitr, even when
+  # 'engine:' says otherwise (Quarto checks engines in order, knitr first)
+  if (any(grepl("^knitr\\s*:", header)))
+    return(TRUE)
+
+  # otherwise, an explicit 'engine:' declaration wins
+  line <- grep("^engine\\s*:", header, value = TRUE)
+  if (length(line)) {
+    engine <- sub("^engine\\s*:", "", line[[1L]])
+    engine <- sub("#.*$", "", engine)  # drop a trailing YAML comment
+    engine <- tolower(gsub("[\"'[:space:]]", "", engine))
+    if (nzchar(engine))
+      return(identical(engine, "knitr"))
+  }
+
+  # a top-level 'jupyter:' field binds the document to jupyter
+  if (any(grepl("^jupyter\\s*:", header)))
+    return(FALSE)
+
+  # with no explicit binding, any R chunk binds the document to knitr
+  "r" %in% engines
+
+}
+
+renv_dependencies_discover_chunks_quarto_header <- function(contents) {
+
+  # the YAML header (if any) must begin on the first line
+  fences <- grep("^\\s*---\\s*$", contents)
+  if (length(fences) < 2L || fences[[1L]] != 1L)
+    return(character())
+
+  contents[seq.int(2L, length.out = fences[[2L]] - 2L)]
+
+}
+
+renv_dependencies_discover_chunks_inline <- function(path, contents, patterns, ranges) {
+
+  # inline code within a comment is not used
+  comment <- patterns$inline.comment
+  if (!is.null(comment))
+    contents[grepl(comment, contents)] <- ""
+
+  # inline code is only recognized in the text between chunks; search each
+  # stretch of text separately, as inline code cannot span a chunk
+  chunks <- unlist(.mapply(seq.int, list(ranges$lhs, ranges$rhs), NULL))
+  prose <- !seq_along(contents) %in% chunks
+  regions <- split(contents[prose], cumsum(!prose)[prose])
+  text <- map_chr(regions, paste, collapse = "\n")
+
+  pattern <- patterns$inline.code
+  matches <- regmatches(text, gregexpr(pattern, text, perl = TRUE))
+  code <- sub(pattern, "\\1", unlist(matches, use.names = FALSE), perl = TRUE)
+
+  # handle each piece of code on its own, so that one which cannot be
+  # handled does not hide the dependencies of the others
+  bapply(code, function(text) {
+
+    deps <- catch(renv_dependencies_discover_r(path = path, text = text))
+    if (inherits(deps, "error"))
+      return(renv_dependencies_error(path, error = deps))
+
+    deps
+
+  })
 
 }
 
@@ -1158,52 +1432,10 @@ renv_dependencies_discover_r <- function(path  = NULL,
   if (!is.null(state))
     renv_scope_binding(state, "path", path)
 
-  methods <- c(
-    renv_dependencies_discover_r_methods,
-    renv_dependencies_discover_r_xfun,
-    renv_dependencies_discover_r_library_require,
-    renv_dependencies_discover_r_require_namespace,
-    renv_dependencies_discover_r_rlang,
-    renv_dependencies_discover_r_colon,
-    renv_dependencies_discover_r_citation,
-    renv_dependencies_discover_r_system_file,
-    renv_dependencies_discover_r_data,
-    renv_dependencies_discover_r_pacman,
-    renv_dependencies_discover_r_modules,
-    renv_dependencies_discover_r_import,
-    renv_dependencies_discover_r_use,
-    renv_dependencies_discover_r_targets,
-    renv_dependencies_discover_r_glue,
-    renv_dependencies_discover_r_ggplot2,
-    renv_dependencies_discover_r_parsnip,
-    renv_dependencies_discover_r_testthat,
-    renv_dependencies_discover_r_knitr,
-    renv_dependencies_discover_r_database
-  )
-
   envir <- envir %||% new.env(parent = emptyenv())
-  callback <- if (renv_ext_enabled()) {
-
-    function(node) {
-      node <- renv_call_normalize(node)
-      for (method in methods)
-        method(node, envir)
-      invisible(node)
-    }
-
-  } else {
-
-    function(node) {
-
-      node <- renv_call_normalize(node)
-      for (method in methods)
-        method(node, envir)
-
-      assign("object", node, envir = parent.frame())
-      invisible(node)
-
-    }
-
+  dispatch <- renv_dependencies_discover_r_dispatch()
+  callback <- function(node) {
+    renv_dependencies_discover_r_node(node, envir, dispatch)
   }
 
   renv_dependencies_recurse(expr, callback)
@@ -1216,11 +1448,127 @@ renv_dependencies_discover_r <- function(path  = NULL,
   # https://github.com/rstudio/renv/issues/2023
   if (is.character(text) || is.character(path)) {
     text <- text %||% readLines(path, n = 1L, warn = FALSE)
-    if (length(text) && grepl("^\\s*#'\\s*[-]{3}\\s*$", text[[1L]], perl = TRUE))
+    # Match bytes so comments in other encodings do not cause warnings.
+    pattern <- "^\\s*#'\\s*[-]{3}\\s*$"
+    if (length(text) && grepl(pattern, text[[1L]], perl = TRUE, useBytes = TRUE))
       packages <- union(c("knitr", "rmarkdown"), packages)
   }
 
   renv_dependencies_list(path, packages, dev = dev)
+}
+
+# the name of the function invoked by a call: 'foo' for 'foo()',
+# 'pkg::foo()', and 'x$foo()'; NULL if there's no such name
+renv_dependencies_discover_r_head <- function(node) {
+
+  if (!is.call(node))
+    return(NULL)
+
+  head <- node[[1L]]
+  if (is.symbol(head))
+    return(as.character(head))
+
+  if (is.call(head) && length(head) == 3L) {
+    op <- head[[1L]]
+    ok <- is.symbol(op) && (op == "::" || op == ":::" || op == "$")
+    # the member can be the empty symbol, as in `$`(x, )(), which can't be
+    # bound to a variable without erroring when it is next evaluated
+    if (ok && is.symbol(head[[3L]])) {
+      name <- as.character(head[[3L]])
+      if (nzchar(name))
+        return(name)
+    }
+  }
+
+  NULL
+
+}
+
+# returns the (possibly normalized) node, which is what gets recursed into
+renv_dependencies_discover_r_node <- function(node, envir, dispatch) {
+
+  name <- renv_dependencies_discover_r_head(node)
+  if (is.null(name))
+    return(invisible(node))
+
+  # rewrite magrittr pipes as regular calls, then dispatch on the new call
+  if (name == "%>%" || name == "%T>%" || name == "%<>%") {
+    node <- renv_call_normalize(node)
+    name <- renv_dependencies_discover_r_head(node)
+    if (is.null(name))
+      return(invisible(node))
+  }
+
+  for (method in dispatch[[name]])
+    method(node, envir)
+
+  invisible(node)
+
+}
+
+# maps function names to the discovery methods that handle calls to them, so
+# that each call is only checked by the methods that could match it. a method
+# must be registered for every function name it can match.
+renv_dependencies_discover_r_dispatch <- function() {
+
+  # the database can be configured, so rebuild if it has changed
+  db <- renv_dependencies_database()
+  cache <- the$dependencies_dispatch
+  if (!is.null(cache) && identical(cache$db, db))
+    return(cache$table)
+
+  testthat <- c(
+    "$",
+    "R6Class",
+    names(renv_dependencies_discover_r_testthat_implied()),
+    renv_dependencies_discover_r_testthat_runners()
+  )
+
+  # unnamed rules in a customized database can't match any call
+  database <- unlist(lapply(db, names))
+  database <- database[nzchar(database)]
+
+  entries <- list(
+    list(renv_dependencies_discover_r_methods,           c("setClass", "setGeneric")),
+    list(renv_dependencies_discover_r_xfun,              c("pkg_attach", "pkg_attach2")),
+    list(renv_dependencies_discover_r_library_require,   c("library", "require")),
+    list(renv_dependencies_discover_r_require_namespace, c("requireNamespace", "loadNamespace")),
+    list(renv_dependencies_discover_r_rlang,             c("check_installed", "is_installed")),
+    list(renv_dependencies_discover_r_colon,             c("::", ":::")),
+    list(renv_dependencies_discover_r_citation,          "citation"),
+    list(renv_dependencies_discover_r_system_file,       "system.file"),
+    list(renv_dependencies_discover_r_data,              "data"),
+    list(renv_dependencies_discover_r_pacman,            "p_load"),
+    list(renv_dependencies_discover_r_modules,           c("import", "module")),
+    list(renv_dependencies_discover_r_import,            c("from", "here", "into")),
+    list(renv_dependencies_discover_r_use,               "use"),
+    list(renv_dependencies_discover_r_source,            "source"),
+    list(renv_dependencies_discover_r_targets,           "tar_option_set"),
+    list(renv_dependencies_discover_r_glue,              "glue"),
+    list(renv_dependencies_discover_r_ggplot2,           "ggsave"),
+    list(renv_dependencies_discover_r_parsnip,           "set_engine"),
+    list(renv_dependencies_discover_r_testthat,          testthat),
+    list(renv_dependencies_discover_r_knitr,             "set"),
+    list(renv_dependencies_discover_r_database,          database)
+  )
+
+  table <- new.env(parent = emptyenv())
+  for (entry in entries)
+    for (name in unique(entry[[2L]]))
+      table[[name]] <- c(table[[name]], entry[[1L]])
+
+  the$dependencies_dispatch <- list(db = db, table = table)
+  table
+
+}
+
+# record packages named by the code being scanned; an empty name, as in
+# library(""), can't be bound in 'envir', and the error would lose every
+# dependency in the file
+renv_dependencies_discover_r_add <- function(envir, packages) {
+  for (package in packages)
+    if (!is.na(package) && nzchar(package))
+      envir[[package]] <- TRUE
 }
 
 renv_dependencies_discover_r_methods <- function(node, envir) {
@@ -1258,8 +1606,7 @@ renv_dependencies_discover_r_xfun <- function(node, envir) {
   if (empty(packages))
     return(FALSE)
 
-  for (package in packages)
-    envir[[package]] <- TRUE
+  renv_dependencies_discover_r_add(envir, packages)
 
   TRUE
 }
@@ -1279,7 +1626,7 @@ renv_dependencies_discover_r_library_require <- function(node, envir) {
   if (is.character(matched$package) &&
       length(matched$package) == 1)
   {
-    envir[[matched$package]] <- TRUE
+    renv_dependencies_discover_r_add(envir, matched$package)
     return(TRUE)
   }
 
@@ -1287,7 +1634,7 @@ renv_dependencies_discover_r_library_require <- function(node, envir) {
   if (is.symbol(matched$package) &&
       identical(matched$character.only %||% FALSE, FALSE))
   {
-    envir[[as.character(matched$package)]] <- TRUE
+    renv_dependencies_discover_r_add(envir, as.character(matched$package))
     return(TRUE)
   }
 
@@ -1308,7 +1655,7 @@ renv_dependencies_discover_r_require_namespace <- function(node, envir) {
 
   package <- matched$package
   if (is.character(package) && length(package) == 1) {
-    envir[[package]] <- TRUE
+    renv_dependencies_discover_r_add(envir, package)
     return(TRUE)
   }
 
@@ -1340,8 +1687,7 @@ renv_dependencies_discover_r_rlang <- function(node, envir) {
 
     # entries can include version requirements, e.g. "pkg (>= 1.0.0)"
     package <- sub("\\s*\\(.*", "", part)
-    if (nzchar(package))
-      envir[[package]] <- TRUE
+    renv_dependencies_discover_r_add(envir, package)
 
   }
 
@@ -1362,7 +1708,7 @@ renv_dependencies_discover_r_colon <- function(node, envir) {
   if (!is.character(package) || length(package) != 1L)
     return(FALSE)
 
-  envir[[package]] <- TRUE
+  renv_dependencies_discover_r_add(envir, package)
   TRUE
 
 }
@@ -1381,7 +1727,7 @@ renv_dependencies_discover_r_citation <- function(node, envir) {
   if (!is.character(package) || length(package) != 1L)
     return(FALSE)
 
-  envir[[package]] <- TRUE
+  renv_dependencies_discover_r_add(envir, package)
   TRUE
 
 }
@@ -1400,7 +1746,7 @@ renv_dependencies_discover_r_system_file <- function(node, envir) {
   if (!is.character(package) || length(package) != 1L)
     return(FALSE)
 
-  envir[[package]] <- TRUE
+  renv_dependencies_discover_r_add(envir, package)
   TRUE
 
 }
@@ -1419,7 +1765,7 @@ renv_dependencies_discover_r_data <- function(node, envir) {
   if (!is.character(package) || length(package) != 1L)
     return(FALSE)
 
-  envir[[package]] <- TRUE
+  renv_dependencies_discover_r_add(envir, package)
   TRUE
 
 }
@@ -1468,7 +1814,7 @@ renv_dependencies_discover_r_pacman <- function(node, envir) {
       next
 
     # add it
-    envir[[as.character(arg)]] <- TRUE
+    renv_dependencies_discover_r_add(envir, as.character(arg))
 
   }
 
@@ -1509,14 +1855,16 @@ renv_dependencies_discover_r_modules_impl <- function(node, envir) {
   if (inherits(matched, "error"))
     return(FALSE)
 
-  # extract character vector or symbol from `from`
+  # `from` names the package with a string or a symbol; anything else, such
+  # as a call, can't be read without evaluating it
   package <- matched[["from"]]
-  if (empty(package))
+  if (is.symbol(package))
+    package <- as.character(package)
+
+  if (!is.character(package) || length(package) != 1L)
     return(FALSE)
 
-  # package could be symbols or character so call as.character
-  # to be safe then mark packages as known
-  envir[[as.character(package)]] <- TRUE
+  renv_dependencies_discover_r_add(envir, package)
   TRUE
 
 }
@@ -1564,7 +1912,7 @@ renv_dependencies_discover_r_import <- function(node, envir) {
   if (grepl("\\.[rR]$", from, perl = TRUE))
     return(FALSE)
 
-  envir[[from]] <- TRUE
+  renv_dependencies_discover_r_add(envir, from)
   TRUE
 
 }
@@ -1585,10 +1933,8 @@ renv_dependencies_discover_r_use <- function(node, envir) {
   # `renv::use()`
   m <- renv_call_expect(node, "renv", "use")
   if (length(m)) {
-    pkgs <- setdiff(names(m), names(formals(renv::use)))
-    for (pkg in pkgs)
-      if (nzchar(pkg))
-        envir[[pkg]] <- TRUE
+    pkgs <- setdiff(names(m), names(formals(use)))
+    renv_dependencies_discover_r_add(envir, pkgs)
     return(TRUE)
   }
 
@@ -1622,16 +1968,20 @@ renv_dependencies_discover_r_use_base <- function(node, envir) {
     return(FALSE)
 
   # add to dependency set
-  envir[[package]] <- TRUE
+  renv_dependencies_discover_r_add(envir, package)
   TRUE
 
 }
 
 renv_dependencies_discover_r_use_box <- function(node, envir) {
 
-  # if the call uses /, it's a path, not a package
-  if (renv_call_matches(node, "/"))
+  # if the call uses /, it's the path to a module, not a package
+  if (renv_call_matches(node, "/")) {
+    module <- renv_dependencies_discover_r_use_box_module(node)
+    if (!is.null(module))
+      renv_dependencies_reference_push("box", module)
     return(FALSE)
+  }
 
   # if the node is just a symbol, then it's the name of a package
   # otherwise, if it's a call to `[`, the first argument is the package name
@@ -1644,11 +1994,80 @@ renv_dependencies_discover_r_use_box <- function(node, envir) {
     as.character(node[[2L]])
   }
 
-  # the names `.` and `..` are special place holders and don't refer to packages
-  if (is.null(name) || name == "." || name == "..")
+  if (is.null(name))
     return(FALSE)
 
-  envir[[name]] <- TRUE
+  # the names `.` and `..` don't refer to packages: they're the modules in the
+  # importing file's directory and in its parent, as in `box::use(mod = .)`
+  if (name == "." || name == "..") {
+    renv_dependencies_reference_push("box", name)
+    return(FALSE)
+  }
+
+  renv_dependencies_discover_r_add(envir, name)
+  TRUE
+
+}
+
+# the path of a box module as written in the import, such as 'a/b' for
+# `a/b[f]`; NULL if the import isn't made of names
+renv_dependencies_discover_r_use_box_module <- function(node) {
+
+  # an attach list, as in `a/b[f]`, belongs to the last part of the path
+  if (renv_call_matches(node, "[") && length(node) > 1L)
+    return(renv_dependencies_discover_r_use_box_module(node[[2L]]))
+
+  if (renv_call_matches(node, "/", nargs = 2L)) {
+    lhs <- renv_dependencies_discover_r_use_box_module(node[[2L]])
+    rhs <- renv_dependencies_discover_r_use_box_module(node[[3L]])
+    if (is.null(lhs) || is.null(rhs))
+      return(NULL)
+    return(paste(lhs, rhs, sep = "/"))
+  }
+
+  if (is.symbol(node) && !identical(node, quote(expr = )))
+    as.character(node)
+
+}
+
+renv_dependencies_discover_r_source <- function(node, envir) {
+
+  node <- renv_call_expect(node, "base", "source")
+  if (is.null(node))
+    return(FALSE)
+
+  matched <- catch(match.call(function(file, ...) NULL, node))
+  if (inherits(matched, "error"))
+    return(FALSE)
+
+  renv_dependencies_discover_r_source_file(matched[["file"]])
+
+}
+
+# 'file' is the argument given to source(): only a path written out as a
+# string can be followed, or one built from strings with here::here()
+renv_dependencies_discover_r_source_file <- function(file) {
+
+  type <- "source"
+
+  here <- if (is.call(file))
+    renv_call_expect(file, "here", "here")
+
+  if (!is.null(here)) {
+    type <- "here"
+    parts <- as.list(here)[-1L]
+    file <- if (length(parts) && all(map_lgl(parts, is.character)))
+      paste(unlist(parts), collapse = "/")
+  }
+
+  if (!is.character(file) || length(file) != 1L)
+    return(FALSE)
+
+  # a script read from a URL isn't a file that can be scanned
+  if (grepl("^[[:alpha:]][[:alnum:]+.-]*://", file))
+    return(FALSE)
+
+  renv_dependencies_reference_push(type, file)
   TRUE
 
 }
@@ -1661,21 +2080,34 @@ renv_dependencies_discover_r_targets <- function(node, envir) {
 
   envir[["targets"]] <- TRUE
 
-  packages <- tryCatch(
-    renv_dependencies_eval(node$packages),
-    error = identity
-  )
-
-  # TODO: evaluation can fail for a multitude of reasons;
-  # are any of these worth signalling to the user?
-  if (inherits(packages, "error"))
+  # an empty argument, as in `tar_option_set(packages = )`, can't be assigned
+  # to a variable and then read back
+  if (identical(node$packages, quote(expr = )))
     return(TRUE)
 
-  if (is.character(packages))
-    for (package in packages)
-      envir[[package]] <- TRUE
+  # read the names from the parsed call, rather than evaluating it, so that
+  # an element we can't resolve (a variable, a function call) only loses
+  # that element and not the whole list
+  packages <- renv_dependencies_eval_unqualify(node$packages, "c")
+  packages <- renv_dependencies_discover_r_targets_packages(packages)
+  for (package in packages)
+    envir[[package]] <- TRUE
 
   TRUE
+
+}
+
+renv_dependencies_discover_r_targets_packages <- function(node) {
+
+  if (is.character(node))
+    return(node[!is.na(node) & nzchar(node)])
+
+  if (!renv_call_matches(node, "c"))
+    return(character())
+
+  args <- as.list(node)[-1L]
+  packages <- map(args, renv_dependencies_discover_r_targets_packages)
+  unlist(packages, use.names = FALSE)
 
 }
 
@@ -1685,6 +2117,19 @@ renv_dependencies_discover_r_glue <- function(node, envir) {
   if (is.null(node))
     return(FALSE)
 
+  # the code within a string can only be found when the delimiters are known
+  open    <- node$.open    %||% "{"
+  close   <- node$.close   %||% "}"
+  comment <- node$.comment %||% "#"
+
+  known <-
+    pstring(open) && nzchar(open) &&
+    pstring(close) && nzchar(close) &&
+    pstring(comment)
+
+  if (!known)
+    return(TRUE)
+
   # analyze all unnamed strings in the call
   args <- as.list(node)[-1L]
   nm <- names(args) %||% rep.int("", length(args))
@@ -1692,7 +2137,7 @@ renv_dependencies_discover_r_glue <- function(node, envir) {
 
   # start iterating through the strings, looking for code chunks
   for (string in strings)
-    renv_dependencies_discover_r_glue_impl(string, node, envir)
+    renv_dependencies_discover_r_glue_impl(string, open, close, comment, envir)
 
   TRUE
 
@@ -1738,15 +2183,7 @@ renv_dependencies_discover_r_testthat <- function(node, envir) {
   }
 
   # check for usages of testthat functions requiring optional packages
-  implied <- list(
-    expect_known_hash = "digest",
-    expect_s7_class   = "S7",
-    expect_vector     = "vctrs",
-    run_cpp_tests     = "xml2",
-    skip_if_offline   = "curl",
-    snapshot_review   = c("shiny", "diffviewer")
-  )
-
+  implied <- renv_dependencies_discover_r_testthat_implied()
   call <- renv_call_expect(node, "testthat", names(implied))
   if (!is.null(call)) {
     packages <- implied[[as.character(call[[1L]])]]
@@ -1756,12 +2193,8 @@ renv_dependencies_discover_r_testthat <- function(node, envir) {
   }
 
   # check for calls to various test runners, which accept a reporter
-  node <- renv_call_expect(
-    node,
-    "testthat",
-    c("test_package", "test_dir", "test_file", "test_check", "test_local")
-  )
-
+  runners <- renv_dependencies_discover_r_testthat_runners()
+  node <- renv_call_expect(node, "testthat", runners)
   if (is.null(node))
     return(FALSE)
 
@@ -1786,6 +2219,21 @@ renv_dependencies_discover_r_testthat <- function(node, envir) {
 
 }
 
+renv_dependencies_discover_r_testthat_implied <- function() {
+  list(
+    expect_known_hash = "digest",
+    expect_s7_class   = "S7",
+    expect_vector     = "vctrs",
+    run_cpp_tests     = "xml2",
+    skip_if_offline   = "curl",
+    snapshot_review   = c("shiny", "diffviewer")
+  )
+}
+
+renv_dependencies_discover_r_testthat_runners <- function() {
+  c("test_package", "test_dir", "test_file", "test_check", "test_local")
+}
+
 renv_dependencies_discover_r_knitr <- function(node, envir) {
 
   matched <- is.call(node) && (
@@ -1807,128 +2255,135 @@ renv_dependencies_discover_r_knitr <- function(node, envir) {
 
 }
 
-renv_dependencies_discover_r_glue_impl <- function(string, node, envir) {
+# this follows the states of glue's own parser: quotes and comments only
+# exist within an expression, and hide any delimiters they contain
+renv_dependencies_discover_r_glue_impl <- function(string, open, close, comment, envir) {
 
-  # get open, close delimiters
-  ropen    <- charToRaw(node$.open    %||% "{")
-  rclose   <- charToRaw(node$.close   %||% "}")
-  rcomment <- charToRaw(node$.comment %||% "#")
+  ropen    <- charToRaw(open)
+  rclose   <- charToRaw(close)
+  rcomment <- charToRaw(comment)
 
   # constants
-  rcomment   <- charToRaw("#")
   rbackslash <- charToRaw("\\")
-  rquotes <- c(
-    charToRaw("'"),
-    charToRaw("\""),
-    charToRaw("`")
-  )
+  rnewline   <- charToRaw("\n")
+  rquotes    <- charToRaw("'\"`")
 
   # iterate through characters in string
-  raw <- c(charToRaw(string), as.raw(0L))
+  raw <- charToRaw(string)
   i <- 0L
   n <- length(raw)
-  quote <- raw()
 
-  # index for open delimiter match
-  index <- 0L
+  # the quote that opened the string we're in (if any),
+  # and whether we're in a comment
+  quote <- NULL
+  commented <- FALSE
+
+  # nesting level of open delimiters, and index of the outermost one
   count <- 0L
+  index <- 0L
 
   while (i < n) {
 
     # ensure we always advance index
     i <- i + 1L
 
-    # handle quoted states
-    if (length(quote)) {
+    # outside of an expression, only the delimiters are special
+    if (count == 0L) {
 
-      # skip escaped characters
-      if (raw[[i]] == rbackslash) {
-        i <- i + 1L
+      if (renv_dependencies_discover_r_glue_match(raw, i, ropen)) {
+
+        # check for duplicate (escape)
+        j <- i + length(ropen)
+        if (renv_dependencies_discover_r_glue_match(raw, j, ropen)) {
+          i <- j + length(ropen) - 1L
+          next
+        }
+
+        index <- i
+        count <- 1L
+        i <- j - 1L
         next
+
       }
 
-      # check for escape from quote
-      if (raw[[i]] == quote) {
-        quote <- raw()
-        next
-      }
+      # check for duplicate (escape)
+      j <- i + length(rclose)
+      escaped <-
+        renv_dependencies_discover_r_glue_match(raw, i, rclose) &&
+        renv_dependencies_discover_r_glue_match(raw, j, rclose)
+
+      if (escaped)
+        i <- j + length(rclose) - 1L
+
+      next
 
     }
 
-    # skip comments
-    if (raw[[i]] == rcomment) {
-      i <- grepRaw("(?:$|\n)", raw, i)
+    # skip over strings, minding escaped characters
+    if (!is.null(quote)) {
+
+      if (raw[[i]] == rbackslash)
+        i <- i + 1L
+      else if (raw[[i]] == quote)
+        quote <- NULL
+
+      next
+
+    }
+
+    # skip over comments
+    if (commented) {
+      commented <- raw[[i]] != rnewline
       next
     }
 
-    # skip escaped characters
-    if (raw[[i]] == rbackslash) {
-      i <- i + 1L
+    # check for nested open delimiter; there is no nesting
+    # when the same delimiter both opens and closes an expression
+    nested <-
+      !identical(ropen, rclose) &&
+      renv_dependencies_discover_r_glue_match(raw, i, ropen)
+
+    if (nested) {
+      count <- count + 1L
+      i <- i + length(ropen) - 1L
+      next
+    }
+
+    # check for close delimiter
+    if (renv_dependencies_discover_r_glue_match(raw, i, rclose)) {
+
+      count <- count - 1L
+
+      # parse dependencies within the code once the expression is closed
+      lhs <- index + length(ropen)
+      rhs <- i - 1L
+      if (count == 0L && lhs <= rhs) {
+        code <- rawToChar(raw[lhs:rhs])
+        renv_dependencies_discover_r(text = code, envir = envir)
+      }
+
+      i <- i + length(rclose) - 1L
+      next
+
+    }
+
+    # check for comments
+    if (renv_dependencies_discover_r_glue_match(raw, i, rcomment)) {
+      commented <- TRUE
       next
     }
 
     # check for quotes
-    idx <- match(raw[[i]], rquotes, nomatch = 0L)
-    if (idx > 0) {
-      quote <- rquotes[[idx]]
-      next
-    }
-
-    # check for open delimiter
-    if (i %in% grepRaw(ropen, raw, i, fixed = TRUE)) {
-
-      # check for duplicate (escape)
-      j <- i + length(ropen)
-      if (j %in% grepRaw(ropen, raw, j, fixed = TRUE)) {
-        i <- j + length(ropen) - 1L
-        next
-      }
-
-      # save index if we're starting a match
-      if (count == 0L) {
-        index <- i
-      }
-
-      # increment match count
-      count <- count + 1L
-      next
-
-    }
-
-    # check for close delimiter
-    if (i %in% grepRaw(rclose, raw, i, fixed = TRUE)) {
-
-      # check for duplicate (escape)
-      j <- i + length(rclose)
-      if (j %in% grepRaw(rclose, raw, j, fixed = TRUE)) {
-        i <- j + length(rclose) - 1L
-        next
-      }
-
-      if (count > 0L) {
-
-        # decrement count if we have a match
-        count <- count - 1L
-
-        # check for match and parse dependencies within
-        if (count == 0L) {
-
-          # extract inner code
-          lhs <- index + length(ropen)
-          rhs <- i - 1L
-          code <- rawToChar(raw[lhs:rhs])
-
-          # parse dependencies
-          renv_dependencies_discover_r(text = code, envir = envir)
-
-        }
-
-      }
-
-    }
+    if (raw[[i]] %in% rquotes)
+      quote <- raw[[i]]
 
   }
 
+}
+
+renv_dependencies_discover_r_glue_match <- function(raw, i, delimiter) {
+  j <- i + length(delimiter) - 1L
+  i <= j && j <= length(raw) && identical(raw[i:j], delimiter)
 }
 
 renv_dependencies_discover_r_parsnip <- function(node, envir) {
@@ -1964,8 +2419,7 @@ renv_dependencies_discover_r_parsnip <- function(node, envir) {
   if (is.null(packages))
     return(FALSE)
 
-  for (package in packages)
-    envir[[package]] <- TRUE
+  renv_dependencies_discover_r_add(envir, packages)
 
   # TODO: a number of model routines appear to depend on dials;
   # should we just assume it's required by default? or should
@@ -1979,8 +2433,7 @@ renv_dependencies_discover_r_database <- function(node, envir) {
   found <- FALSE
 
   matched <- function(requirements) {
-    for (requirement in requirements)
-      envir[[requirement]] <<- TRUE
+    renv_dependencies_discover_r_add(envir, requirements)
     found <<- TRUE
   }
 
@@ -2138,7 +2591,7 @@ renv_dependencies_state <- function(key = NULL) {
 }
 
 renv_dependencies_scope <- function(root = NULL, scope = parent.frame()) {
-  state <- env(root = root, scanned = env(), problems = stack())
+  state <- env(root = root, scanned = env(), problems = stack(), unfollowed = stack())
   the$dependencies_state <- state
   defer(the$dependencies_state <- NULL, scope = scope)
 }
@@ -2227,7 +2680,7 @@ renv_dependencies_eval <- function(expr) {
   syms <- c(
     "list", "c", "T", "F",
     "{", "(", "[", "[[",
-    "::", ":::", "$", "@",
+    "$", "@",
     ":",
     "+", "-", "*", "/",
     "<", ">", "<=", ">=", "==", "!=",
@@ -2238,28 +2691,52 @@ renv_dependencies_eval <- function(expr) {
   vals <- mget(syms, envir = baseenv())
   envir <- list2env(vals, parent = emptyenv())
 
+  expr <- renv_dependencies_eval_unqualify(expr, syms)
+
   # evaluate in that environment
   eval(expr, envir = envir)
 
 }
 
-renv_dependencies_recurse <- function(object, callback) {
+renv_dependencies_eval_unqualify <- function(expr, syms) {
 
-  if (is.call(object))
-    callback(object)
+  if (renv_call_matches(expr, names = c("::", ":::"), nargs = 2L)) {
+    pkg <- expr[[2L]]
+    name <- expr[[3L]]
+    ok <-
+      (is.symbol(pkg) || is.character(pkg)) &&
+      (is.symbol(name) || is.character(name)) &&
+      identical(as.character(pkg), "base") &&
+      as.character(name) %in% syms
+    if (ok)
+      return(as.symbol(name))
+  }
 
-  if (is.recursive(object))
-    for (i in seq_along(object))
-      if (is.call(object[[i]]))
-        renv_dependencies_recurse_impl(object[[i]], callback)
+  if (is.call(expr))
+    for (i in seq_along(expr))
+      if (is.call(expr[[i]]))
+        expr[[i]] <- renv_dependencies_eval_unqualify(expr[[i]], syms)
+
+  expr
 
 }
 
-renv_dependencies_recurse_impl <- function(object, callback) {
-  callback(object)
-  for (i in seq_along(object))
-    if (is.call(object[[i]]))
-      renv_dependencies_recurse_impl(object[[i]], callback)
+# used when the compiled extensions are unavailable; as with those, if the
+# callback returns a call, that call is recursed into in place of the original
+renv_dependencies_recurse <- function(object, callback) {
+
+  if (is.call(object)) {
+    result <- callback(object)
+    if (is.call(result))
+      object <- result
+  }
+
+  # pairlists hold function formals, whose defaults can use packages
+  if (is.recursive(object))
+    for (i in seq_along(object))
+      if (is.call(object[[i]]) || is.pairlist(object[[i]]))
+        renv_dependencies_recurse(object[[i]], callback)
+
 }
 
 renv_dependencies_fields <- function(fields = NULL, project = NULL) {

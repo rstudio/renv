@@ -21,12 +21,13 @@ test_that("an existing lockfile can be updated", {
   expect_equal(records$bread$Version, "0.1.0")
   expect_equal(records$toast$Version, "1.0.0")
 
-  # use short-hand
-  lockfile <- record("toast@1.0.1", lockfile = lockfile)
+  # use short-hand; these versions aren't available from the repository,
+  # so their records can't be enriched
+  lockfile <- record("toast@1.0.1", lockfile = lockfile, enrich = FALSE)
   records <- renv_lockfile_records(lockfile)
   expect_equal(records$toast$Version, "1.0.1")
 
-  lockfile <- record(list(toast = "1.0.2"), lockfile = lockfile)
+  lockfile <- record(list(toast = "1.0.2"), lockfile = lockfile, enrich = FALSE)
   records <- renv_lockfile_records(lockfile)
   expect_equal(records$toast$Version, "1.0.2")
 
@@ -172,12 +173,57 @@ test_that("record() stores Repository as the named form, not the URL", {
   # spurious repo mismatch against an installed library.
   renv_tests_scope("egg")
   init()
-  record("egg@2.0.0")
+  record("egg@1.0.0")
 
   lockfile <- renv_lockfile_read("renv.lock")
   egg <- renv_lockfile_records(lockfile)$egg
 
   expect_identical(egg$Repository, "CRAN")
   expect_null(egg$Name)
+
+})
+
+test_that("record() records the dependencies of a package given by URL", {
+
+  renv_tests_scope()
+  init()
+
+  # breakfast depends on oatmeal and toast
+  repos <- getOption("repos")[["CRAN"]]
+  url <- file.path(repos, "src/contrib/breakfast_1.0.0.tar.gz")
+  record(url)
+
+  lockfile <- renv_lockfile_read("renv.lock")
+  breakfast <- renv_lockfile_records(lockfile)$breakfast
+
+  expect_identical(breakfast$Source, "URL")
+  expect_identical(breakfast$RemoteUrl, url)
+  expect_identical(breakfast$Depends, list("oatmeal", "toast (>= 1.0.0)"))
+
+  # where the archive was downloaded to on this machine is not recorded
+  expect_null(breakfast$Path)
+
+})
+
+test_that("record() does not record where the archive for a URL was downloaded", {
+
+  renv_tests_scope()
+  init()
+
+  repos <- getOption("repos")[["CRAN"]]
+  url <- file.path(repos, "src/contrib/oatmeal_1.0.0.tar.gz")
+
+  for (enrich in c(TRUE, FALSE)) {
+
+    record(url, enrich = enrich)
+
+    lockfile <- renv_lockfile_read("renv.lock")
+    oatmeal <- renv_lockfile_records(lockfile)$oatmeal
+
+    expect_identical(oatmeal$Source, "URL")
+    expect_identical(oatmeal$RemoteUrl, url)
+    expect_null(oatmeal$Path)
+
+  }
 
 })

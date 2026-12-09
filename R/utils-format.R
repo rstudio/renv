@@ -7,14 +7,31 @@ warningf <- function(fmt = "", ..., call. = FALSE, immediate. = FALSE) {
   warning(sprintf(fmt, ...), call. = call., immediate. = immediate.)
 }
 
+# output that is turned off goes to the debug log, so that it can still be
+# read when it's needed: renv's tests run with output off, and the reason an
+# install failed (for example) is only ever printed
 printf <- function(fmt = "", ..., file = stdout(), sep = "") {
-  if (!is.null(fmt) && renv_verbose())
-    cat(sprintf(fmt, ...), file = file, sep = sep)
+
+  if (is.null(fmt))
+    return(invisible())
+
+  if (!renv_verbose())
+    return(invisible(dlog("output", fmt, ...)))
+
+  cat(sprintf(fmt, ...), file = file, sep = sep)
+
 }
 
 writef <- function(fmt = "", ..., con = stdout()) {
-  if (!is.null(fmt) && renv_verbose())
-    writeLines(sprintf(fmt, ...), con = con)
+
+  if (is.null(fmt))
+    return(invisible())
+
+  if (!renv_verbose())
+    return(invisible(dlog("output", fmt, ...)))
+
+  writeLines(sprintf(fmt, ...), con = con)
+
 }
 
 fyi <- function(fmt = NULL, ...) {

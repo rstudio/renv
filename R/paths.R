@@ -78,6 +78,34 @@ renv_paths_lockfile <- function(project = NULL) {
 
 }
 
+# the path to a file that lives in the project directory by default, and
+# that the RENV_PATHS_<NAME> environment variable can place elsewhere;
+# the variable is read the way RENV_PATHS_LOCKFILE is in renv_paths_lockfile()
+renv_paths_project_file <- function(name, default, project = NULL) {
+
+  override <- renv_paths_override(name) %||% ""
+  if (!nzchar(override))
+    return(file.path(renv_project_resolve(project), default))
+
+  last <- substr(override, nchar(override), nchar(override))
+  if (last %in% c("/", "\\"))
+    override <- paste0(override, default)
+
+  if (renv_path_absolute(override))
+    return(override)
+
+  file.path(renv_project_resolve(project), override)
+
+}
+
+renv_paths_pip_requirements <- function(project = NULL) {
+  renv_paths_project_file("pip_requirements", "requirements.txt", project)
+}
+
+renv_paths_conda_export <- function(project = NULL) {
+  renv_paths_project_file("conda_export", "environment.yml", project)
+}
+
 renv_paths_settings <- function(project = NULL) {
   renv_paths_renv("settings.json", project = project)
 }
@@ -281,6 +309,8 @@ renv_paths_root_default_tempdir <- function() {
 #' \code{RENV_PATHS_LIBRARY_STAGING} \tab The parent path used for staged package installs. \cr
 #' \code{RENV_PATHS_SANDBOX}         \tab The path to the sandboxed \R system library. \cr
 #' \code{RENV_PATHS_LOCKFILE}        \tab The path to the [lockfile]. \cr
+#' \code{RENV_PATHS_PIP_REQUIREMENTS} \tab The path to the `requirements.txt` file recording the Python packages in a virtual environment. \cr
+#' \code{RENV_PATHS_CONDA_EXPORT}    \tab The path to the `environment.yml` file recording the Python packages in a Conda environment. \cr
 #' \code{RENV_PATHS_CELLAR}          \tab The path to the cellar, containing local package binaries and sources. \cr
 #' \code{RENV_PATHS_SOURCE}          \tab The path containing downloaded package sources. \cr
 #' \code{RENV_PATHS_BINARY}          \tab The path containing downloaded package binaries. \cr
@@ -296,6 +326,27 @@ renv_paths_root_default_tempdir <- function() {
 #' set in: a project-local `.Renviron`, the user-level `.Renviron`, or a
 #' site-wide file at `file.path(R.home("etc"), "Renviron.site")`. See
 #' [Startup] for more details).
+#'
+#' The variables that set the location of the project library, such as
+#' `RENV_PATHS_LIBRARY` and `RENV_PATHS_LIBRARY_ROOT`, must be set before the
+#' project is loaded, which normally happens when \R starts. renv chooses the
+#' project library at that point, and changing these variables later in the
+#' session does not change the library that packages are installed into, which
+#' is the first entry of `.libPaths()`. `renv::paths$library()`, and functions
+#' that use it such as `renv::status()`, would then refer to a different path.
+#'
+#' `RENV_PATHS_LOCKFILE`, `RENV_PATHS_PIP_REQUIREMENTS` and
+#' `RENV_PATHS_CONDA_EXPORT` each name a file. A relative path is resolved from
+#' the project directory, and a path ending with a slash names a directory, in
+#' which the file keeps its usual name. For example, with
+#' `RENV_PATHS_PIP_REQUIREMENTS = "env/"`, renv uses `env/requirements.txt`
+#' within the project. These variables need to be set the same way wherever the
+#' project is restored.
+#'
+#' Staged package installations use a temporary directory within the project
+#' library root by default. When installing into a different library, or without
+#' an active project, staging takes place within the destination library instead.
+#' Set `RENV_PATHS_LIBRARY_STAGING` to override the staging location.
 #'
 #' Note that renv will append platform-specific and version-specific entries
 #' to the set paths as appropriate. For example, if you have set:
@@ -358,15 +409,20 @@ renv_paths_root_default_tempdir <- function() {
 #' the folder as specified by the `RENV_PATHS_CELLAR` environment variable. The
 #' package sources should be placed in a file at one of these locations:
 #'
-#' - `${RENV_PATHS_CELLAR}/<package>_<version>.<ext>`
-#' - `${RENV_PATHS_CELLAR}/<package>/<package>_<version>.<ext>`
-#' - `<project>/renv/cellar/<package>_<version>.<ext>`
-#' - `<project>/renv/cellar/<package>/<package>_<version>.<ext>`
+#' - `${RENV_PATHS_CELLAR}/<package>_<version>[_R_<build>].<ext>`
+#' - `${RENV_PATHS_CELLAR}/<package>/<package>_<version>[_R_<build>].<ext>`
+#' - `<project>/renv/cellar/<package>_<version>[_R_<build>].<ext>`
+#' - `<project>/renv/cellar/<package>/<package>_<version>[_R_<build>].<ext>`
 #'
-#' where `.<ext>` is `.tar.gz` for source packages, or `.tgz` for binaries on
-#' macOS and `.zip` for binaries on Windows. During `restore()`, renv will
-#' search the cellar for a compatible package, and prefer installation with
-#' that copy of the package if appropriate.
+#' where `.<ext>` is `.tar.gz` for source packages, `.tgz` for binaries on
+#' macOS, `.zip` for binaries on Windows, or any of `.tar.gz`, `.tar.bz2`,
+#' `.tar.xz` and `.tar.zst` for binaries built for one of the custom binary
+#' package types introduced with R 4.6.0. For such binaries, `R CMD INSTALL
+#' --build` embeds a build designation into the file name, as in
+#' `pkg_1.0_R_macos-arm64.tar.xz`; renv only uses binaries whose designation
+#' matches the running build of R. During `restore()`, renv will search the
+#' cellar for a compatible package, and prefer installation with that copy of
+#' the package if appropriate.
 #'
 #' # Older versions
 #'

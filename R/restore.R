@@ -45,15 +45,19 @@ the$restore_state <- NULL
 #' @param exclude A subset of packages to be excluded during restore. This can
 #'  be useful for when you'd like to restore all but a subset of packages from
 #'  a lockfile. Note that if you attempt to exclude a package which is required
-#'  as the recursive dependency of another package, your request will be
-#'  ignored.
+#'  as the recursive dependency of another package being restored, your
+#'  request will be ignored.
 #'
 #' @param strict Boolean; when `TRUE`, packages whose lockfile records contain
-#'   a repository URL in the `Repository` field will only be retrieved from
-#'   that exact repository. If the recorded repository is unavailable, the
-#'   restore will fail rather than falling back to other configured
-#'   repositories. This can be useful when you need to ensure that packages
-#'   are installed from a specific source (e.g. an internal package repository).
+#'   a repository URL in the `Repository` field are only retrieved from that
+#'   repository. If it is unavailable, or does not have the package, the
+#'   restore fails rather than falling back to other configured repositories,
+#'   to Posit Package Manager, or to the package's sources on a Git host. When
+#'   another version of such a package is installed (see `retry`), that version
+#'   also comes from the recorded repository. A matching copy of the package in
+#'   the package cache or the package cellar is still used. This option has no
+#'   effect when pak is used to install packages (the `pak.enabled`
+#'   configuration option).
 #'
 #' @param retry Whether to retry packages that fail to install by attempting to
 #'   install the latest available versions instead. This is helpful when
@@ -124,6 +128,12 @@ restore <- function(project = NULL,
   # repair potential issues in the lockfile
   lockfile <- renv_lockfile_repair(lockfile)
 
+  # the package versions in the lockfile were chosen for the version of R
+  # recorded there, and may not install with another one; say so before
+  # the first prompt, while the user can still switch (#2087)
+  fmt <- "- The lockfile was generated with R %s, but you're using R %s."
+  renv_restore_report_version(lockfile, fmt)
+
   # check for system requirements from these packages
   if (config$sysreqs.check(default = renv_platform_linux())) {
     records <- renv_lockfile_records(lockfile)
@@ -131,8 +141,14 @@ restore <- function(project = NULL,
     renv_sysreqs_check(sysreqs, prompt = prompt)
   }
 
+  # a lockfile written by an older version of renv can name a binary
+  # repository for the platform it was created on; use its source repository
+  lockrepos <- lockfile$R$Repositories
+  if (renv_ppm_enabled())
+    lockrepos <- map(lockrepos, renv_ppm_normalize)
+
   # override repositories if requested
-  repos <- repos %||% config$repos.override() %||% lockfile$R$Repositories
+  repos <- repos %||% config$repos.override() %||% lockrepos
 
   # transform PPM repositories if appropriate
   if (renv_ppm_enabled())
@@ -144,7 +160,7 @@ restore <- function(project = NULL,
   # if users have requested the use of pak, delegate there
   if (config$pak.enabled() && !recursing()) {
 
-    renv_pak_init()
+    renv_pak_init(lockfile = lockfile, project = project)
 
     # pak doesn't handle package removals, so when clean = TRUE we drop
     # unused packages from the project library ourselves before delegating
@@ -156,6 +172,7 @@ restore <- function(project = NULL,
       lockfile = lockfile,
       packages = packages,
       exclude  = exclude,
+      rebuild  = rebuild,
       prompt   = prompt,
       project  = project
     )
@@ -164,10 +181,13 @@ restore <- function(project = NULL,
 
   }
 
+  # share clones of git remotes across the steps of this restore
+  renv_scope_git_clones()
+
   # set up Bioconductor version + repositories
   biocversion <- getOption("renv.bioconductor.version") %||% lockfile$Bioconductor$Version
   if (!is.null(biocversion)) {
-    renv_bioconductor_init(library = library)
+    renv_bioconductor_init(library = library, lockfile = lockfile)
     biocversion <- package_version(biocversion)
     renv_scope_options(renv.bioconductor.version = biocversion)
   }
@@ -195,6 +215,20 @@ restore <- function(project = NULL,
   ignored <- renv_project_ignored_packages(project = project)
   diff <- diff[renv_vector_diff(names(diff), ignored)]
 
+  # don't try to install packages built for a different operating system
+  # (e.g. a Windows-only package recorded in a lockfile restored on Linux);
+  # these are skipped rather than treated as failures (#2380)
+  lockrecords <- renv_lockfile_records(lockfile)
+  incompatible <- map_lgl(names(diff), function(package) {
+    renv_record_ostype_incompatible(lockrecords[[package]])
+  })
+  skipped <- intersect(packages, names(diff)[incompatible])
+  if (length(skipped)) {
+    fmt <- "- Skipping %s: built for a different operating system."
+    writef(fmt, paste(shQuote(skipped), collapse = ", "))
+  }
+  diff <- diff[!incompatible]
+
   # only take action with requested packages; if a subset of packages was
   # explicitly requested, include their recursive lockfile dependencies as well
   requested <- packages
@@ -204,8 +238,14 @@ restore <- function(project = NULL,
   } else {
     setdiff(requested, exclude)
   }
+
+  # the graph resolved here is the one that gets installed, so it's resolved
+  # as the graph of a restore of the whole lockfile is: from the normalized
+  # records, and with the strict setting in effect. the full restore state
+  # is set up below, once the packages to restore are known
   if (length(packages) && !is.null(requested)) {
-    records <- renv_lockfile_records(lockfile)
+    records <- renv_lockfile_records(renv_restore_normalize(lockfile))
+    renv_scope_restore(project = project, records = records, strict = strict)
     descriptions <- renv_graph_init(packages, records = records, project = project)
     packages <- setdiff(names(descriptions), exclude)
   }
@@ -221,6 +261,18 @@ restore <- function(project = NULL,
   current  <- renv_restore_normalize(current)
   lockfile <- renv_restore_normalize(lockfile)
 
+  # the restore state carries the rebuild and strict settings, which the
+  # preflight checks below consult as well; the dependency graph resolves
+  # dependencies below, so legacy retrieval must not crawl them again
+  renv_scope_restore(
+    project   = project,
+    library   = renv_libpaths_active(),
+    records   = renv_lockfile_records(lockfile),
+    packages  = names(diff),
+    rebuild   = rebuild,
+    strict    = strict,
+    recursive = FALSE
+  )
 
   # TODO: should we avoid double-prompting here?
   # we prompt once here for the preflight check, and then again below based
@@ -234,22 +286,13 @@ restore <- function(project = NULL,
   }
 
   # perform the restore
-  records <- renv_restore_run_actions(project, diff, current, lockfile, rebuild, strict, descriptions, retry)
+  records <- renv_restore_run_actions(project, diff, current, lockfile, descriptions, retry)
   renv_restore_successful(records, prompt, project)
 }
 
-renv_restore_run_actions <- function(project, actions, current, lockfile, rebuild, strict = FALSE, descriptions = NULL, retry = NULL) {
+renv_restore_run_actions <- function(project, actions, current, lockfile, descriptions = NULL, retry = NULL) {
 
-  packages <- names(actions)
-
-  renv_scope_restore(
-    project  = project,
-    library  = renv_libpaths_active(),
-    records  = renv_lockfile_records(lockfile),
-    packages = packages,
-    rebuild  = rebuild,
-    strict   = strict
-  )
+  lockrecords <- renv_lockfile_records(lockfile)
 
   # first, handle package removals
   removes <- actions[actions == "remove"]
@@ -262,20 +305,39 @@ renv_restore_run_actions <- function(project, actions, current, lockfile, rebuil
   packages <- names(installs)
 
   # resolve dependency graph using lockfile records as lookup table
-  lockrecords <- renv_lockfile_records(lockfile)
   descriptions <- descriptions %||%
     renv_graph_init(packages, records = lockrecords, project = project)
 
   # download + install in parallel dependency waves
   records <- renv_graph_install(descriptions)
 
-  # check for failed packages; offer to retry with latest versions
-  failed <- setdiff(packages, names(records))
+  # check for failed packages; offer to retry with latest versions. packages
+  # discarded by a transactional rollback didn't fail themselves, but need
+  # to be re-installed at their lockfile versions alongside the retried
+  # packages (#2380)
+  failed <- renv_graph_install_failed(records, packages)
   if (length(failed)) {
-    recovered <- renv_restore_recover(failed, project, retry)
-    if (length(recovered)) {
-      records <- c(records, recovered)
-      failed <- setdiff(packages, names(records))
+
+    # repeat the note printed when the restore began: by now it sits above
+    # the installation output, far from the errors it may explain (#2087)
+    fmt <- "- The lockfile was generated with R %s, but you're using R %s; this may be why packages failed to install."
+    renv_restore_report_version(lockfile, fmt)
+
+    rolledback <- attr(records, "rolledback", exact = TRUE)
+    retrying <- c(failed, rolledback)
+
+    # dependencies outside the requested set that failed (e.g. an excluded
+    # package) must also be retried at their latest versions, or the retry
+    # fails the same way the first pass did
+    latest <- union(failed, attr(records, "failed", exact = TRUE))
+
+    # packages blocked by a failed dependency were never attempted at their
+    # lockfile versions, so those versions are what the retry installs (#2452)
+    latest <- setdiff(latest, attr(records, "blocked", exact = TRUE))
+    recovered <- renv_restore_recover(latest, project, retry, retrying, lockrecords)
+    if (!is.null(recovered)) {
+      records <- c(records[setdiff(names(records), names(recovered))], recovered)
+      failed <- renv_graph_install_failed(recovered, retrying)
     }
   }
 
@@ -306,7 +368,12 @@ renv_restore_run_actions <- function(project, actions, current, lockfile, rebuil
 
 }
 
-renv_restore_recover <- function(failed, project, retry = NULL) {
+renv_restore_recover <- function(failed,
+                                 project,
+                                 retry = NULL,
+                                 packages = failed,
+                                 records = list())
+{
 
   # when 'retry' is unset, prompt the user (interactive sessions only);
   # otherwise, honor the caller's explicit request
@@ -324,15 +391,28 @@ renv_restore_recover <- function(failed, project, retry = NULL) {
 
   writef("")
 
-  # narrow state$packages to just the failed packages so that
-  # already-installed dependencies are not needlessly re-installed
+  # narrow state$packages to the packages being retried, so that
+  # already-installed dependencies are not needlessly re-installed.
+  # 'packages' also includes packages discarded by a transactional
+  # rollback of the first pass; these need to land together with the
+  # failed packages, and are cheap to re-install as the first pass
+  # populated the cache
+  # https://github.com/rstudio/renv/issues/2380
   state <- renv_restore_state()
   old <- state$packages
-  state$packages <- failed
+  state$packages <- packages
   defer(state$packages <- old)
 
-  # resolve latest versions (no lockfile records = latest from repos)
-  descriptions <- catch(renv_graph_init(failed, project = project))
+  # failed packages resolve to the latest available version (no lockfile
+  # record = latest from repos); everything else keeps its lockfile record.
+  # a strict record is replaced by one that names only its repository: the
+  # latest version of such a package is the latest one in that repository
+  for (package in intersect(failed, names(records))) {
+    strict <- renv_restore_strict_repository(records[[package]])
+    records[[package]] <- if (!is.null(strict))
+      list(Package = package, Source = "Repository", Repository = strict)
+  }
+  descriptions <- catch(renv_graph_init(packages, records = records, project = project))
   if (inherits(descriptions, "error"))
     return(NULL)
 
@@ -340,9 +420,66 @@ renv_restore_recover <- function(failed, project, retry = NULL) {
 
 }
 
+renv_restore_report_version <- function(lockfile, fmt) {
+
+  # compare major and minor versions only, as load() and status() do
+  version <- lockfile$R$Version
+  if (is.null(version) || renv_version_eq(version, getRversion(), n = 2L))
+    return(invisible(FALSE))
+
+  writef(fmt, version, getRversion())
+  invisible(TRUE)
+
+}
+
 renv_restore_state <- function(key = NULL) {
   state <- the$restore_state
   if (is.null(key)) state else state[[key]]
+}
+
+# the repository a package must be retrieved from, or NULL when any will do.
+# with restore(strict = TRUE), a lockfile record that has a URL in its
+# 'Repository' field is only retrieved from that repository: other
+# repositories, P3M and the hosts a package's sources can be fetched from
+# are all left out, both when choosing a version and when downloading it.
+# the package cache and the cellar are still used.
+#
+# 'record' may be a description resolved by renv_graph_resolve(). the record
+# it was resolved from then decides, as a description's 'Repository' is
+# whatever the source that described the package put there
+renv_restore_strict_repository <- function(record) {
+
+  strict <- renv_restore_state(key = "strict") %||% FALSE
+  if (!strict)
+    return(NULL)
+
+  record <- attr(record, "record", exact = TRUE) %||% record
+  repository <- record[["Repository"]]
+  if (is.character(repository) && grepl("://", repository, fixed = TRUE))
+    renv_repos_baseurl(repository)
+
+}
+
+# the newest version of a package, to replace the version in 'record'. for a
+# strict record, that's the newest version in the repository it names or in
+# the cellar. the record returned names that repository in either case, so
+# that it stays strict: other repositories may have that version too
+renv_restore_strict_latest <- function(package, record) {
+
+  strict <- renv_restore_strict_repository(record)
+
+  latest <- renv_available_packages_latest(
+    package = package,
+    repos   = strict,
+    crandb  = is.null(strict),
+    p3m     = is.null(strict)
+  )
+
+  if (!is.null(strict))
+    latest[["Repository"]] <- strict
+
+  latest
+
 }
 
 renv_restore_begin <- function(project = NULL,
@@ -460,7 +597,12 @@ renv_restore_remove <- function(project, package, lockfile) {
 renv_restore_preflight <- function(project, libpaths, actions, current, lockfile) {
   records <- renv_lockfile_records(lockfile)
   matching <- keep(records, names(actions))
-  renv_install_preflight(project, libpaths, matching)
+
+  all(
+    renv_install_preflight(project, libpaths, matching),
+    renv_install_preflight_binaries(matching, project)
+  )
+
 }
 
 renv_restore_find <- function(package, record) {

@@ -347,9 +347,19 @@ renv_init_repos <- function(repos = getOption("repos")) {
     RStudio = TRUE
   )
 
+  # Positron puts its attribute on any CRAN repository it sets, including
+  # one the user chose in its settings, so the URL has to match as well
+  #
+  # https://github.com/rstudio/renv/issues/1963
+  positron <- structure(
+    list(CRAN = "https://cran.rstudio.com/"),
+    IDE = TRUE
+  )
+
   isdefault <-
     identical(repos, list(CRAN = "@CRAN@")) ||
-    identical(repos, rstudio)
+    identical(repos, rstudio) ||
+    identical(repos, positron)
 
   if (isdefault) {
     repos[["CRAN"]] <- config$ppm.url()

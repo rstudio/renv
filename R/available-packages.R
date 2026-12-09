@@ -1,5 +1,8 @@
 the$rejected_packages <- new.env(parent = emptyenv())
 
+# set once a request to crandb fails without crandb having answered
+the$crandb_unreachable <- FALSE
+
 # tools for querying information about packages available on CRAN.
 # note that this does _not_ merge package entries from multiple repositories;
 # rather, a list of databases is returned (one for each repository)
@@ -97,6 +100,11 @@ renv_available_packages_query <- function(type, repos, quiet = FALSE) {
   })
 
   bulletin(header, msgs)
+
+  # signal that this is a partial result, so it isn't cached in the index --
+  # failed repositories should be re-queried on the next call (#2350)
+  renv_condition_signal("renv.index.skip", errors)
+
   filter(dbs, Negate(is.null))
 
 }
@@ -389,76 +397,73 @@ renv_available_packages_latest_repos_impl <- function(package, type, repos) {
 
 renv_available_packages_latest <- function(package,
                                            type = NULL,
-                                           repos = NULL)
+                                           repos = NULL,
+                                           crandb = TRUE,
+                                           p3m = TRUE)
 {
+  # the sources consulted for this lookup, in strict precedence order: the
+  # first one to name a version wins, and the configured repositories always
+  # get the first word.
+  #
+  # the repositories determine what can actually be installed, and
+  # available_packages() already drops versions whose R requirement the current
+  # session can't satisfy -- so the later sources exist to name a compatible
+  # version when the repositories have none. those sources are not restricted
+  # to the configured repositories, so when one names a newer version than the
+  # repositories carry, that version generally isn't installable from them:
+  # acting on it yields a failed download, an archive fallback that fails for
+  # packages still live on CRAN (#1735), or a source build where the
+  # repositories had a binary all along (#2345)
+  #
+  # P3M comes next: when the repositories have no candidate, prefer a concrete
+  # historical binary over the version hint from crandb or a source archive.
+  # the repositories still get the first word, so P3M cannot override a version
+  # selected by a configured repository (#1901)
+  #
+  # crandb differs from the other sources: it only names a version, without
+  # saying where that version can be installed from, and it knows nothing of
+  # the repositories being asked about. that is useful when looking for a
+  # version to install, but not when asking whether those repositories provide
+  # a package; callers asking the latter must pass 'crandb = FALSE'
+  #
+  # P3M is not one of the repositories being asked about either. callers that
+  # may only use those repositories must pass 'p3m = FALSE'
   methods <- list(
     renv_available_packages_latest_repos,
-    renv_available_packages_latest_crandb,
+    if (p3m && renv_p3m_enabled(type))
+      renv_available_packages_latest_p3m,
+    if (crandb)
+      renv_available_packages_latest_crandb,
     if (getOption("renv.install.allowArchivedPackages", default = FALSE))
-      renv_available_packages_latest_archive,
-    if (renv_p3m_enabled())
-      renv_available_packages_latest_p3m
+      renv_available_packages_latest_archive
   )
 
   errors <- stack()
 
-  entries <- lapply(methods, function(method) {
+  for (method in methods) {
 
     if (is.null(method))
-      return(NULL)
+      next
 
     entry <- catch(method(package, type, repos))
     if (inherits(entry, "error")) {
       errors$push(entry)
-      return(NULL)
+      next
     }
 
-    entry
-
-  })
-
-  # if both entries are null, error
-  if (all(map_lgl(entries, is.null))) {
-    map(errors$data(), warning)
-    entry <- the$rejected_packages[[package]]
     if (!is.null(entry))
-      stopf("package '%s' is not available\n- %s", package, entry$reason)
-    stopf("package '%s' is not available", package)
-  } else if (is.null(entries[[2L]])) {
-    return(entries[[1L]])
-  } else if (is.null(entries[[1L]])) {
-    return(entries[[2L]])
+      return(entry)
+
   }
 
-  # extract both entries
-  lhs <- entries[[1L]]
-  rhs <- entries[[2L]]
+  # nothing named a version; report whatever went wrong along the way
+  map(errors$data(), warning)
 
-  # extract versions
-  lhsv <- package_version(lhs$Version %||% "0.0")
-  rhsv <- package_version(rhs$Version %||% "0.0")
+  entry <- the$rejected_packages[[package]]
+  if (!is.null(entry))
+    stopf("package '%s' is not available\n- %s", package, entry$reason)
 
-  # if the versions don't match, take the newest one
-  if (lhsv > rhsv)
-    return(lhs)
-  else if (rhsv > lhsv)
-    return(rhs)
-
-  # otherwise, if we have a binary from the active package repositories,
-  # use those; otherwise, use the mran binary
-  if (identical(lhsv, rhsv)) {
-    if (identical(attr(lhs, "type", exact = TRUE), "binary"))
-      return(lhs)
-    # when rhs is from crandb it has no URL; prefer lhs to avoid archive
-    # fallback which fails for packages still live on CRAN (#1735)
-    # renv_record_tagged is true if the record has a url and type. Crandb does not have URL.
-    if (!renv_record_tagged(rhs))
-      return(lhs)
-    return(rhs)
-  }
-
-  # otherwise, return the regular repository entry
-  lhs
+  stopf("package '%s' is not available", package)
 
 }
 
@@ -466,9 +471,9 @@ renv_available_packages_latest_p3m <- function(package,
                                                type = NULL,
                                                repos = NULL)
 {
-  type <- type %||% getOption("pkgType")
+  type <- type %||% getOption("pkgType", default = "source")
   if (identical(type, "source"))
-    stop("binary packages are not available")
+    return(NULL)
 
   # ensure local p3m database is up-to-date
   renv_p3m_database_refresh(explicit = FALSE)
@@ -482,14 +487,14 @@ renv_available_packages_latest_p3m <- function(package,
   suffix <- contrib.url("", type = "binary")
   entry <- database[[suffix]]
   if (is.null(entry))
-    stopf("no records available from repository URL '%s'", suffix)
+    return(NULL)
 
   # find all available packages
   keys <- attr(entry, "keys")
   pattern <- paste0("^", package, " ")
   matching <- grep(pattern, keys, perl = TRUE, value = TRUE)
   if (empty(matching))
-    stopf("package '%s' is not available", package)
+    return(NULL)
 
   # take the latest-available package
   entries <- unlist(mget(matching, envir = entry))
@@ -528,12 +533,27 @@ renv_available_packages_latest_p3m <- function(package,
 
 renv_available_packages_latest_archive_query <- function(repo) {
 
+  # use a dynamic layer over the index, so that failed queries -- which are
+  # not written to the index -- are still only attempted once per operation
+  dynamic(
+    key = list(repo = repo),
+    value = renv_available_packages_latest_archive_query_index(repo)
+  )
+
+}
+
+renv_available_packages_latest_archive_query_index <- function(repo) {
+
   index(
     scope = "available-packages-archive",
     key   = repo,
     value = tryCatch(
       renv_available_packages_latest_archive_query_impl(repo),
-      error = function(e) list()
+      error = function(e) {
+        # the failure may be transient, so avoid caching it (#2350)
+        renv_condition_signal("renv.index.skip")
+        list()
+      }
     )
   )
 
@@ -549,14 +569,25 @@ renv_available_packages_latest_archive <- function(package,
                                                    type = NULL,
                                                    repos = NULL)
 {
-  type <- type %||% getOption("pkgType")
+  # a CRAN-style archive only ever holds source tarballs. honor binary-only
+  # requests rather than silently building from source; "both" still permits
+  # this source fallback
+  type <- type %||% getOption("pkgType", default = "source")
+  if (grepl("\\bbinary\\b", type))
+    return(NULL)
+
   repos <- repos %||% getOption("repos")
 
   for (i in seq_along(repos)) {
 
-    # extract pieces of interest
-    name <- names(repos)[[i]]
+    # extract pieces of interest. repositories may be unnamed or only partly
+    # named, in which case the URL doubles as the name -- assigning NULL would
+    # instead delete the Repository field that renv_retrieve_repos_archive()
+    # uses to find this package again
     repo <- repos[[i]]
+    name <- names(repos)[[i]] %||% ""
+    if (!nzchar(name))
+      name <- repo
 
     # check for potential packages in archive
     archive <- renv_available_packages_latest_archive_query(repo)
@@ -565,17 +596,13 @@ renv_available_packages_latest_archive <- function(package,
       next
 
     # parse the package name + version from the row names
-    rns <- basename(row.names(entries))
-
-    # grab files that look like packages
-    extpat <- "(?:\\.tar\\.gz|\\.tgz|\\.zip)$"
-    parts <- strsplit(rns, "_", fixed = TRUE)
-    package <- map_chr(parts, `[[`, 1L)
-    rest <- map_chr(parts, `[[`, 2L)
-    version <- sub(extpat, "", rest)
+    parsed <- renv_package_filename_parse(row.names(entries))
+    if (nrow(parsed) == 0L)
+      next
 
     # put it into a data.frame
-    data <- data.frame(Package = package, Version = version)
+    version <- parsed$Version
+    data <- data.frame(Package = parsed$Package, Version = version)
 
     # take the newest version
     ord <- order(numeric_version(version), decreasing = TRUE)
@@ -583,7 +610,14 @@ renv_available_packages_latest_archive <- function(package,
     entry$Source <- "Repository"
     entry$Repository <- name
 
-    return(entry)
+    # resolve where this repository keeps its archived tarballs, so the record
+    # carries a URL the download machinery can actually use. a repository whose
+    # archive layout we can't determine is no use to us, so move on
+    root <- catch(renv_retrieve_repos_archive_root(repo, entry))
+    if (inherits(root, "error") || is.null(root))
+      next
+
+    return(renv_record_tag_archive(entry, type = "source", url = root, name = name))
 
   }
 
@@ -604,6 +638,13 @@ renv_available_packages_latest_crandb <- function(package,
   # query crandb for all versions of this package
   json <- renv_available_packages_crandb_query(package)
   if (is.null(json))
+    return(NULL)
+
+  # crandb also has records of packages which have been archived on CRAN;
+  # installing those is opt-in, as it is for the repository archive lookup
+  # in renv_available_packages_latest()
+  archived <- identical(json$archived, TRUE)
+  if (archived && !getOption("renv.install.allowArchivedPackages", default = FALSE))
     return(NULL)
 
   versions <- json$versions
@@ -654,11 +695,49 @@ renv_available_packages_crandb_query_impl <- function(package) {
   url <- sprintf("https://crandb.r-pkg.org/%s/all", URLencode(package, reserved = TRUE))
   destfile <- tempfile("renv-crandb-", fileext = ".json")
 
-  status <- catch(download(url, destfile = destfile, quiet = TRUE))
+  status <- catch(renv_available_packages_crandb_download(url, destfile))
   if (inherits(status, "error"))
     return(NULL)
 
-  catch(renv_json_read(destfile))
+  # a response we can't parse is a failure like any other; return NULL so
+  # that it isn't memoized, and the next lookup tries again
+  json <- catch(renv_json_read(destfile))
+  if (inherits(json, "error"))
+    return(NULL)
+
+  json
+
+}
+
+# make every request to crandb through this function: on some networks each
+# one hangs until it times out, so all of them have to stop after the first
+# request that couldn't reach crandb (#2455)
+renv_available_packages_crandb_download <- function(url, destfile) {
+
+  if (the$crandb_unreachable)
+    stopf("crandb could not be reached earlier in this R session")
+
+  status <- catch(download(url, destfile = destfile, quiet = TRUE))
+  if (!inherits(status, "error"))
+    return(status)
+
+  # crandb answers with an error for packages it has no record of, which
+  # says nothing about the next package; only give up if it didn't answer
+  if (!renv_download_error_unreachable(status))
+    stop(status)
+
+  # set this before warning, as the warning is an error with options(warn = 2)
+  the$crandb_unreachable <- TRUE
+
+  # a warning rather than output: this is said only once, and so must not be
+  # lost when output is turned off
+  parts <- c(
+    "crandb.r-pkg.org could not be reached; renv will not query it again in this R session.",
+    "Set options(renv.config.crandb.enabled = FALSE) to keep renv from querying it during install and restore."
+  )
+
+  warning(paste(parts, collapse = "\n"), call. = FALSE)
+  stop(status)
 
 }
 
@@ -693,19 +772,7 @@ renv_version_requirement_satisfied <- function(version, requirement) {
   op <- sub(pattern, "\\1", requirement)
   reqver <- sub(pattern, "\\2", requirement)
 
-  # perform comparison
-  cmp <- renv_version_compare(version, reqver)
-
-  switch(
-    op,
-    ">=" = cmp >= 0L,
-    ">"  = cmp > 0L,
-    "<=" = cmp <= 0L,
-    "<"  = cmp < 0L,
-    "==" = cmp == 0L,
-    "!=" = cmp != 0L,
-    TRUE
-  )
+  renv_version_satisfies(version, op, reqver)
 
 }
 
@@ -797,42 +864,67 @@ renv_available_packages_cellar <- function(type, project = NULL) {
   project <- renv_project_resolve(project)
   roots <- renv_cellar_roots(project = project)
 
-  # look for packages
-  all <- list.files(
-    path         = roots,
+  # look for packages, one root at a time so that earlier roots take
+  # precedence when the same package is found in several cellars
+  all <- uapply(
+    roots,
+    list.files,
     all.files    = TRUE,
     full.names   = TRUE,
     recursive    = TRUE,
     include.dirs = FALSE
   )
 
-  # keep only files with matching extensions
-  ext <- renv_package_ext(type = type)
-  keep <- all[fileext(all) %in% ext]
+  # keep only files which look like packages of the requested type,
+  # dropping binaries produced for a different build of R
+  parsed <- renv_package_filename_parse(all)
+  parsed <- renv_package_filename_filter(parsed)
+  keep <- parsed[parsed$Ext %in% renv_package_extensions(type), ]
 
-  # construct records for each cellar entry
-  records <- lapply(keep, function(path) {
+  # Inspect archives with a shared extension on builds with a binary type.
+  # Builds with a source-only package type also use source archives here.
+  if (identical(type, "binary") && !identical(.Platform$pkgType, "source")) {
+    shared <- which(keep$Ext %in% renv_package_extensions("source"))
+    binary <- rep(TRUE, nrow(keep))
+    binary[shared] <- renv_available_packages_cellar_binary(keep$Path[shared])
+    keep <- keep[binary, ]
+  }
 
-    # infer package name, version from tarball name
-    base <- basename(keep)
-    idx <- regexpr("_", base, fixed = TRUE)
-    package <- substring(base, 1L, idx - 1L)
-    version <- substring(base, idx + 1L, nchar(base) - nchar(ext))
+  if (nrow(keep) == 0L)
+    return(NULL)
 
-    # set the Repository field
-    prefix <- if (renv_platform_windows()) "file:///" else "file://"
-    repository <- paste0(prefix, dirname(path))
+  # set the Repository field
+  prefix <- if (renv_platform_windows()) "file:///" else "file://"
+  repository <- paste0(prefix, dirname(keep$Path))
 
-    # build record
-    list(
-      Package = package,
-      Version = version,
-      Repository = repository
-    )
+  # advertise the real file name, since it may carry a build designation or
+  # a compression the default archive name for this type would not guess
+  data_frame(
+    Package    = keep$Package,
+    Version    = keep$Version,
+    Repository = repository,
+    File       = basename(keep$Path)
+  )
 
-  })
+}
 
-  bind(records)
+# which of these archives hold binary packages? each archive has to be read
+# to tell, and the cellar is listed many times in one operation (e.g. once
+# for each package whose source snapshot() has to guess), so the answer is
+# kept for the rest of that operation
+renv_available_packages_cellar_binary <- function(paths) {
+  dynamic(
+    key   = list(paths = paths),
+    value = map_lgl(paths, renv_available_packages_cellar_binary_impl)
+  )
+}
+
+renv_available_packages_cellar_binary_impl <- function(path) {
+
+  # an entry that can't be read (e.g. a dangling symlink) is left out of the
+  # listing, so that it doesn't hide the other packages in the cellar
+  type <- catch(renv_package_type(path, quiet = TRUE))
+  identical(type, "binary")
 
 }
 

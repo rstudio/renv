@@ -143,6 +143,60 @@ test_that("records with NULL versions are treated as crossgrades", {
 
 })
 
+test_that("'HEAD' refs compare equal to no ref (#2378)", {
+
+  # version 1 lockfiles omit 'HEAD' refs, which git records now use
+  # for the default branch
+  before <- list(
+    Package    = "skeleton",
+    Version    = "1.0.0",
+    Source     = "git",
+    RemoteType = "git",
+    RemoteUrl  = "https://github.com/kevinushey/skeleton.git",
+    RemoteRef  = "HEAD",
+    RemoteSha  = "e4aafb92b86ba7eba3b7036d9d96fdfb6c32761a"
+  )
+
+  after <- before
+  after$RemoteRef <- NULL
+  expect_null(renv_lockfile_diff_record(before, after))
+
+  after$RemoteRef <- "main"
+  expect_equal(renv_lockfile_diff_record(before, after), "crossgrade")
+
+})
+
+test_that("records without a sha are satisfied by a pinned commit (#2378)", {
+
+  # records written by older versions of renv have no sha; restoring one
+  # pins the installed package to the commit that was installed, which
+  # shouldn't then be reported as a change (in either direction)
+  pinned <- list(
+    Package    = "skeleton",
+    Version    = "1.0.0",
+    Source     = "git",
+    RemoteType = "git",
+    RemoteUrl  = "https://github.com/kevinushey/skeleton.git",
+    RemoteRef  = "main",
+    RemoteSha  = "e4aafb92b86ba7eba3b7036d9d96fdfb6c32761a"
+  )
+
+  unpinned <- pinned
+  unpinned$RemoteSha <- NULL
+  expect_null(renv_lockfile_diff_record(unpinned, pinned))
+  expect_null(renv_lockfile_diff_record(pinned, unpinned))
+
+  # but other differences are still reported
+  unpinned$RemoteRef <- "release"
+  expect_equal(renv_lockfile_diff_record(unpinned, pinned), "crossgrade")
+
+  # as are different commits
+  moved <- pinned
+  moved$RemoteSha <- "0123456789abcdef0123456789abcdef01234567"
+  expect_equal(renv_lockfile_diff_record(pinned, moved), "crossgrade")
+
+})
+
 test_that("pak's cran remotes are considered cranlike", {
 
   record <- list(
@@ -210,6 +264,82 @@ test_that("remote hosts are included when formatting", {
 
 })
 
+test_that("pak is asked for the recorded commit, whatever its pkgref (#2566)", {
+
+  # as recorded after pak::pkg_install("kevinushey/skeleton")
+  record <- list(
+    Package        = "skeleton",
+    Version        = "1.0.1",
+    Source         = "GitHub",
+    RemoteType     = "github",
+    RemoteHost     = "api.github.com",
+    RemoteUsername = "kevinushey",
+    RemoteRepo     = "skeleton",
+    RemotePkgRef   = "kevinushey/skeleton",
+    RemoteRef      = "HEAD",
+    RemoteSha      = "62dd94955465c543469ec168b52e08d9e19124b2"
+  )
+
+  remote <- renv_record_format_remote(record, pak = TRUE)
+  expect_equal(remote, "kevinushey/skeleton@62dd94955465c543469ec168b52e08d9e19124b2")
+
+  # the pkgref is what was asked for, so it's kept when updating the package,
+  # and for display
+  remote <- renv_record_format_remote(record, pak = TRUE, versioned = FALSE)
+  expect_equal(remote, "kevinushey/skeleton")
+
+  remote <- renv_record_format_remote(record)
+  expect_equal(remote, "kevinushey/skeleton")
+
+  # pak records the API host it was configured with, which it can't be given;
+  # that host is only left out for a record pak wrote
+  record$RemoteHost <- "github.example.com/api/v3"
+  remote <- renv_record_format_remote(record, pak = TRUE)
+  expect_equal(remote, "kevinushey/skeleton@62dd94955465c543469ec168b52e08d9e19124b2")
+
+  record$RemotePkgRef <- NULL
+  remote <- renv_record_format_remote(record, pak = TRUE)
+  expect_equal(remote, "github@github.example.com/api/v3::kevinushey/skeleton@62dd94955465c543469ec168b52e08d9e19124b2")
+
+  # as recorded after pak::pkg_install("gitlab::https://gitlab.example.de/bioinf/testpackage")
+  record <- list(
+    Package        = "testpackage",
+    Version        = "0.1.0",
+    Source         = "GitLab",
+    RemoteType     = "gitlab",
+    RemoteHost     = "gitlab.example.de",
+    RemoteUsername = "bioinf",
+    RemoteRepo     = "testpackage",
+    RemoteUrl      = "https://gitlab.example.de/bioinf/testpackage.git",
+    RemotePkgRef   = "gitlab::https://gitlab.example.de/bioinf/testpackage",
+    RemoteSha      = "babda05db8146b37a552c77651e2cd084a05ce98"
+  )
+
+  remote <- renv_record_format_remote(record, pak = TRUE)
+  expect_equal(remote, "gitlab::https://gitlab.example.de/bioinf/testpackage@babda05db8146b37a552c77651e2cd084a05ce98")
+
+  # the host is recorded without the protocol the pkgref named
+  record$RemoteUrl <- "http://gitlab.example.de/bioinf/testpackage.git"
+  record$RemotePkgRef <- "gitlab::http://gitlab.example.de/bioinf/testpackage"
+  remote <- renv_record_format_remote(record, pak = TRUE)
+  expect_equal(remote, "gitlab::http://gitlab.example.de/bioinf/testpackage@babda05db8146b37a552c77651e2cd084a05ce98")
+
+  # a URL remote is only described by its pkgref
+  record <- list(
+    Package      = "skeleton",
+    Version      = "1.0.1",
+    Source       = "URL",
+    RemoteType   = "url",
+    RemoteUrl    = "https://github.com/kevinushey/skeleton",
+    RemotePkgRef = "skeleton=url::https://example.com/skeleton_1.0.1.tar.gz",
+    RemoteSha    = "62dd94955465c543469ec168b52e08d9e19124b2"
+  )
+
+  remote <- renv_record_format_remote(record, pak = TRUE)
+  expect_equal(remote, record$RemotePkgRef)
+
+})
+
 test_that("gitlab remotes are formatted using pkgdepends syntax for pak (#2180)", {
 
   record <- list(
@@ -246,6 +376,53 @@ test_that("gitlab remotes are formatted using pkgdepends syntax for pak (#2180)"
   # unversioned remotes use the ref, if any
   remote <- renv_record_format_remote(record, pak = TRUE, versioned = FALSE)
   expect_equal(remote, "testpackage=gitlab::https://gitlab.com/group/repo/-/testpackage@main")
+
+})
+
+test_that("git remotes are formatted using pkgdepends syntax for pak (#2378)", {
+
+  record <- list(
+    Package    = "skeleton",
+    Version    = "1.1.0",
+    Source     = "git",
+    RemoteType = "git",
+    RemoteUrl  = "https://github.com/kevinushey/skeleton.git",
+    RemoteRef  = "main",
+    RemoteSha  = "e4aafb92b86ba7eba3b7036d9d96fdfb6c32761a"
+  )
+
+  # renv's own syntax is retained for display
+  remote <- renv_record_format_remote(record)
+  expect_equal(remote, "git::https://github.com/kevinushey/skeleton.git")
+
+  # pak installs the recorded commit
+  remote <- renv_record_format_remote(record, pak = TRUE)
+  expect_equal(remote, "skeleton=git::https://github.com/kevinushey/skeleton.git@e4aafb92b86ba7eba3b7036d9d96fdfb6c32761a")
+
+  # unversioned remotes use the ref, if any
+  remote <- renv_record_format_remote(record, pak = TRUE, versioned = FALSE)
+  expect_equal(remote, "skeleton=git::https://github.com/kevinushey/skeleton.git@main")
+
+  # pkgdepends uses the default branch without a ref, and can't express a
+  # pull request refspec
+  for (ref in c("HEAD", "pull/1/head:pull/1")) {
+    record$RemoteRef <- ref
+    remote <- renv_record_format_remote(record, pak = TRUE, versioned = FALSE)
+    expect_equal(remote, "skeleton=git::https://github.com/kevinushey/skeleton.git")
+  }
+
+  # pak records the remote as requested, which doesn't pin the commit it
+  # installed; that pkgref is kept for display, but pak is given the commit
+  record$RemotePkgRef <- "git::https://github.com/kevinushey/skeleton.git"
+  remote <- renv_record_format_remote(record)
+  expect_equal(remote, record$RemotePkgRef)
+
+  remote <- renv_record_format_remote(record, pak = TRUE)
+  expect_equal(remote, "skeleton=git::https://github.com/kevinushey/skeleton.git@e4aafb92b86ba7eba3b7036d9d96fdfb6c32761a")
+
+  # pkgdepends can't install a package from a sub-directory of a git repository
+  record$RemoteSubdir <- "pkg"
+  expect_error(renv_record_format_remote(record, pak = TRUE), "sub-directory")
 
 })
 

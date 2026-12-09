@@ -8,6 +8,13 @@ on:
 
 name: slow-tests
 
+# A new push to a pull request cancels the run for the previous one, which
+# would otherwise keep spending the GitHub API budget every job shares.
+# Pushes to main each get their own group, so those always run to completion.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
 jobs:
   slow-tests:
     runs-on: ubuntu-latest
@@ -25,6 +32,14 @@ jobs:
       - uses: r-lib/actions/setup-r@v2
         with:
           use-public-rspm: true
+
+      # testthat runs two test processes unless told otherwise, and the
+      # runner has four processors
+      - name: Run tests on every processor
+        run: |
+          line <- sprintf("TESTTHAT_CPUS=%i", parallel::detectCores())
+          cat(line, file = Sys.getenv("GITHUB_ENV"), sep = "\n", append = TRUE)
+        shell: Rscript {0}
 
       - uses: r-lib/actions/setup-r-dependencies@v2
         with:

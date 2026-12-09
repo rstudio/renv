@@ -64,12 +64,18 @@ A named list of package records which were installed by renv.
 }
 \description{
 Update packages which are currently out-of-date. Currently supports CRAN,
-Bioconductor, other CRAN-like repositories, GitHub, GitLab, Git, and
-BitBucket.
+Bioconductor, other CRAN-like repositories, the package cellar, GitHub,
+GitLab, Git, and BitBucket.
 
 Updates will only be checked from the same source -- for example,
 if a package was installed from GitHub, but a newer version is
 available on CRAN, that updated version will not be seen.
+
+In a project shared between platforms, a newly-released version of a
+package may be available as a binary on one platform before another. Use
+the \code{update.filter} project setting (see \link{settings}) to only update a
+package once binaries of its new version are available for each of those
+platforms.
 }
 \examples{
 \dontrun{

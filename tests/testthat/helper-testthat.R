@@ -62,6 +62,12 @@ renv_test_state <- function(cran) {
   opts <- opts[csort(names(opts))]
 
   envvars <- as.list(Sys.getenv())
+
+  # environment variable names are case-insensitive on Windows, and setting a
+  # variable through a differently-cased name rewrites the stored name
+  if (renv_platform_windows())
+    names(envvars) <- toupper(names(envvars))
+
   envvars <- envvars[grep("^RENV_DEFAULT_", names(envvars), invert = TRUE)]
   envvars <- envvars[grep("^R_PACKRAT_", names(envvars), invert = TRUE)]
   envvars <- envvars[grep("^_R_", names(envvars), invert = TRUE)]
@@ -80,4 +86,12 @@ renv_test_state <- function(cran) {
     envvars     = envvars
   )
 
+}
+
+# run R code for the given number of seconds; R checks its time limits as it
+# evaluates code
+renv_test_spin <- function(seconds) {
+  start <- Sys.time()
+  while (difftime(Sys.time(), start, units = "secs") < seconds)
+    NULL
 }

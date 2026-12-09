@@ -34,7 +34,8 @@
 #'   for enriched records. Additional DESCRIPTION-only fields (`Title`,
 #'   `Description`, `Author`, `Maintainer`) are only included when the
 #'   source can supply them -- typically when crandb is reachable for CRAN
-#'   packages, or when the source is a Git host (GitHub, GitLab, Bitbucket).
+#'   packages, or when the source is a Git host (GitHub, GitLab, Bitbucket)
+#'   or the URL of a package archive.
 #'   Set to `FALSE` to keep the minimal record (`Package`, `Version`,
 #'   `Source`, `Repository`) produced by remote resolution.
 #'
@@ -51,6 +52,9 @@ record <- function(records,
   renv_project_lock(project = project)
 
   lockfile <- lockfile %||% renv_lockfile_path(project)
+
+  # share clones of git remotes between resolving a record, and enriching it
+  renv_scope_git_clones()
 
   # track which entries came from a character spec; only those entries
   # are enriched, so caller-supplied list records pass through unchanged
@@ -70,6 +74,15 @@ record <- function(records,
       if (enrichable[[i]] && !is.null(records[[i]]))
         records[[i]] <- renv_record_enrich(records[[i]])
     }
+  }
+
+  # a record resolved from a URL has the path its archive was downloaded to
+  # on this machine, for whatever reads the archive next. the record is
+  # restored from its RemoteUrl, so keep that path out of the lockfile
+  # https://github.com/rstudio/renv/issues/2537
+  for (i in seq_along(records)) {
+    if (enrichable[[i]] && identical(records[[i]][["Source"]], "URL"))
+      records[[i]][["Path"]] <- NULL
   }
 
   names(records) <- enum_chr(records, function(package, record) {
@@ -122,6 +135,11 @@ renv_record_normalize <- function(record) {
   if (renv_record_cranlike(record))
     record <- record[grep("^Remote", names(record), invert = TRUE)]
 
+  # a 'HEAD' ref just requests the default branch, and is omitted from version
+  # 1 lockfiles, so treat it the same as having no ref
+  if (identical(record$RemoteRef, "HEAD"))
+    record$RemoteRef <- NULL
+
   # keep only specific records for comparison
   remotes <- grep("^Remote", names(record), value = TRUE)
   keep <- c("Package", "Version", "Source", remotes)
@@ -142,9 +160,19 @@ renv_record_tag <- function(record, type, url, name) {
 
 }
 
+renv_record_tag_archive <- function(record, type, url, name) {
+  record <- renv_record_tag(record, type, url, name)
+  attr(record, "archive") <- TRUE
+  record
+}
+
 renv_record_tagged <- function(record) {
   attrs <- attributes(record)
   all(c("url", "type") %in% names(attrs))
+}
+
+renv_record_archived <- function(record) {
+  identical(attr(record, "archive", exact = TRUE), TRUE)
 }
 
 # abstracted out in case we want to use a different sigil in the future,
@@ -170,7 +198,7 @@ renv_record_enrich <- function(record) {
 
   enrichable <- c(
     "repository", "bioconductor",
-    "github", "gitlab", "bitbucket", "git"
+    "github", "gitlab", "bitbucket", "git", "url"
   )
 
   if (!source %in% enrichable)
@@ -188,9 +216,9 @@ renv_record_enrich_key <- function(record, source = NULL) {
 
   source <- source %||% renv_record_source(record, normalize = TRUE)
 
-  # include every field that contributes to source identity. plain git
-  # remotes (Source = "git") have no RemoteSha, so distinct URLs would
-  # otherwise alias to the same cache slot.
+  # include every field that contributes to source identity. git records
+  # may have no RemoteSha (e.g. those recorded by older versions of renv),
+  # so distinct URLs would otherwise alias to the same cache slot.
   fields <- c(
     "Package", "Version", "Source", "Repository",
     "RemoteType", "RemoteHost", "RemoteUrl", "RemoteUsername",

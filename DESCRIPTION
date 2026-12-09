@@ -1,7 +1,7 @@
 Package: renv
 Type: Package
 Title: Project Environments
-Version: 1.2.4.9000
+Version: 1.3.1.9000
 Authors@R: c(
     person("Kevin", "Ushey", role = c("aut", "cre"), email = "kevin@rstudio.com",
            comment = c(ORCID = "0000-0003-2880-7407")),
@@ -18,9 +18,9 @@ URL: https://rstudio.github.io/renv/, https://github.com/rstudio/renv
 BugReports: https://github.com/rstudio/renv/issues
 Imports: utils
 Suggests: BiocManager, cli, compiler, covr, cpp11, curl, devtools, generics,
-    gitcreds, jsonlite, jsonvalidate, knitr, miniUI, modules, packrat, pak, R6,
-    remotes, reticulate, rmarkdown, rstudioapi, shiny, testthat, uuid, waldo,
-    yaml, webfakes
+    gitcreds, jsonlite, jsonvalidate, knitr, miniUI, modules, packrat, pak,
+    pkgload, R6, remotes, reticulate, rmarkdown, rstudioapi, shiny, testthat,
+    uuid, waldo, yaml, webfakes
 Encoding: UTF-8
 Roxygen: list(markdown = TRUE)
 VignetteBuilder: knitr

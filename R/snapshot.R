@@ -293,21 +293,10 @@ snapshot <- function(project  = NULL,
 }
 
 renv_snapshot_preserve <- function(old, new) {
-  records <- filter(old$Packages, renv_snapshot_preserve_impl)
+  records <- filter(old$Packages, renv_record_ostype_incompatible)
   if (length(records))
     new$Packages[names(records)] <- records
   new
-}
-
-renv_snapshot_preserve_impl <- function(record) {
-
-  ostype <- tolower(record[["OS_type"]] %||% "")
-  if (!nzchar(ostype))
-    return(FALSE)
-
-  altos <- if (renv_platform_unix()) "windows" else "unix"
-  identical(ostype, altos)
-
 }
 
 renv_snapshot_preflight <- function(project, libpaths) {
@@ -424,8 +413,7 @@ renv_snapshot_validate_bioconductor <- function(project, lockfile, libpaths) {
   if (!"Bioconductor" %in% sources)
     return(problems)
 
-  # check for BiocManager or BiocInstaller
-  package <- renv_bioconductor_manager()
+  package <- "BiocManager"
   if (!package %in% names(records)) {
 
     text <- c(
@@ -456,7 +444,7 @@ renv_snapshot_validate_bioconductor <- function(project, lockfile, libpaths) {
 
   # collect latest versions of these packages
   bioc$Latest <- vapply(bioc$Package, function(package) {
-    entry <- catch(renv_available_packages_latest(package))
+    entry <- catch(renv_available_packages_latest(package, crandb = FALSE))
     if (inherits(entry, "error"))
       return("<NA>")
     entry$Version
@@ -503,7 +491,12 @@ renv_snapshot_validate_dependencies_available <- function(project, lockfile, lib
   records <- renv_lockfile_records(lockfile)
   packages <- extract_chr(records, "Package")
   locs <- find.package(packages, lib.loc = libpaths, quiet = TRUE)
-  deps <- bapply(locs, renv_dependencies_discover_description)
+
+  # the lockfile records only the hard dependencies of each package (see
+  # renv_package_dependencies_impl), whatever the project's
+  # 'package.dependency.fields' setting says; validate those same fields
+  # https://github.com/rstudio/renv/issues/2096
+  deps <- bapply(locs, renv_dependencies_discover_description, fields = "strong")
   if (empty(deps))
     return(character())
 
@@ -554,7 +547,11 @@ renv_snapshot_validate_dependencies_compatible <- function(project, lockfile, li
   records <- renv_lockfile_records(lockfile)
   packages <- extract_chr(records, "Package")
   locs <- find.package(packages, lib.loc = libpaths, quiet = TRUE)
-  deps <- bapply(locs, renv_dependencies_discover_description)
+  deps <- bapply(locs, renv_dependencies_discover_description, fields = "strong")
+
+  # include constraints declared in the project's own DESCRIPTION;
+  # constraints on Suggests are advisory, so don't block the snapshot on them
+  deps <- bind(list(deps, renv_project_requirements(project, dev = FALSE)))
   if (empty(deps))
     return(character())
 
@@ -581,14 +578,8 @@ renv_snapshot_validate_dependencies_compatible <- function(project, lockfile, li
     # add in requested version
     requirements$Requested <- version
 
-    # generate expressions to evaluate
-    fmt <- "package_version('%s') %s package_version('%s')"
-    code <- with(requirements, sprintf(fmt, Requested, Require, Version))
-    parsed <- parse(text = code)
-    ok <- map_lgl(parsed, eval, envir = baseenv())
-
     # return requirements that weren't satisfied
-    requirements[!ok, ]
+    requirements[renv_graph_unsatisfied(version, requirements), ]
 
   })
 
@@ -1082,7 +1073,7 @@ renv_snapshot_description_source_hack <- function(package, dcf) {
   }
 
   # check available packages
-  latest <- catch(renv_available_packages_latest(package))
+  latest <- catch(renv_available_packages_latest(package, crandb = FALSE))
   if (is.null(latest) || inherits(latest, "error"))
     return(list(Source = "unknown"))
 
@@ -1224,7 +1215,7 @@ renv_snapshot_dependencies_impl <- function(project, type = NULL, dev = FALSE) {
       count <- count[count >= 200]
 
       # report to user
-      ignore <- file.exists(file.path(project, ".renvignore"))
+      ignore <- renv_renvignore_exists(project)
 
       lines <- c(
         "",

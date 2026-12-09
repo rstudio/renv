@@ -4,12 +4,15 @@
   # NOTE: needs to be visible to embedded instances of renv as well
   the$envir_self <<- renv_envir_self()
 
+  # save a reference to system.file on load
+  the$system_file <<- renv_mask_system_file(the$envir_self)
+
   # load extensions if available
   renv_ext_onload(libname, pkgname)
 
   # make sure renv (and packages using renv!!!) use tempdir for storage
   # when running tests, or R CMD check
-  if (checking() || testing()) {
+  if (testing() || checking()) {
 
     # set root directory
     root <- Sys.getenv("RENV_PATHS_ROOT", unset = tempfile("renv-root-"))
@@ -49,7 +52,6 @@
   renv_patch_init()
   renv_sandbox_init()
   renv_sdkroot_init()
-  renv_watchdog_init()
   renv_tempdir_init()
 
   if (!renv_metadata_embedded()) {
@@ -90,7 +92,6 @@
 
   renv_lock_unload()
   renv_task_unload()
-  renv_watchdog_unload()
 
   # do some extra cleanup when running R CMD check
   if (renv_platform_unix() && checking() && !ci())
@@ -155,6 +156,11 @@ renv_zzz_bootstrap_activate <- function() {
   # replace template with bootstrap code
   template <- renv_file_read(source)
   replaced <- renv_template_replace(template, list(BOOTSTRAP = bootstrap))
+
+  # strip trailing whitespace introduced by indenting blank lines; otherwise
+  # pre-commit hooks and the like keep fighting with us over the generated
+  # script -- https://github.com/rstudio/renv/issues/2411
+  replaced <- gsub("[ \t]+\n", "\n", replaced)
 
   # write to resources
   printf("- Generating 'inst/resources/activate.R' ... ")

@@ -2,6 +2,9 @@
 # are we currently running 'load()'?
 the$load_running <- FALSE
 
+# the namespaces which were already loaded when 'load()' was invoked
+the$preloaded_namespaces <- character()
+
 #' Load a project
 #'
 #' @description
@@ -87,6 +90,11 @@ load <- function(project = NULL, quiet = FALSE, profile = NULL, ...) {
   # indicate that we're now loading the project
   renv_scope_binding(the, "load_running", TRUE)
 
+  # take note of the namespaces which were loaded before we started, so that
+  # renv_load_check_namespaces() can tell them apart from the namespaces renv
+  # itself loads while loading the project
+  renv_scope_binding(the, "preloaded_namespaces", loadedNamespaces())
+
   # if load is being called via the autoloader,
   # then ensure RENV_PROJECT is unset
   # https://github.com/rstudio/renv/issues/887
@@ -130,7 +138,7 @@ load <- function(project = NULL, quiet = FALSE, profile = NULL, ...) {
   if (length(lockfile)) {
     renv_load_r(project, lockfile$R)
     renv_load_python(project, lockfile$Python)
-    renv_load_bioconductor(project, lockfile$Bioconductor)
+    renv_load_bioconductor(project, lockfile$Bioconductor, lockfile)
   }
 
   # allow failure to write infrastructure here to be non-fatal
@@ -266,8 +274,11 @@ renv_load_r_repos <- function(repos) {
   # transform PPM URLs if enabled
   # this ensures that install.packages() uses binaries by default on Linux,
   # where 'getOption("pkgType")' is "source" by default
+  #
+  # normalize first: a lockfile written by an older version of renv can name
+  # a binary repository for the platform it was created on
   if (renv_ppm_enabled())
-    repos <- renv_ppm_transform(repos)
+    repos <- renv_ppm_transform(renv_ppm_normalize(repos))
 
   # normalize option
   repos <- renv_repos_normalize(repos)
@@ -614,10 +625,10 @@ renv_load_python_condaenv <- function(project, fields) {
 
 }
 
-renv_load_bioconductor <- function(project, bioconductor) {
+renv_load_bioconductor <- function(project, bioconductor, lockfile = NULL) {
 
-  # we don't try to support older R anymore
-  if (getRversion() < "3.4")
+  # older versions of R used BiocInstaller, which renv no longer supports
+  if (getRversion() < "3.5")
     return()
 
   # if we don't have a valid Bioconductor version, bail
@@ -626,7 +637,7 @@ renv_load_bioconductor <- function(project, bioconductor) {
     return()
 
   # initialize bioconductor
-  renv_bioconductor_init()
+  renv_bioconductor_init(lockfile = lockfile)
 
   # validate version if necessary
   # avoid doing this in non-interactive sessions, as it can rely on
@@ -769,7 +780,14 @@ renv_load_check_namespaces <- function(project) {
 
   libpaths <- renv_libpaths_all()
   ignored <- c(renv_packages_base(), "renv")
-  candidates <- setdiff(loadedNamespaces(), ignored)
+
+  # only consider namespaces which were already loaded when renv started
+  # loading this project. renv loads some namespaces itself along the way --
+  # most notably BiocManager, when resolving Bioconductor repositories -- and
+  # those are not encapsulation breaks.
+  # https://github.com/rstudio/renv/issues/2344
+  preloaded <- intersect(the$preloaded_namespaces, loadedNamespaces())
+  candidates <- setdiff(preloaded, ignored)
   if (empty(candidates))
     return(invisible(TRUE))
 
@@ -778,7 +796,7 @@ renv_load_check_namespaces <- function(project) {
     nspath <- catch(renv_namespace_path(pkg))
     if (inherits(nspath, "error") || !nzchar(nspath))
       next
-    if (dirname(nspath) %in% libpaths)
+    if (nzchar(renv_namespace_libpath(pkg, libpaths)))
       next
     external[[pkg]] <- renv_path_aliased(nspath)
   }

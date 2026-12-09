@@ -1,5 +1,10 @@
 
-renv_graph_init <- function(remotes, records = list(), project = NULL, scope = parent.frame()) {
+renv_graph_init <- function(remotes,
+                            records = list(),
+                            project = NULL,
+                            excluded = NULL,
+                            scope = parent.frame())
+{
 
   # set up the repository environment (repos, PPM transform, user agent) before
   # resolving descriptions; otherwise resolution queries the un-transformed
@@ -10,6 +15,10 @@ renv_graph_init <- function(remotes, records = list(), project = NULL, scope = p
   # create an environment to track resolved descriptions (avoids cycles/dupes)
   project <- project %||% renv_project_resolve()
   envir <- new.env(parent = emptyenv())
+
+  # Remotes supply sources for dependencies, but don't select packages for
+  # installation. Keep these records separate from the resolved graph.
+  sources <- new.env(parent = emptyenv())
 
   # when the user passes dependencies = TRUE/FALSE, install() sets
   # the$install_dependency_fields; apply extended fields (e.g. Suggests)
@@ -23,86 +32,200 @@ renv_graph_init <- function(remotes, records = list(), project = NULL, scope = p
   # pre-seed with project-level Remotes; these act as fallback records
   # so that packages specified via the project DESCRIPTION Remotes field
   # are resolved from the correct source (e.g. GitHub) even when the
-  # caller doesn't explicitly include them in 'records'
+  # caller doesn't explicitly include them in 'records'. this includes
+  # Remotes for packages that are only indirect dependencies
+  pinned <- exact <- character()
   if (!is.null(project) && config$install.remotes()) {
     projrecords <- renv_project_remotes(project)
+    projremotes <- attr(projrecords, "remotes")
+    pinned <- names(projremotes) %||% character()
+    exact <- attr(projrecords, "exact") %||% character()
+    indirect <- setdiff(names(projremotes), names(projrecords))
+    projrecords <- c(projrecords, projremotes[indirect])
     for (name in names(projrecords))
       if (is.null(records[[name]]))
         records[[name]] <- projrecords[[name]]
   }
 
+  # a dependency's Remotes shouldn't replace a pinned package, nor one with
+  # an exact version requirement in the project
+  fixed <- union(pinned, exact)
+
   # phase 1: resolve top-level remotes with extended dependency fields;
   # BFS ensures explicit user requests take priority over implicit lookups
   queue <- list()
   for (remote in remotes) {
-    deps <- renv_graph_resolve(remote, envir, records = records, fields = fields)
+    deps <- renv_graph_resolve(
+      remote   = remote,
+      envir    = envir,
+      sources  = sources,
+      records  = records,
+      fields   = fields,
+      pinned   = fixed,
+      excluded = excluded
+    )
     queue <- c(queue, as.list(deps))
   }
 
   # if any resolved description indicates Bioconductor is needed (via Source
   # or Bioconductor provenance), activate Bioconductor repos for the rest of
   # resolution -- unless Bioconductor is disabled for this project
-  project <- renv_restore_state(key = "project") %||% renv_project_resolve()
+  bioproject <- renv_restore_state(key = "project") %||% project
   resolved <- as.list(envir)
-  bioc <- renv_bioconductor_enabled(project = project) && any(map_lgl(resolved, function(desc) {
+  bioc <- renv_bioconductor_enabled(project = bioproject) && any(map_lgl(resolved, function(desc) {
     source <- renv_record_source(desc, normalize = TRUE)
     identical(source, "bioconductor") || renv_description_bioconductor(desc)
   }))
 
   if (bioc)
-    renv_scope_bioconductor(project = project, scope = scope)
+    renv_scope_bioconductor(project = bioproject, scope = scope)
 
-  # phase 2: resolve transitive dependencies with default fields
-  idx <- 1L
-  while (idx <= length(queue)) {
-    remote <- queue[[idx]]
-    idx <- idx + 1L
-    deps <- renv_graph_resolve(remote, envir, records = records)
-    queue <- c(queue, as.list(deps))
-  }
+  # an upgrade in phase 3 brings in the dependencies and the version
+  # requirements of the new version, so phases 2 and 3 are repeated until
+  # nothing more is upgraded. each package is upgraded at most once
+  upgraded <- character()
 
-  # phase 3: check version requirements; if a resolved package
-  # doesn't satisfy constraints from other packages in the graph,
-  # try to upgrade it to the latest available version
-  descriptions <- as.list(envir)
-  requirements <- renv_graph_requirements(descriptions)
+  repeat {
 
-  for (package in ls(envir = requirements)) {
+    # phase 2: resolve transitive dependencies with default fields
+    idx <- 1L
+    while (idx <= length(queue)) {
+      remote <- queue[[idx]]
+      idx <- idx + 1L
+      deps <- renv_graph_resolve(
+        remote   = remote,
+        envir    = envir,
+        sources  = sources,
+        records  = records,
+        pinned   = fixed,
+        excluded = excluded
+      )
+      queue <- c(queue, as.list(deps))
+    }
 
-    reqs <- requirements[[package]]
+    # phase 3: check version requirements; if a resolved package
+    # doesn't satisfy constraints from other packages in the graph,
+    # try to upgrade it to the latest available version
+    requirements <- renv_graph_requirements(as.list(envir), project = project)
 
-    version <- descriptions[[package]]$Version
-    if (is.null(version))
-      next
+    queue <- list()
+    count <- length(upgraded)
 
-    if (renv_graph_compatible(version, reqs))
-      next
+    for (package in ls(envir = requirements)) {
 
-    latest <- catch(renv_available_packages_latest(package))
-    if (inherits(latest, "error"))
-      next
+      # read the description from the graph, as resolving a package upgraded
+      # earlier in this pass can replace other packages through its Remotes
+      desc <- envir[[package]]
+      version <- desc$Version
+      if (is.null(version))
+        next
 
-    desc <- descriptions[[package]]
-    desc$Version <- latest$Version
-    descriptions[[package]] <- desc
-    assign(package, desc, envir = envir)
+      # the project's own constraints shouldn't override a version pinned by
+      # the caller -- a lockfile record during restore(), an explicit
+      # 'pkg@version' request, or a Remotes entry; those are only reported
+      # below. record the decision on the description so that later checks
+      # (e.g. renv_graph_needs_update()) apply the same filter.
+      #
+      # a package upgraded here wasn't pinned by where it came from, and
+      # isn't by where its new version comes from either, e.g. the cellar
+      ispinned <- if (package %in% upgraded)
+        renv_graph_pinned_record(package, records, pinned)
+      else
+        renv_graph_pinned(package, records, desc, pinned)
+
+      if (ispinned) {
+        attr(desc, "pinned") <- TRUE
+        assign(package, desc, envir = envir)
+      }
+
+      reqs <- renv_graph_requirements_active(requirements[[package]], desc)
+      if (renv_graph_compatible(version, reqs))
+        next
+
+      if (package %in% upgraded)
+        next
+
+      # only a repository package can be upgraded by swapping in the latest
+      # repository version; for other sources, the unsatisfied requirement is
+      # reported below instead
+      source <- renv_record_source(desc, normalize = TRUE)
+      if (!source %in% c("repository", "bioconductor"))
+        next
+
+      # a strict record is upgraded within the repository it names. the latest
+      # version there may be older than the one recorded, and is then only
+      # worth taking if it satisfies the requirements
+      latest <- catch(renv_restore_strict_latest(package, desc))
+      if (inherits(latest, "error"))
+        next
+
+      newer <- renv_version_gt(latest$Version, version)
+      if (!newer && !renv_graph_compatible(latest$Version, reqs))
+        next
+
+      # the package now comes from the repositories at the latest version, so
+      # resolve it again from that record: the dependencies of that version
+      # can differ from those of the version it replaces, and a fallback
+      # retrieval must use that record rather than the caller's
+      # https://github.com/rstudio/renv/issues/2520
+      rm(list = package, envir = envir)
+      deps <- renv_graph_resolve(
+        remote   = latest,
+        envir    = envir,
+        sources  = sources,
+        records  = records,
+        fields   = attr(desc, "dependency_fields", exact = TRUE),
+        pinned   = fixed,
+        excluded = excluded
+      )
+
+      queue <- c(queue, as.list(deps))
+      upgraded <- c(upgraded, package)
+
+    }
+
+    if (length(upgraded) == count)
+      break
 
   }
 
   # warn about any remaining unsatisfied version requirements
+  descriptions <- as.list(envir)
   renv_graph_requirements_check(descriptions, requirements)
 
   descriptions
 
 }
 
-renv_graph_resolve <- function(remote, envir, records = NULL, fields = NULL, override = FALSE) {
+renv_graph_resolve <- function(remote,
+                               envir,
+                               sources,
+                               records = NULL,
+                               fields = NULL,
+                               override = FALSE,
+                               pinned = character(),
+                               excluded = NULL)
+{
+  # a package's Remotes shouldn't replace a record pinned by the caller, e.g.
+  # a lockfile record during restore(), a project-level Remotes entry, or an
+  # exact version requirement in the project. check the spec before resolving
+  # it, since resolution can mean an API call or a clone
+  # https://github.com/rstudio/renv/issues/2395
+  if (override) {
+    package <- renv_graph_remote_package(remote, records)
+    if (!is.null(package) && renv_graph_pinned_record(package, records, pinned))
+      return(character())
+  }
 
-  # resolve the record; use pre-resolved record if available
-  record <- if (is.character(remote) && !is.null(records[[remote]]))
-    records[[remote]]
-  else
-    renv_remotes_resolve(remote)
+  # use a dependency's Remotes when this package is actually requested,
+  # unless the caller has pinned it to another record
+  record <- if (is.character(remote)) {
+    record <- records[[remote]]
+    if (!renv_graph_pinned_record(remote, records, pinned))
+      record <- sources[[remote]] %||% record
+    record
+  }
+  record <- record %||% renv_remotes_resolve(remote)
 
   # resolve lazy records (functions that produce the actual record)
   if (is.function(record))
@@ -112,6 +235,34 @@ renv_graph_resolve <- function(remote, envir, records = NULL, fields = NULL, ove
   package <- record$Package
   if (package %in% renv_packages_base())
     return(character())
+
+  # the spec might not name the package (e.g. a repository named differently
+  # from the package it contains), so check the resolved record as well
+  if (override && renv_graph_pinned_record(package, records, pinned))
+    return(character())
+
+  # skip packages built for a different operating system, e.g. a Windows-only
+  # package recorded in a lockfile being restored on Linux (#2380)
+  if (renv_record_ostype_incompatible(record))
+    return(character())
+
+  if (override) {
+
+    # Record the source without traversing its dependencies. In particular,
+    # an unused Suggests remote must not enter the graph (#2415). Retain the
+    # first source, as we do for already-resolved non-repository packages.
+    if (!is.null(sources[[package]]))
+      return(character())
+    sources[[package]] <- record
+
+    # A later Remotes entry can still replace a repository package already
+    # selected by another root. Preserve that package's dependency fields
+    # so explicitly requested Suggests are also read from its replacement.
+    if (!exists(package, envir = envir, inherits = FALSE))
+      return(character())
+    fields <- attr(envir[[package]], "dependency_fields", exact = TRUE)
+
+  }
 
   # skip if already resolved; because we use BFS, top-level remotes
   # are always resolved before transitive dependencies, so the first
@@ -141,7 +292,7 @@ renv_graph_resolve <- function(remote, envir, records = NULL, fields = NULL, ove
   # fetch DESCRIPTION-level metadata for this record;
   # renv_graph_description_repository includes cellar via
   # renv_available_packages_latest(cellar = TRUE)
-  desc <- catch(renv_graph_description(record))
+  desc <- catch(renv_graph_description(record, cache = TRUE))
   if (inherits(desc, "error")) {
     desc <- structure(list(),
       resolution_failed = TRUE,
@@ -178,22 +329,34 @@ renv_graph_resolve <- function(remote, envir, records = NULL, fields = NULL, ove
     }
   }
 
+  # remember the record this package was resolved from, so that it can be
+  # retrieved from the same record; the caller's record can differ, e.g. when
+  # a dependency's Remotes replaced it or the project's Remotes supplied it
+  attr(desc, "record") <- record
+  attr(desc, "dependency_fields") <- fields
+
   # store the resolved description
   assign(package, desc, envir = envir)
 
   # return dependencies for the caller to enqueue
-  deps <- renv_graph_deps(desc, fields = fields)
+  deps <- renv_graph_deps(desc, fields = fields, excluded = excluded)
 
-  # resolve any Remotes declared by this package; this pre-populates envir
-  # with the correct (e.g. GitHub) resolution so that when the BFS later
-  # encounters the bare package name, it finds it already resolved.
-  # override = TRUE allows these to replace default repository records
-  # that may have already been resolved into envir
+  # Register Remotes as sources for later dependency lookups, including
+  # indirect dependencies. Only packages already selected for installation
+  # are resolved here, to replace their default repository sources.
   if (config$install.remotes()) {
     remotes <- paste(exclude(desc[["Remotes"]], NA), collapse = ", ")
     specs <- strsplit(remotes, "\\s*,\\s*")[[1L]]
     for (spec in specs) {
-      rdeps <- catch(renv_graph_resolve(spec, envir, records = records, override = TRUE))
+      rdeps <- catch(renv_graph_resolve(
+        remote   = spec,
+        envir    = envir,
+        sources  = sources,
+        records  = records,
+        override = TRUE,
+        pinned   = pinned,
+        excluded = excluded
+      ))
       if (!inherits(rdeps, "error"))
         deps <- c(deps, rdeps)
     }
@@ -203,25 +366,25 @@ renv_graph_resolve <- function(remote, envir, records = NULL, fields = NULL, ove
 
 }
 
-renv_graph_description <- function(record) {
+renv_graph_description <- function(record, cache = FALSE) {
 
   source <- renv_record_source(record, normalize = TRUE)
 
   case(
-    source == "repository"   ~ renv_graph_description_repository(record),
-    source == "bioconductor" ~ renv_graph_description_bioconductor(record),
+    source == "repository"   ~ renv_graph_description_repository(record, cache),
+    source == "bioconductor" ~ renv_graph_description_bioconductor(record, cache),
     source == "github"       ~ renv_graph_description_github(record),
     source == "gitlab"       ~ renv_graph_description_gitlab(record),
     source == "bitbucket"    ~ renv_graph_description_bitbucket(record),
     source == "git"          ~ renv_graph_description_git(record),
     source == "local"        ~ renv_graph_description_local(record),
-    source == "url"          ~ as.list(record),
-    TRUE                     ~ renv_graph_description_repository(record)
+    source == "url"          ~ renv_graph_description_url(record, cache),
+    TRUE                     ~ renv_graph_description_repository(record, cache)
   )
 
 }
 
-renv_graph_description_repository <- function(record) {
+renv_graph_description_repository <- function(record, cache = FALSE) {
 
   package <- record$Package
   version <- record$Version
@@ -233,12 +396,10 @@ renv_graph_description_repository <- function(record) {
   type <- the$install_pkg_type %||% "source"
 
   # try available packages entry (returns full fields including Imports, Depends);
-  # we need these fields for dependency graph resolution;
-  # in strict mode with a URL-valued Repository, search only that repository
-  repository <- record[["Repository"]]
-  strict <- renv_restore_state(key = "strict") %||% FALSE
-  repos <- if (strict && is.character(repository) && grepl("://", repository, fixed = TRUE))
-    renv_repos_baseurl(repository)
+  # we need these fields for dependency graph resolution.
+  # a strict record is only looked for in the repository it names, here and
+  # in the repository lookups below
+  repos <- renv_restore_strict_repository(record)
 
   entry <- catch(
     renv_available_packages_entry(
@@ -246,32 +407,149 @@ renv_graph_description_repository <- function(record) {
       type    = type,
       filter  = version,
       repos   = repos,
-      prefer  = record[["Repository"]]
+      prefer  = if (is.null(repos)) record[["Repository"]]
     )
   )
 
   if (!inherits(entry, "error"))
     return(as.list(entry))
 
-  # try cellar via renv_available_packages_latest (includes cellar = TRUE);
-  # cellar packages won't be found by renv_available_packages_entry.
+  # ask the cellar for the requested version. the lookup of the latest
+  # version, below, only knows the newest source archive in the cellar.
+  # a record pinned to a commit is matched by that commit and not by its
+  # version, as in renv_retrieve_cellar_find()
+  # https://github.com/rstudio/renv/issues/2513
+  pinned <- record$RemoteSha %||% version
+  cellar <- renv_graph_description_cellar_find(package, pinned)
+  if (!is.null(cellar) && !is.null(version))
+    return(as.list(renv_graph_description_cellar(cellar)))
+
+  # try cellar and archive fallback via renv_available_packages_latest;
+  # neither is found by renv_available_packages_entry.
   # NOTE: renv_available_packages_latest only returns limited fields
-  # (Package, Version, etc.) -- no Depends/Imports/LinkingTo, so cellar
-  # records are supplemented from the archive DESCRIPTION below (#2313)
-  latest <- catch(renv_available_packages_latest(package, type = type))
+  # (Package, Version, etc.) -- no Depends/Imports/LinkingTo, so these
+  # records are supplemented from their package DESCRIPTION below
+  #
+  # for a strict record, crandb and P3M are left out as well: each names a
+  # version without knowing whether the recorded repository has it
+  # https://github.com/rstudio/renv/issues/2548
+  latest <- catch(
+    renv_available_packages_latest(
+      package = package,
+      type    = type,
+      repos   = repos,
+      crandb  = is.null(repos),
+      p3m     = is.null(repos)
+    )
+  )
+
+  # with no version requested, the cellar's newest version is used unless a
+  # repository has one at least as new. that version may be a binary, which
+  # the lookup above did not see
+  if (!is.null(cellar)) {
+
+    preferred <-
+      inherits(latest, "error") ||
+      identical(renv_record_source(latest, normalize = TRUE), "cellar") ||
+      renv_version_gt(cellar$Version, latest$Version)
+
+    if (preferred)
+      return(as.list(renv_graph_description_cellar(cellar)))
+
+  }
+
   if (!inherits(latest, "error")) {
     if (is.null(version) || identical(latest$Version, version)) {
+
       if (identical(renv_record_source(latest, normalize = TRUE), "cellar"))
-        latest <- renv_graph_description_cellar(latest)
+        return(as.list(renv_graph_description_cellar(latest)))
+
+      if (renv_record_archived(latest))
+        return(as.list(renv_graph_description_archive_enrich(latest)))
+
+      # what's left names a version without saying what that version depends
+      # on: crandb and P3M only know of versions. describe it as a version
+      # the repositories don't list, keeping the record's own fields. the
+      # record is used as it is when nothing describes that version
+      record$Version <- latest$Version
+      desc <- catch(
+        renv_graph_description_repository_version(
+          record = record,
+          latest = latest,
+          type   = type,
+          repos  = repos,
+          cache  = cache
+        )
+      )
+
+      if (inherits(desc, "error"))
+        return(as.list(latest))
+
+      for (field in names(desc))
+        if (is.null(latest[[field]]))
+          latest[[field]] <- desc[[field]]
+
       return(as.list(latest))
+
     }
+  }
+
+  renv_graph_description_repository_version(
+    record = record,
+    latest = latest,
+    type   = type,
+    repos  = repos,
+    cache  = cache
+  )
+
+}
+
+# describe a version of a package that the repositories' PACKAGES metadata
+# doesn't list. 'latest' is the result of the lookup of the latest version,
+# and 'repos' the repository a strict record is restricted to, if any
+renv_graph_description_repository_version <- function(record,
+                                                      latest,
+                                                      type,
+                                                      repos,
+                                                      cache)
+{
+  package <- record$Package
+  version <- record$Version
+
+  # the lookups that follow each need a request of their own. a package that
+  # will be installed from the cache needs none of them: the cached copy has
+  # the dependencies of what gets installed. this is only for callers that
+  # go on to install the record; record() reports what the repository says
+  # https://github.com/rstudio/renv/issues/2457
+  if (cache && !is.null(version)) {
+    cached <- catch(renv_graph_description_cache(record))
+    if (!inherits(cached, "error"))
+      return(cached)
+  }
+
+  # r-universe stamps packages with the git commit they were built from
+  # ('RemoteUrl' + 'RemoteSha'), and that commit is what the package is
+  # retrieved from when the version is no longer available from the
+  # repository, so read the DESCRIPTION from there. this is exact, and so
+  # is preferred over the version-based lookups that follow
+  # https://github.com/rstudio/renv/issues/2370
+  unifields <- c("RemoteUrl", "RemoteSha")
+  if (!is.null(version) && all(unifields %in% names(record))) {
+    remote <- catch(renv_graph_description_remote(record))
+    if (!inherits(remote, "error"))
+      return(as.list(remote))
   }
 
   # the requested version wasn't found in configured repos; try crandb for the
   # specific version's dependency fields. this must come before any fallback
   # that reuses the latest entry's fields with an overridden version, since
-  # dependency constraints can change between versions (e.g. #2278)
-  if (!is.null(version)) {
+  # dependency constraints can change between versions (e.g. #2278). crandb
+  # records whose dependencies it has mangled are rejected here (#2432).
+  #
+  # this lookup is made unless the user has explicitly turned crandb off --
+  # unlike crandb version selection, which has to be turned on -- as crandb
+  # may not be reachable from their network (#2450)
+  if (!is.null(version) && config$crandb.enabled(default = TRUE)) {
     crandb <- catch(renv_graph_description_crandb(package, version))
     if (!inherits(crandb, "error"))
       return(as.list(crandb))
@@ -288,28 +566,128 @@ renv_graph_description_repository <- function(record) {
       return(as.list(archive))
   }
 
+  # Bioconductor doesn't archive superseded package versions, but it does
+  # record the git commit each package was built from; use its DESCRIPTION
+  # https://github.com/rstudio/renv/issues/2370
+  biocfields <- c("git_url", "git_last_commit")
+  if (!is.null(version) && all(biocfields %in% names(record))) {
+    bioc <- catch(renv_graph_description_bioconductor_git(record))
+    if (!inherits(bioc, "error"))
+      return(as.list(bioc))
+  }
+
   # last-resort fallback when crandb is unreachable or lacks the version: use
   # the latest entry's full fields with the requested version substituted. this
   # may report stale dependency constraints if they changed between versions,
   # so warn that the resolved dependencies may be inaccurate.
+  #
+  # the entry of a strict record comes from the repository it names. an entry
+  # from another repository would carry that repository's URL
+  # https://github.com/rstudio/renv/issues/2550
   if (!is.null(version) && !inherits(latest, "error")) {
-    full <- catch(renv_available_packages_entry(package, type = type))
+
+    full <- catch(
+      renv_available_packages_entry(
+        package = package,
+        type    = type,
+        repos   = repos
+      )
+    )
+
     if (!inherits(full, "error")) {
       fmt <- "could not resolve dependencies for %s %s; using dependencies from the latest version (%s) instead"
       warningf(fmt, package, version, full$Version)
       desc <- as.list(full)
       desc$Version <- version
+
+      # 'File' names the archive of the latest version, not the requested one
+      desc$File <- NULL
+
       return(desc)
     }
   }
 
-  # if we found any entry at all (e.g. version filter excluded it),
-  # use the latest available description
-  if (!inherits(latest, "error"))
-    return(as.list(latest))
-
-  # all lookups failed; signal an error so the caller can warn
+  # all lookups failed; signal an error so the caller can warn. the latest
+  # entry is not used here: it has a version other than the one requested
   stopf("package '%s' is not available", package)
+
+}
+
+# the entry for a package in the cellar: the requested version, or the newest
+# one when no version is requested. a binary is preferred to a source archive
+# of the same version, as in renv_retrieve_cellar_find()
+renv_graph_description_cellar_find <- function(package, version = NULL) {
+
+  # use the binary cellar listing for an explicit binary request
+  types <- renv_package_pkgtypes()
+  if (grepl("\\bbinary\\b", the$install_pkg_type %||% ""))
+    types <- "binary"
+
+  found <- list()
+
+  for (type in types) {
+
+    # this is called for each package being resolved, so list the cellar only
+    # once per operation. the listing is NULL when the cellar has nothing of
+    # this type, and dynamic() only remembers a NULL that is wrapped
+    db <- dynamic(
+      key   = list(type = type),
+      value = list(renv_available_packages_cellar(type))
+    )[[1L]]
+
+    if (is.null(db))
+      next
+
+    # versions are read from file names, which need not hold a valid version
+    parsed <- numeric_version(db$Version, strict = FALSE)
+    keep <- db$Package == package & !is.na(parsed)
+    if (!is.null(version))
+      keep <- keep & db$Version == version
+
+    if (!any(keep))
+      next
+
+    # order() is stable, so that earlier cellars win among equal versions
+    matches <- which(keep)
+    newest <- matches[[order(parsed[matches], decreasing = TRUE)[[1L]]]]
+    entry <- as.list(rows(db, newest))
+    entry$Name <- "__renv_cellar__"
+    found[[type]] <- renv_available_packages_record(entry, type)
+
+  }
+
+  src <- found[["source"]]
+  bin <- found[["binary"]]
+  if (is.null(src) || is.null(bin))
+    return(bin %||% src)
+
+  # choose between the two as is done for a repository
+  renv_available_packages_latest_select(src, bin)
+
+}
+
+renv_graph_description_cache <- function(record) {
+
+  # use the cache entry that renv_graph_install() would install, if any
+  project <- renv_restore_state(key = "project") %||% renv_project_resolve()
+  path <- renv_graph_install_cache_find(record, project)
+  if (is.null(path))
+    stopf("package '%s' is not available from the cache", record$Package)
+
+  # an installed DESCRIPTION also says how that copy was built and installed
+  # ('Built', 'RemoteType', ...). leave those fields out, so that what's left
+  # is what the package's sources declare, and the remote fields are those of
+  # the record being resolved
+  desc <- as.list(renv_description_read(path))
+  pattern <- "^(?:Built$|Github|Remote(?!s$))"
+  desc <- desc[grep(pattern, names(desc), perl = TRUE, invert = TRUE)]
+
+  # the repository the cached copy came from only stands in for one that the
+  # record doesn't name; it's still needed then, as it's what tells a CRAN
+  # package that declares 'biocViews' from a Bioconductor package
+  desc[["Repository"]] <- record[["Repository"]] %||% desc[["Repository"]]
+
+  desc
 
 }
 
@@ -348,29 +726,37 @@ renv_graph_description_cellar <- function(record) {
 
 }
 
+renv_graph_description_archive_enrich <- function(record) {
+
+  # archive indexes only name package versions; read the package DESCRIPTION
+  # before graph traversal so strong dependencies are not silently omitted.
+  # Keep the resolved record's repository fields and archive tag so download
+  # and provenance handling continue to use the archive path.
+  # Deliberately let retrieval / DESCRIPTION errors propagate. Returning the
+  # minimal archive-index record would allow installation to continue without
+  # the package's strong dependencies, which is the bug this enrichment fixes.
+  desc <- renv_graph_description_archive(record)
+  for (field in names(desc))
+    if (is.null(record[[field]]))
+      record[[field]] <- desc[[field]]
+
+  record
+
+}
+
 renv_graph_description_archive <- function(record) {
 
   # resolve the source tarball name for this specific package + version
   name <- renv_retrieve_repos_archive_name(record, type = "source")
 
-  # determine the repositories to search; prefer a recorded Repository,
-  # mirroring renv_retrieve_repos_archive() so we look where retrieve will
-  repos <- getOption("repos")
-  repository <- record[["Repository"]]
-  strict <- renv_restore_state(key = "strict") %||% FALSE
-  if (is.character(repository)) {
-    names(repository) <- names(repository) %||% repository
-    if (grepl("://", repository, fixed = TRUE)) {
-      repos <- when(strict, repository, c(repository, repos))
-    } else if (!strict && repository %in% names(repos)) {
-      matches <- names(repos) == repository
-      repos <- c(repos[matches], repos[!matches])
-    }
-  }
+  # look where retrieval will look for the archive
+  repos <- renv_retrieve_repos_archive_repos(record)
 
-  # download to the shared sources path so that the later retrieve of this
-  # same record reuses the tarball rather than downloading it a second time
-  destfile <- renv_retrieve_path(record, type = "source")
+  # download to the shared sources path, under the name the later retrieve of
+  # this same record will look for, so it reuses the tarball rather than
+  # downloading it a second time. a repository may serve a binary from its
+  # archive, so download it as retrieval does, to be saved by what it contains
+  destfile <- renv_retrieve_path(record, type = "source", name = name)
   ensure_parent_directory(destfile)
 
   for (repo in repos) {
@@ -380,11 +766,11 @@ renv_graph_description_archive <- function(record) {
       next
 
     url <- file.path(root, name)
-    status <- catch(download(url, destfile = destfile, type = "source", quiet = TRUE))
-    if (inherits(status, "error"))
+    path <- catch(renv_retrieve_download(url, destfile, type = "source", quiet = TRUE))
+    if (inherits(path, "error"))
       next
 
-    desc <- catch(renv_description_read(destfile))
+    desc <- catch(renv_description_read(path))
     if (!inherits(desc, "error"))
       return(as.list(desc))
 
@@ -394,7 +780,7 @@ renv_graph_description_archive <- function(record) {
 
 }
 
-renv_graph_description_bioconductor <- function(record) {
+renv_graph_description_bioconductor <- function(record, cache = FALSE) {
 
   # activate Bioconductor repositories in this context
   version <- record[["git_branch"]]
@@ -407,16 +793,71 @@ renv_graph_description_bioconductor <- function(record) {
   project <- renv_restore_state(key = "project") %||% renv_project_resolve()
   renv_scope_bioconductor(project = project, version = version)
 
-  renv_graph_description_repository(record)
+  renv_graph_description_repository(record, cache)
+
+}
+
+renv_graph_description_bioconductor_git <- function(record) {
+
+  path <- renv_scope_tempfile("renv-git-")
+
+  local({
+    renv_scope_options(renv.verbose = FALSE)
+    renv_retrieve_bioconductor_git_impl(record, path)
+  })
+
+  renv_description_read(path)
+
+}
+
+renv_graph_description_remote <- function(record) {
+
+  package <- record$Package
+  url     <- record[["RemoteUrl"]]
+  sha     <- record[["RemoteSha"]]
+  subdir  <- record[["RemoteSubdir"]]
+
+  # for GitHub, the DESCRIPTION can be fetched directly through the API;
+  # otherwise (or if that fails), fetch the commit from git
+  pattern <- "^https?://github[.]com/([^/]+)/([^/]+?)(?:[.]git)?/?$"
+  desc <- if (grepl(pattern, url, perl = TRUE)) {
+    user <- sub(pattern, "\\1", url, perl = TRUE)
+    repo <- sub(pattern, "\\2", url, perl = TRUE)
+    host <- "api.github.com"
+    catch(renv_remotes_resolve_github_description(url, host, user, repo, subdir, sha))
+  }
+
+  if (is.null(desc) || inherits(desc, "error"))
+    desc <- renv_remotes_resolve_git_description(record)
+
+  # make sure the commit provides the version that was requested
+  version <- record$Version
+  if (!identical(desc$Version, version)) {
+    fmt <- "commit '%s' of '%s' provides version %s, not the requested version %s"
+    stopf(fmt, sha, package, desc$Version, version)
+  }
+
+  desc
 
 }
 
 renv_graph_description_crandb <- function(package, version) {
 
-  url <- sprintf("https://crandb.r-pkg.org/%s/%s", package, version)
-  destfile <- renv_scope_tempfile("renv-crandb-")
-  download(url, destfile = destfile, quiet = TRUE)
-  json <- renv_json_read(file = destfile)
+  # if the history couldn't be retrieved, crandb is most likely unreachable,
+  # so don't spend another request (and possibly timeout) on the same host
+  history <- renv_available_packages_crandb_query(package)
+  if (is.null(history))
+    stopf("could not retrieve crandb history for package '%s'", package)
+
+  versions <- if (is.list(history)) history[["versions"]]
+  json <- if (is.list(versions)) versions[[version]]
+
+  if (!is.list(json)) {
+    url <- sprintf("https://crandb.r-pkg.org/%s/%s", package, version)
+    destfile <- renv_scope_tempfile("renv-crandb-")
+    renv_available_packages_crandb_download(url, destfile)
+    json <- renv_json_read(file = destfile)
+  }
 
   # convert to DESCRIPTION-like list
   desc <- list(
@@ -437,6 +878,21 @@ renv_graph_description_crandb <- function(package, version) {
 }
 
 renv_graph_description_crandb_convert <- function(value) {
+
+  # HACK: this check works around a defect in crandb. crandb stores each
+  # dependency field as a JSON object keyed by package name, and its JSON
+  # serializer renames duplicated keys with make.unique(); a package listed
+  # twice in a field (e.g. 'utils' in partykit 1.3-0) is served as 'utils'
+  # and 'utils.1'. that is indistinguishable from a dependency on a real
+  # package called 'utils.1', so rather than guess, reject these records and
+  # let callers fall back to a source with the original DESCRIPTION (#2432)
+  keys <- names(value)
+  base <- sub("[.][0-9]+$", "", keys)
+  ambiguous <- keys[base != keys & base %in% keys]
+  if (length(ambiguous)) {
+    fmt <- "crandb dependency names are ambiguous: %s"
+    stopf(fmt, paste(shQuote(ambiguous), collapse = ", "))
+  }
 
   parts <- enum_chr(value, function(name, version) {
     sprintf("%s (%s)", name, version)
@@ -535,23 +991,126 @@ renv_graph_description_local <- function(record) {
 
 }
 
-renv_graph_deps <- function(desc, fields = NULL) {
+renv_graph_description_url <- function(record, cache = FALSE) {
 
-  fields <- fields %||% c("Depends", "Imports", "LinkingTo")
+  # a record resolved from a URL carries only the package's name and version;
+  # its dependency fields are in the archive downloaded while resolving it
+  desc <- renv_graph_description_url_archive(record, record$Path)
+  if (!is.null(desc))
+    return(desc)
 
-  deps <- character()
-  for (field in fields) {
-    value <- renv_description_parse_field(desc[[field]])
-    deps <- c(deps, value$Package)
+  # a lockfile record that lists dependencies is used as it is
+  strong <- c("Depends", "Imports", "LinkingTo")
+  if (any(strong %in% names(record)))
+    return(as.list(record))
+
+  # a record that lists none may only be missing them: lockfiles written by
+  # older versions of renv have no dependency fields. the package would then
+  # be installed before its dependencies, so read its DESCRIPTION: from the
+  # cache when the package is there, or else from its archive, which has to
+  # be downloaded to install the package anyway (#2533)
+  if (cache) {
+    cached <- catch(renv_graph_description_cache(record))
+    if (!inherits(cached, "error"))
+      return(cached)
   }
 
-  # exclude base packages (R, utils, methods, etc.)
-  deps <- setdiff(unique(deps), renv_packages_base())
+  url <- renv_retrieve_url_resolve(record)
+  if (is.null(url))
+    return(as.list(record))
+
+  resolved <- catch(renv_remotes_resolve_url(url, quiet = TRUE))
+  if (inherits(resolved, "error"))
+    return(as.list(record))
+
+  desc <- renv_graph_description_url_archive(record, resolved$Path)
+  desc %||% as.list(record)
+
+}
+
+# the description of a URL record, read from the archive at 'path';
+# NULL if there is no archive there for the record's package and version
+renv_graph_description_url_archive <- function(record, path) {
+
+  if (is.null(path) || !file.exists(path))
+    return(NULL)
+
+  desc <- catch(renv_description_read(path))
+  if (inherits(desc, "error"))
+    return(NULL)
+
+  # archives are stored by URL, so the one at this path can have been replaced
+  # by another version since the record was written
+  same <-
+    identical(desc$Package, record$Package) &&
+    identical(desc$Version, record$Version)
+
+  if (!same)
+    return(NULL)
+
+  # an archive can have remote fields of its own; those from r-universe say
+  # where the package was built from. leave them out, so that the remote
+  # fields are those of the record, and the package is retrieved from its URL
+  desc <- as.list(desc)
+  pattern <- "^(?:Github|Remote(?!s$))"
+  desc[grep(pattern, names(desc), perl = TRUE, invert = TRUE)]
+
+}
+
+# add the dependencies of the packages in 'deps' that are described in
+# 'external', recursively. 'external' describes packages left out of the
+# install graph (e.g. linked from the cache): they are put in the library
+# without waiting for their own dependencies, so the packages depending on
+# them have to wait instead. this restores the edges lost by leaving them out
+renv_graph_deps_expand <- function(deps, external) {
+
+  if (length(external) == 0L)
+    return(deps)
+
+  seen <- character()
+  queue <- intersect(deps, names(external))
+  while (length(queue) > 0L) {
+    package <- queue[[1L]]
+    queue <- queue[-1L]
+    if (package %in% seen)
+      next
+    seen <- c(seen, package)
+    more <- renv_graph_deps(external[[package]])
+    deps <- union(deps, more)
+    queue <- c(queue, setdiff(intersect(more, names(external)), seen))
+  }
+
   deps
 
 }
 
-renv_graph_requirements <- function(descriptions) {
+renv_graph_deps <- function(desc, fields = NULL, excluded = NULL) {
+
+  # a package can't be installed without its strong dependencies, so these
+  # are returned whatever fields were selected, as with dependencies =
+  # "Suggests" (#2519), and can't be left out on request (#1872).
+  #
+  # the selected fields are read first, in the order given: packages are
+  # resolved in the order returned, and the first Remotes entry seen for a
+  # package is the one used
+  strong <- c("Depends", "Imports", "LinkingTo")
+
+  deps <- required <- character()
+  for (field in union(fields, strong)) {
+    value <- renv_description_parse_field(desc[[field]])
+    deps <- c(deps, value$Package)
+    if (field %in% strong)
+      required <- c(required, value$Package)
+  }
+
+  deps <- setdiff(deps, setdiff(excluded, required))
+
+  # exclude base packages (R, utils, methods, etc.)
+  setdiff(deps, renv_packages_base())
+
+}
+
+renv_graph_requirements <- function(descriptions, project = NULL) {
 
   requirements <- new.env(parent = emptyenv())
 
@@ -565,10 +1124,23 @@ renv_graph_requirements <- function(descriptions) {
       if (nrow(explicit) == 0L)
         next
       explicit$RequiredBy <- desc$Package
+      explicit$Project <- FALSE
       for (i in seq_len(nrow(explicit))) {
         pkg <- explicit$Package[[i]]
         requirements[[pkg]] <- c(requirements[[pkg]], list(explicit[i, ]))
       }
+    }
+  }
+
+  # include constraints declared by the project itself
+  explicit <- renv_project_requirements(project)
+  if (NROW(explicit)) {
+    explicit$RequiredBy <- explicit$Source
+    explicit$Source <- NULL
+    explicit$Project <- TRUE
+    for (i in seq_len(nrow(explicit))) {
+      pkg <- explicit$Package[[i]]
+      requirements[[pkg]] <- c(requirements[[pkg]], list(explicit[i, ]))
     }
   }
 
@@ -581,17 +1153,103 @@ renv_graph_requirements <- function(descriptions) {
 
 }
 
-renv_graph_compatible <- function(version, requirements) {
+# is this package's version pinned, such that the project's own constraints
+# shouldn't upgrade it? lazy records (from the project DESCRIPTION) resolve
+# on demand, and so don't count as pins by themselves
+renv_graph_pinned <- function(package, records, desc, pinned = character()) {
 
-  if (is.null(requirements) || nrow(requirements) == 0L)
+  if (renv_graph_pinned_record(package, records, pinned))
     return(TRUE)
 
-  rversion <- numeric_version(version)
-  all(map_lgl(seq_len(nrow(requirements)), function(i) {
-    expr <- call(requirements$Require[[i]], rversion, requirements$Version[[i]])
-    eval(expr, envir = baseenv())
-  }))
+  # packages from a non-repository source (e.g. a Remotes entry) can't be
+  # upgraded by swapping in the latest repository version
+  source <- renv_record_source(desc, normalize = TRUE)
+  !source %in% c("repository", "bioconductor")
 
+}
+
+# did the caller pin this package to a particular record?
+renv_graph_pinned_record <- function(package, records, pinned = character()) {
+
+  # packages the project pins, e.g. via its Remotes field
+  if (package %in% pinned)
+    return(TRUE)
+
+  # explicit records from the caller, e.g. lockfile records or 'pkg@version'
+  record <- records[[package]]
+  if (is.null(record) || is.function(record))
+    return(FALSE)
+
+  # a strict record without a version, as in a retried restore, is still
+  # pinned to the repository it names
+  !is.null(record$Version) || !is.null(renv_restore_strict_repository(record))
+
+}
+
+# the package a remote spec refers to, when that can be told without resolving
+# the spec: a 'pkg=' prefix or a repository spec names the package directly.
+# a git repository (or the sub-directory within it) is normally named after
+# the package it contains, but not always, so that guess is only trusted when
+# the caller's record for the guessed package comes from a repository of the
+# same name. NULL when it can't be told
+renv_graph_remote_package <- function(remote, records = NULL) {
+
+  if (!is.character(remote))
+    return(NULL)
+
+  parsed <- catch(renv_remotes_parse(remote))
+  if (inherits(parsed, "error"))
+    return(NULL)
+
+  if (!is.null(parsed$package))
+    return(parsed$package)
+
+  path <- parsed$subdir %||% parsed$repo
+  if (is.null(path))
+    return(NULL)
+
+  guess <- renv_graph_repository_name(path)
+  record <- records[[guess]]
+  if (is.null(record) || is.function(record))
+    return(NULL)
+
+  repo <- record$RemoteSubdir %||% record$RemoteRepo %||% record$RemoteUrl
+  if (!is.null(repo) && identical(renv_graph_repository_name(repo), guess))
+    guess
+
+}
+
+# the name of a git repository (or of a sub-directory within it) given its
+# path or URL, e.g. 'bread' for 'git@gitlab.com:baker/bread.git'
+renv_graph_repository_name <- function(path) {
+  sub("\\.git$", "", basename(path))
+}
+
+# the requirements that actually constrain a package: project-level
+# constraints are dropped for pinned packages (see renv_graph_pinned())
+renv_graph_requirements_active <- function(requirements, desc) {
+
+  if (is.null(requirements) || !isTRUE(attr(desc, "pinned", exact = TRUE)))
+    return(requirements)
+
+  requirements[!requirements$Project, ]
+
+}
+
+# which rows of 'requirements' does 'version' fail to satisfy?
+renv_graph_unsatisfied <- function(version, requirements) {
+
+  if (is.null(requirements) || nrow(requirements) == 0L)
+    return(logical())
+
+  !map_lgl(seq_len(nrow(requirements)), function(i) {
+    renv_version_satisfies(version, requirements$Require[[i]], requirements$Version[[i]])
+  })
+
+}
+
+renv_graph_compatible <- function(version, requirements) {
+  !any(renv_graph_unsatisfied(version, requirements))
 }
 
 renv_graph_requirements_check <- function(descriptions, requirements) {
@@ -608,22 +1266,15 @@ renv_graph_requirements_check <- function(descriptions, requirements) {
     if (is.null(version))
       next
 
-    if (renv_graph_compatible(version, reqs))
-      next
-
     # find which requirements are unsatisfied
-    rversion <- numeric_version(version)
-    for (i in seq_len(nrow(reqs))) {
-      expr <- call(reqs$Require[[i]], rversion, reqs$Version[[i]])
-      if (!eval(expr, envir = baseenv())) {
-        fmt <- "'%s' requires '%s %s %s', but '%s %s' will be installed"
-        msg <- sprintf(fmt,
-          reqs$RequiredBy[[i]],
-          package, reqs$Require[[i]], reqs$Version[[i]],
-          package, version
-        )
-        messages <- c(messages, msg)
-      }
+    for (i in which(renv_graph_unsatisfied(version, reqs))) {
+      fmt <- "'%s' requires '%s %s %s', but '%s %s' will be installed"
+      msg <- sprintf(fmt,
+        reqs$RequiredBy[[i]],
+        package, reqs$Require[[i]], reqs$Version[[i]],
+        package, version
+      )
+      messages <- c(messages, msg)
     }
 
   }
@@ -732,7 +1383,7 @@ renv_graph_needs_update <- function(pkg, record, requirements) {
   if (!(pkg %in% state$packages)) {
     installed <- renv_package_libpath_version(pkg)
     if (!is.null(installed)) {
-      reqs <- requirements[[pkg]]
+      reqs <- renv_graph_requirements_active(requirements[[pkg]], record)
       if (renv_graph_compatible(installed, reqs))
         return(FALSE)
     }
@@ -742,14 +1393,17 @@ renv_graph_needs_update <- function(pkg, record, requirements) {
 
 }
 
-renv_graph_adjacency <- function(descriptions) {
+renv_graph_adjacency <- function(descriptions, external = NULL) {
 
   packages <- names(descriptions)
   n <- length(packages)
 
-  # build adjacency: for each package, its deps within the set
+  # build adjacency: for each package, its deps within the set; a dependency
+  # outside the set (e.g. linked from the cache) is followed when 'external'
+  # describes it, since loading it still needs its own dependencies from the set
   adj <- lapply(descriptions, function(desc) {
     deps <- renv_graph_deps(desc)
+    deps <- renv_graph_deps_expand(deps, external)
     intersect(deps, packages)
   })
   names(adj) <- packages
@@ -815,13 +1469,13 @@ renv_graph_sort <- function(descriptions) {
 
 }
 
-renv_graph_waves <- function(descriptions) {
+renv_graph_waves <- function(descriptions, external = NULL) {
 
   packages <- names(descriptions)
   if (length(packages) == 0L)
     return(list())
 
-  g <- renv_graph_adjacency(descriptions)
+  g <- renv_graph_adjacency(descriptions, external = external)
   indegree <- g$indegree
 
   # iterative peeling: each iteration collects all packages with in-degree 0
@@ -905,19 +1559,29 @@ renv_graph_url_repository <- function(desc) {
   # NeedsCompilation checks, and toolchain availability
   #
   # include custom repository URL (if any) so packages only
-  # available on non-standard repositories can be found;
-  # in strict mode, use only the recorded URL
+  # available on non-standard repositories can be found.
+  #
+  # a strict record is only looked for in the repository it names. P3M and
+  # crandb are not that repository, so neither is asked
+  # https://github.com/rstudio/renv/issues/2551
+  pinned <- renv_restore_strict_repository(desc)
   repository <- desc[["Repository"]]
-  strict <- renv_restore_state(key = "strict") %||% FALSE
-  repos <- if (is.character(repository) && grepl("://", repository, fixed = TRUE)) {
+  repos <- pinned %||% if (is.character(repository) && grepl("://", repository, fixed = TRUE)) {
     baseurl <- renv_repos_baseurl(repository)
     current <- getOption("repos")
     matches <- any(renv_repos_matches(baseurl, current))
-    augmented <- when(matches, current, c(baseurl, current))
-    when(strict, baseurl, augmented)
+    when(matches, current, c(baseurl, current))
   }
 
-  record <- catch(renv_available_packages_latest(package, repos = repos))
+  record <- catch(
+    renv_available_packages_latest(
+      package = package,
+      repos   = repos,
+      crandb  = is.null(pinned),
+      p3m     = is.null(pinned)
+    )
+  )
+
   if (inherits(record, "error"))
     return(NULL)
 
@@ -925,23 +1589,49 @@ renv_graph_url_repository <- function(desc) {
   if (is.null(version) || identical(record$Version, version))
     return(renv_graph_url_repository_record(desc, record))
 
-  # the latest version doesn't match; try a version-filtered lookup
-  # using the same type that was selected for the latest
-  type <- attr(record, "type", exact = TRUE) %||% "source"
-  entry <- catch(renv_available_packages_entry(
-    package = package,
-    type    = type,
-    filter  = version,
-    prefer  = desc[["Repository"]]
-  ))
+  # the latest version doesn't match; try a version-filtered lookup.
+  #
+  # normally we reuse the type selected for the latest record, but records
+  # from crandb carry no type tag -- and because crandb isn't restricted to
+  # the configured repositories, it can report a version those repositories
+  # don't have (e.g. when they're pinned to a dated snapshot), so it's these
+  # untagged records that tend to land here. assuming source for them would
+  # build from source even when a binary of the requested version is
+  # available, so honor the requested package type instead (#2345)
+  tagtype <- attr(record, "type", exact = TRUE)
+  types <- if (is.null(tagtype))
+    renv_graph_url_repository_types()
+  else
+    tagtype
 
-  if (!inherits(entry, "error")) {
-    tagged <- renv_available_packages_record(entry, type)
-    return(renv_graph_url_repository_record(desc, tagged))
+  # a strict record's version is only looked for in the repository it names
+  # https://github.com/rstudio/renv/issues/2550
+  for (type in types) {
+
+    entry <- catch(renv_available_packages_entry(
+      package = package,
+      type    = type,
+      repos   = pinned,
+      filter  = version,
+      prefer  = if (is.null(pinned)) desc[["Repository"]]
+    ))
+
+    if (!inherits(entry, "error")) {
+      tagged <- renv_available_packages_record(entry, type)
+      return(renv_graph_url_repository_record(desc, tagged))
+    }
+
   }
 
-  # the requested version is not in current available packages;
-  # try the CRAN-style archive (source only)
+  # the requested version is not in current available packages. P3M may
+  # still have a binary for it, from the snapshot taken when it was current;
+  # prefer that over building the archived sources, as sequential retrieval
+  # does (renv_retrieve_repos())
+  info <- renv_graph_url_repository_p3m(desc)
+  if (!is.null(info))
+    return(info)
+
+  # otherwise, try the CRAN-style archive (source only)
   baseurl <- renv_repos_baseurl(attr(record, "url", exact = TRUE))
   root <- renv_retrieve_repos_archive_root(baseurl, as.list(desc))
 
@@ -950,7 +1640,7 @@ renv_graph_url_repository <- function(desc) {
     reponame <- attr(record, "name", exact = TRUE)
     name <- renv_retrieve_repos_archive_name(as.list(desc), "source")
     url <- file.path(root, name)
-    destfile <- renv_retrieve_path(as.list(desc), type = "source")
+    destfile <- renv_retrieve_path(as.list(desc), type = "source", name = name)
     return(list(
       url      = url,
       destfile = destfile,
@@ -966,15 +1656,90 @@ renv_graph_url_repository <- function(desc) {
 
 }
 
+# the P3M binary for this record on the current platform, if P3M is in use
+# and its database knows of one
+renv_graph_url_repository_p3m <- function(desc) {
+
+  if (!renv_p3m_enabled(the$install_pkg_type))
+    return(NULL)
+
+  # a strict record is only retrieved from the repository it names
+  if (!is.null(renv_restore_strict_repository(desc)))
+    return(NULL)
+
+  # a failure to refresh or read the P3M database shouldn't abort
+  # resolution; the archive remains available
+  record <- as.list(desc)
+  date <- catch(renv_retrieve_repos_p3m_date(record))
+  if (inherits(date, "error") || is.null(date))
+    return(NULL)
+
+  suffix <- contrib.url("", type = "binary")
+  base <- renv_p3m_url(date, suffix)
+  name <- renv_retrieve_name(record, type = "binary")
+
+  list(
+    url      = file.path(base, name),
+    destfile = renv_retrieve_path(record, type = "binary"),
+    type     = "repository",
+    pkgtype  = "binary",
+    repourl  = base,
+    reponame = "P3M"
+  )
+
+}
+
+# the package types to search, in preference order, when the record we're
+# resolving carries no type tag of its own
+renv_graph_url_repository_types <- function() {
+
+  type <- the$install_pkg_type %||% getOption("pkgType", default = "source")
+
+  # on platforms where only source packages are supported, "both" collapses
+  # to source; see renv_available_packages_latest_repos() (#2275)
+  if (identical(.Platform$pkgType, "source") && identical(type, "both"))
+    type <- "source"
+
+  if (identical(type, "source"))
+    return("source")
+
+  if (grepl("\\bbinary\\b", type))
+    return("binary")
+
+  c("binary", "source")
+
+}
+
 renv_graph_url_repository_record <- function(desc, record) {
 
   type <- attr(record, "type", exact = TRUE) %||% "source"
   repo <- attr(record, "url", exact = TRUE)
   reponame <- attr(record, "name", exact = TRUE)
-  name <- renv_retrieve_repos_archive_name(record, type)
 
+  # an untagged record carries no repository URL. file.path(NULL, name) would
+  # quietly yield character(0), and a zero-length url aborts the whole parallel
+  # download batch when it's unpacked with vapply(). returning NULL instead
+  # routes just this package to the sequential retrieve path
+  if (is.null(repo))
+    return(NULL)
+
+  # the local copy takes its extension from the file the repository
+  # advertises, so that e.g. a '.tar.xz' custom binary is not stored under a
+  # '.tgz' name (#2423)
+  name <- renv_retrieve_repos_archive_name(record, type)
   url <- file.path(repo, name)
-  destfile <- renv_retrieve_path(as.list(desc), type = type)
+  destfile <- renv_retrieve_path(as.list(desc), type = type, name = name)
+
+  # archive enrichment already downloaded and validated this tarball while
+  # reading its DESCRIPTION. route it through sequential retrieval, whose
+  # normal existing-file check reuses it, instead of downloading it again in
+  # the parallel batch. the tarball was saved by the type of package it
+  # contains, so it need not be at the path for the type we asked for
+  if (renv_record_archived(desc)) {
+    candidates <- renv_retrieve_path_candidates(destfile)
+    if (any(file.exists(candidates)))
+      return(NULL)
+  }
 
   # carry repository metadata so install can tag the record
   # for renv_package_augment (RemoteRepos, RemoteReposName)
@@ -1031,16 +1796,11 @@ renv_graph_url_gitlab <- function(desc) {
 
 renv_graph_url_url <- function(desc) {
 
-  url <- desc$RemoteUrl
-  if (is.null(url)) {
-    # fall back to RemotePkgRef parsing (see renv_retrieve_url_resolve)
-    pkgref <- desc$RemotePkgRef
-    if (!is.null(pkgref)) {
-      remote <- renv_remotes_parse(pkgref)
-      if (identical(remote$type, "url"))
-        url <- remote$url
-    }
-  }
+  # Preserve the direct URL if a legacy package reference cannot be parsed.
+  url <- tryCatch(
+    renv_retrieve_url_resolve(desc),
+    error = function(cnd) desc$RemoteUrl
+  )
 
   if (is.null(url))
     return(NULL)
@@ -1060,13 +1820,13 @@ renv_graph_url_local <- function(desc) {
     path <- desc[[field]]
     if (is.null(path) || !nzchar(path))
       next
-    if (!grepl("[/\\\\]|[.](?:zip|tgz|gz)$", path))
+    if (!grepl(paste0("[/\\\\]|", renv_package_ext_pattern()), path, perl = TRUE))
       next
     if (!file.exists(path))
       next
 
     path <- renv_path_normalize(path, mustWork = TRUE)
-    destfile <- renv_retrieve_path(as.list(desc))
+    destfile <- renv_retrieve_path(as.list(desc), name = basename(path))
 
     # use a file URI so the parallel downloaders can handle it uniformly
     url <- paste0("file://", path)
@@ -1091,7 +1851,7 @@ renv_graph_url_cellar <- function(desc) {
   name <- renv_retrieve_repos_archive_name(as.list(desc), type)
   href <- file.path(url, name)
 
-  destfile <- renv_retrieve_path(as.list(desc), type = type)
+  destfile <- renv_retrieve_path(as.list(desc), type = type, name = name)
 
   list(
     url       = href,
@@ -1127,7 +1887,7 @@ renv_graph_install <- function(descriptions) {
   if (length(packages) == 0L)
     return(invisible(list()))
 
-  project <- renv_project_resolve()
+  project <- renv_restore_state(key = "project") %||% renv_project_resolve()
   library <- renv_libpaths_active()
 
   # set up restore state if not already provided by the caller
@@ -1144,7 +1904,6 @@ renv_graph_install <- function(descriptions) {
   # prepare install environment (inherited by subprocesses)
   rlibs <- paste(renv_libpaths_all(), collapse = .Platform$path.sep)
   renv_scope_envvars(R_LIBS = rlibs, R_LIBS_USER = "NULL", R_LIBS_SITE = "NULL")
-  renv_scope_envvars(RENV_WATCHDOG_ENABLED = "FALSE")
   renv_scope_rtools()
 
   tar <- Sys.getenv("R_INSTALL_TAR", unset = renv_tar_exe(default = "internal"))
@@ -1178,10 +1937,14 @@ renv_graph_install <- function(descriptions) {
   # track results, failures, and error messages
   all <- list()
   failed <- stack("character")
+  blocked <- character()
   errors <- stack()
   verbose <- config$install.verbose()
-  jobs <- config$install.jobs()
   timer <- timer()
+
+  # packages are installed at least one at a time; with fewer jobs than that,
+  # we'd wait forever for a worker to become available
+  jobs <- max(1L, config$install.jobs())
 
   progress <- spinner("", 0L)
   defer(progress$restore())
@@ -1190,7 +1953,7 @@ renv_graph_install <- function(descriptions) {
 
   # filter out packages that are already correctly installed;
   # safe to do up front since nothing has been installed yet
-  requirements <- renv_graph_requirements(descriptions)
+  requirements <- renv_graph_requirements(descriptions, project = project)
   remaining <- Filter(function(pkg) {
     renv_graph_needs_update(pkg, descriptions[[pkg]], requirements)
   }, packages)
@@ -1202,23 +1965,19 @@ renv_graph_install <- function(descriptions) {
   cachehits <- list()
   for (pkg in remaining) {
     desc <- descriptions[[pkg]]
-    cacheable <-
-      renv_cache_config_enabled(project = project) &&
-      renv_record_cacheable(desc) &&
-      !renv_restore_rebuild_required(desc)
-
-    if (cacheable) {
-      path <- renv_cache_find(desc)
-      if (renv_cache_package_validate(path)) {
-        cachehits[[pkg]] <- list(record = desc, cache = path)
-      }
-    }
+    path <- renv_graph_install_cache_find(desc, project)
+    if (!is.null(path))
+      cachehits[[pkg]] <- list(record = desc, cache = path)
   }
   remaining <- setdiff(remaining, names(cachehits))
 
   # download all remaining packages in one parallel batch
   count <- 0L
   downloaded <- list()
+
+  # the paths that archives downloaded to private files are destined for,
+  # by package; see renv_retrieve_path_staged()
+  destinations <- list()
 
   if (length(remaining) > 0L) {
 
@@ -1233,6 +1992,26 @@ renv_graph_install <- function(descriptions) {
     streamed <- character()
 
     if (length(downloadable)) {
+
+      # the type of package in an archive can't always be told before it's
+      # downloaded. download such archives to private files, to be published
+      # once we've seen what they contain. an earlier download of one could
+      # be under either tree, for downloaders that look for one
+      alternates <- vector("list", length(downloadable))
+      names(alternates) <- names(downloadable)
+
+      for (pkg in names(downloadable)) {
+        destfile <- downloadable[[pkg]]$destfile
+        if (renv_retrieve_path_staged(destfile)) {
+          destinations[[pkg]] <- destfile
+          alternates[[pkg]] <- renv_retrieve_path_candidates(destfile)
+          downloadable[[pkg]]$destfile <- renv_retrieve_path_staging(destfile)
+        }
+      }
+
+      # clean up those left unpublished, e.g. by a failed download
+      unpublished <- map_chr(downloadable[names(destinations)], `[[`, "destfile")
+      defer(unlink(unpublished))
 
       urls      <- vapply(downloadable, `[[`, character(1L), "url")
       destfiles <- vapply(downloadable, `[[`, character(1L), "destfile")
@@ -1293,10 +2072,11 @@ renv_graph_install <- function(descriptions) {
 
       # perform the actual download
       ok <- renv_download_parallel(
-        urls      = urls,
-        destfiles = destfiles,
-        types     = types,
-        callback  = if (!testing()) callback
+        urls       = urls,
+        destfiles  = destfiles,
+        types      = types,
+        callback   = if (!testing()) callback,
+        alternates = alternates
       )
 
       # clear up and determine what packages need 'fallback' downloads
@@ -1309,11 +2089,23 @@ renv_graph_install <- function(descriptions) {
 
     }
 
+    # make legacy retrieval use the records chosen by the graph, so each
+    # package comes from the same source as its metadata
+    restore <- renv_restore_state()
+    for (pkg in packages) {
+      resolved <- attr(descriptions[[pkg]], "record", exact = TRUE)
+      if (!is.null(resolved))
+        restore$records[[pkg]] <- resolved
+    }
+
     # sequential fallback for unsupported sources or failed parallel downloads;
     # remember why each retrieval failed, so the reason can be reported
     # https://github.com/rstudio/renv/issues/2340
     downloaderrors <- list()
     for (pkg in fallbacks) {
+
+      # sequential retrieval publishes the archive itself
+      destinations[[pkg]] <- NULL
 
       status <- catch({
         renv_scope_options(renv.download.headers = NULL)
@@ -1403,9 +2195,8 @@ renv_graph_install <- function(descriptions) {
   # ── Phase 2: Classify and install all packages ───────────────
   # Both binary and source packages participate in the same
   # dependency-ordered installation.  The only difference is the
-  # install method: binaries are file copies / extractions done
-  # synchronously; source packages are built via R CMD INSTALL
-  # in worker subprocesses.
+  # install method: binaries are copied / extracted by workers;
+  # source packages are built via R CMD INSTALL.
 
   entries <- list()
 
@@ -1418,6 +2209,17 @@ renv_graph_install <- function(descriptions) {
     }
 
     type <- renv_graph_install_classify(record)
+
+    # an archive downloaded to a private file can be published, now that we
+    # know the type of package it contains. should that fail outright, the
+    # archive is still installed from the private file
+    path <- destinations[[package]]
+    if (!is.null(path)) {
+      published <- catch(renv_retrieve_path_publish(record$Path, path, type))
+      if (!inherits(published, "error"))
+        record$Path <- published
+    }
+
     entries[[package]] <- list(record = record, type = type)
 
   }
@@ -1427,11 +2229,41 @@ renv_graph_install <- function(descriptions) {
   installnames <- setdiff(names(entries), failed$data())
   installdescs <- descriptions[intersect(installnames, names(descriptions))]
 
+  # another process sharing the cache (e.g. a concurrent restore) may have
+  # cached a package since we checked the cache up front; so, just before
+  # committing to a build, check the cache again and install from there if
+  # we can, rather than building the same package a second time
+  cached <- function(pkg) {
+
+    record <- descriptions[[pkg]]
+    cache <- renv_graph_install_cache_find(record, project)
+    if (is.null(cache))
+      return(FALSE)
+
+    # if installing from the cache fails for any reason, just build the
+    # package as we were going to anyway
+    if (showstatus) progress$clear()
+    status <- catch(renv_install_package_cache(record, cache, linker))
+    if (inherits(status, "error"))
+      return(FALSE)
+
+    all[[pkg]] <<- record
+    TRUE
+
+  }
+
   # shared closure for processing one completed package;
   # callbacks accumulates per-package backup-restore functions
   callbacks <- list()
 
   handle <- function(pkg, result) {
+    # restore any previous installation if this one failed, including when
+    # finalization throws
+    on.exit(callbacks[[pkg]](), add = TRUE)
+
+    # a finished package is progress: keep our locks from being taken over
+    renv_lock_refresh()
+
     entry <- entries[[pkg]]
     installpath <- file.path(installdir, pkg)
     isbinary <- identical(entry$type, "binary")
@@ -1439,23 +2271,49 @@ renv_graph_install <- function(descriptions) {
 
     if (result$success && file.exists(installpath)) {
       renv_install_step_ok(message, entry$record, elapsed = result$elapsed)
-      renv_graph_install_finalize(entry$record, entry$prepared, installdir, project, linkable)
+
+      # remove a package that failed finalization, so that the callback
+      # restores the previous installation rather than discarding it
+      tryCatch({
+
+        # a binary worker reports a failed load test alongside a successful
+        # install, so that it surfaces like any other finalization error
+        if (!is.null(result$error))
+          stop(result$error)
+
+        renv_graph_install_finalize(
+          entry$record,
+          entry$prepared,
+          installdir,
+          project,
+          linkable,
+          test = !isTRUE(result$tested)
+        )
+
+      }, error = function(err) {
+        unlink(installpath, recursive = TRUE)
+        stop(err)
+      })
+
       all[[pkg]] <<- entry$record
     } else {
       unlink(installpath, recursive = TRUE)
       renv_install_step_error(entry$record)
       if (verbose) writeLines(result$output)
-      errors$push(list(package = pkg, message = "install failed", output = result$output))
+      reason <- renv_graph_install_reason(result)
+      errors$push(list(package = pkg, message = reason, output = result$output))
       failed$push(pkg)
     }
-
-    callbacks[[pkg]]()
   }
+
+  # packages linked from the cache are not part of the graph, but packages
+  # depending on them still have to wait for their dependencies
+  external <- descriptions[names(cachehits)]
 
   if (getRversion() >= "4.0") {
 
     # ready-queue event loop (live Kahn's algorithm)
-    graph <- renv_graph_adjacency(installdescs)
+    graph <- renv_graph_adjacency(installdescs, external = external)
     indegree <- graph$indegree
     revadj <- graph$revadj
 
@@ -1465,26 +2323,125 @@ renv_graph_install <- function(descriptions) {
     defer(close(server$socket))
     active <- list()
 
+    # whether a worker has reached 'server', and whether 'server' has already
+    # replaced one on another port because none had
+    reached <- FALSE
+    moved <- FALSE
+
+    # worker scripts and data live in one directory, removed once installation
+    # completes: on Windows, an exiting worker still holds its script open for
+    # a moment after sending its result, so deleting it right away would wait
+    workdir <- tempfile("renv-install-workers-")
+    ensure_directory(workdir)
+    defer(renv_graph_install_workdir_remove(workdir))
+
+    # the first finalization error (e.g. a binary failing its load test),
+    # re-signaled once outstanding workers have finished
+    aborted <- NULL
+
+    # binary packages are installed by a pool of up to 'jobs' persistent
+    # workers, each handling one package at a time: starting an R process
+    # per package would cost more than installing most binaries
+    pool <- list()
+    poolid <- 0L
+
+    # clean up every outstanding worker if the event loop exits early
+    # (e.g. on interrupt)
+    defer({
+      for (worker in active)
+        if (is.null(worker$worker))
+          renv_graph_install_worker_cleanup(worker)
+      for (worker in pool)
+        renv_graph_install_pool_close(worker)
+    })
+
     if (showstatus)
       progress$reset("Installing", length(installnames))
 
-    timeout <- getOption("renv.install.timeout", default = 3600L)
-    deadline <- Sys.time() + timeout
+    # each package may take at most this long (in seconds) to install; by
+    # default there is no limit, since large packages can legitimately take
+    # hours to build from source, and workers that die are detected through
+    # their socket closing rather than by a timeout (#2437)
+    timeout <- config$install.timeout() %||% Inf
+    if (!is.finite(timeout) || timeout <= 0)
+      timeout <- Inf
+
+    # once 'pkg' is installed, its dependents are one step closer to ready
+    release <- function(pkg) {
+      for (dependent in revadj[[pkg]]) {
+        indegree[[dependent]] <<- indegree[[dependent]] - 1L
+        if (indegree[[dependent]] == 0L)
+          ready <<- c(ready, dependent)
+      }
+    }
+
+    # record the result for 'pkg', then unblock its dependents. if finalization
+    # fails, stop launching packages, but let outstanding workers finish so
+    # they don't modify the library after we've returned, and so their
+    # previous installations are restored.
+    #
+    # the error is re-signaled rather than recorded as a failed install, so
+    # that finalization errors (e.g. a binary failing its load test) keep
+    # surfacing as errors from install() and restore() rather than entering
+    # restore()'s retry flow; the trade-off is that the error is reported
+    # only once in-flight workers have finished
+    complete <- function(pkg, result) {
+
+      if (showstatus) {
+        progress$clear()
+        progress$tick()
+      }
+
+      status <- catch(handle(pkg, result))
+      if (inherits(status, "error")) {
+        aborted <<- aborted %||% status
+        ready <<- character()
+      }
+
+      # decrement dependents' indegree and enqueue newly ready
+      # (on failure: dependents keep indegree > 0, never enqueued)
+      if (result$success && is.null(aborted))
+        release(pkg)
+
+    }
 
     repeat {
 
-      # fill worker slots from ready queue
-      while (length(ready) > 0L) {
-        pkg <- ready[1L]
+      # this loop wakes every few seconds while packages are installed, so a
+      # single long build doesn't leave our locks looking abandoned
+      renv_lock_refresh()
 
+      # fill worker slots from the ready queue. source builds and binary
+      # installs have separate pools of 'jobs' slots, so that ready binaries
+      # aren't held up behind long-running builds
+      i <- 1L
+      while (i <= length(ready)) {
+        pkg <- ready[[i]]
         entry <- entries[[pkg]]
+
+        # install from the cache if the package was cached since we last
+        # looked; this needs no worker slot, so check before waiting for one
+        if (cached(pkg)) {
+          ready <- ready[-i]
+          if (showstatus) progress$tick()
+          release(pkg)
+          next
+        }
+
+        # wait for a slot before preparing this package, as that work would
+        # otherwise be repeated each time we came back to it
+        types <- map_chr(names(active), function(name) entries[[name]]$type)
+        if (sum(types == entry$type) >= jobs) {
+          i <- i + 1L
+          next
+        }
 
         # unpack (if needed) and prepare
         prepared <- catch(renv_graph_install_unpack_and_prepare(
           entry$record, entry$type, staging, installdir
         ))
         if (inherits(prepared, "error")) {
-          ready <- ready[-1L]
+          ready <- ready[-i]
           msg <- conditionMessage(prepared)
           if (showstatus) progress$clear()
           writef("- Failed to prepare '%s': %s", pkg, msg)
@@ -1499,96 +2456,159 @@ renv_graph_install <- function(descriptions) {
 
         callbacks[[pkg]] <- renv_graph_install_backup(installdir, pkg)
 
+        ready <- ready[-i]
+
         if (identical(entry$type, "binary")) {
 
-          # binary packages are just file copies -- install synchronously
-          ready <- ready[-1L]
-
-          t0 <- Sys.time()
-          result <- catch(renv_graph_install_binary(prepared))
-          t1 <- Sys.time()
-          elapsed <- difftime(t1, t0, units = "auto")
-
-          if (showstatus) {
-            progress$clear()
-            progress$tick()
+          # hand the package to an idle binary worker, or start one if the
+          # pool has room; a new worker gets its request once it connects
+          idle <- Filter(function(worker) is.null(worker$package), pool)
+          worker <- if (length(idle) > 0L) {
+            idle[[1L]]
+          } else {
+            poolid <- poolid + 1L
+            id <- as.character(poolid)
+            renv_graph_install_pool_launch(id, server, workdir)
           }
 
-          success <- !inherits(result, "error")
-          output <- if (success) character() else conditionMessage(result)
-          handle(pkg, list(success = success, output = output, elapsed = elapsed))
+          worker$package <- pkg
+          worker$request <- renv_graph_install_binary_request(prepared)
+          if (!is.null(worker$conn))
+            worker <- renv_graph_install_pool_send(worker)
+          pool[[worker$id]] <- worker
 
-          # update indegrees for dependents
-          if (success) {
-            for (dependent in revadj[[pkg]]) {
-              indegree[[dependent]] <- indegree[[dependent]] - 1L
-              if (indegree[[dependent]] == 0L)
-                ready <- c(ready, dependent)
-            }
-          }
-
-        } else {
-
-          # source packages need a worker slot
-          if (length(active) >= jobs)
-            break
-
-          ready <- ready[-1L]
-          active[[pkg]] <- renv_graph_install_launch_socket(
-            prepared, server$port
-          )
+          active[[pkg]] <- list(package = pkg, start = Sys.time(), worker = worker$id)
+          next
 
         }
+
+        active[[pkg]] <- renv_graph_install_launch_socket(prepared, server, workdir)
 
       }
 
       if (length(active) == 0L && length(ready) == 0L)
         break
 
-      # if only ready (binary) packages remain, skip socketSelect
-      if (length(active) == 0L)
-        next
-
       if (showstatus)
         progress$update(names(active))
 
-      # collect connected worker sockets into a named list
+      # fail any package that has exceeded the install timeout. the limit is
+      # per package, so a slow build only fails itself, and the rest of the
+      # install carries on
+      now <- Sys.time()
+      for (pkg in names(active)) {
+
+        elapsed <- difftime(now, active[[pkg]]$start, units = "auto")
+        if (as.double(elapsed, units = "secs") <= timeout)
+          next
+
+        if (showstatus) {
+          progress$clear()
+          progress$tick()
+        }
+
+        fmt <- paste(
+          "package installation timed out after %s;",
+          "see the 'install.timeout' setting in ?renv::config to adjust this limit"
+        )
+        handle(pkg, list(
+          success = FALSE,
+          output  = sprintf(fmt, renv_difftime_format(elapsed)),
+          elapsed = elapsed
+        ))
+
+        id <- active[[pkg]]$worker
+        if (is.null(id)) {
+          renv_graph_install_worker_kill(active[[pkg]])
+          renv_graph_install_worker_cleanup(active[[pkg]])
+        } else {
+          renv_graph_install_worker_kill(pool[[id]])
+          renv_graph_install_pool_close(pool[[id]])
+          pool[[id]] <- NULL
+        }
+
+        active[[pkg]] <- NULL
+
+      }
+
+      # if every worker has been retired, go back and fill the freed slots
+      # (or finish, if nothing is left to install)
+      if (length(active) == 0L)
+        next
+
+      # collect connected worker sockets: one per source package being
+      # built, and one per binary worker
       conns <- list()
       for (pkg in names(active))
         if (!is.null(active[[pkg]]$conn))
           conns[[pkg]] <- active[[pkg]]$conn
 
-      remaining <- as.double(deadline - Sys.time(), units = "secs")
-      if (remaining <= 0) {
-        for (pkg in names(active)) {
-          elapsed <- difftime(
-            Sys.time(), active[[pkg]]$start, units = "auto"
-          )
-          handle(pkg, list(
-            success = FALSE,
-            output  = "worker process timed out",
-            elapsed = elapsed
-          ))
-          renv_graph_install_worker_cleanup(active[[pkg]])
-        }
-        active <- list()
-        break
-      }
+      poolconns <- list()
+      for (id in names(pool))
+        if (!is.null(pool[[id]]$conn))
+          poolconns[[id]] <- pool[[id]]$conn
 
       # wait for activity on server socket (new connections) or
       # worker sockets (results / EOF); server is always first
-      wait <- min(5, remaining)
-      sockets <- c(list(server$socket), conns)
+      wait <- min(5, timeout)
+      sockets <- c(list(server$socket), conns, poolconns)
       flags <- socketSelect(sockets, write = FALSE, timeout = wait)
 
       if (!any(flags)) {
-        # check for workers that never connected (startup timeout)
+
+        # how long each worker that hasn't connected has had to do so
+        now <- Sys.time()
+        waits <- numeric()
         for (pkg in names(active)) {
-          if (!is.null(active[[pkg]]$conn))
-            next
-          elapsed <- as.double(
-            difftime(Sys.time(), active[[pkg]]$start, units = "secs")
-          )
+          id <- active[[pkg]]$worker
+          worker <- if (is.null(id)) active[[pkg]] else pool[[id]]
+          if (is.null(worker$conn))
+            waits[[pkg]] <- as.double(difftime(now, worker$launched, units = "secs"))
+        }
+
+        # if no worker has ever reached this server, another program may be
+        # answering its port: listen on another port, and start those workers
+        # again. the ones started before never hear from us, so they do
+        # nothing (see renv_socket_client()); that includes a worker which
+        # was only slow to start, so being wrong about the port costs little.
+        # only once: two such ports in a row is far less likely than workers
+        # which are slow to start, and those gain nothing from starting again
+        if (!reached && !moved && any(waits > 10)) {
+
+          moved <- TRUE
+          dlog("graph", "no worker has connected on port %i; trying another", server$port)
+
+          replacement <- renv_socket_server()
+          close(server$socket)
+          server <- replacement
+
+          for (pkg in names(waits)) {
+            id <- active[[pkg]]$worker
+            if (is.null(id)) {
+              old <- active[[pkg]]
+              unlink(old$script)
+              prepared <- entries[[pkg]]$prepared
+              new <- renv_graph_install_launch_socket(prepared, server, workdir)
+              new$start <- old$start
+              active[[pkg]] <- new
+            } else {
+              old <- pool[[id]]
+              unlink(old$script)
+              new <- renv_graph_install_pool_launch(id, server, workdir)
+              new$package <- old$package
+              new$request <- old$request
+              pool[[id]] <- new
+            }
+          }
+
+          next
+
+        }
+
+        # fail the packages whose workers never connected (startup timeout)
+        for (pkg in names(waits)) {
+          id <- active[[pkg]]$worker
+          elapsed <- waits[[pkg]]
           if (elapsed > 60) {
             if (showstatus) {
               progress$clear()
@@ -1599,7 +2619,12 @@ renv_graph_install <- function(descriptions) {
               output  = "worker failed to start",
               elapsed = as.difftime(elapsed, units = "secs")
             ))
-            renv_graph_install_worker_cleanup(active[[pkg]])
+            if (is.null(id)) {
+              renv_graph_install_worker_cleanup(active[[pkg]])
+            } else {
+              renv_graph_install_pool_close(pool[[id]])
+              pool[[id]] <- NULL
+            }
             active[[pkg]] <- NULL
             if (showstatus && length(active) > 0L)
               progress$update(names(active))
@@ -1608,32 +2633,60 @@ renv_graph_install <- function(descriptions) {
         next
       }
 
-      # handle new worker connections (server socket is first);
-      # errors here are transient -- the startup timeout (60s)
-      # handles workers that genuinely fail to connect
-      if (flags[[1L]]) {
+      # handle new worker connections (server socket is first): a source
+      # worker announces its package; a binary worker announces its id, and
+      # receives any request assigned to it while it was starting. errors
+      # here are transient -- the startup timeout (60s) handles workers
+      # that genuinely fail to connect.
+      #
+      # workers do nothing until they are welcomed, so take every connection
+      # that is waiting rather than one each time around
+      pending <- flags[[1L]]
+      while (pending) {
+
         conn <- tryCatch(
           socketAccept(
             server$socket,
-            open     = "rb",
+            open     = "r+b",
             blocking = TRUE,
             timeout  = 30
           ),
           error = identity
         )
+
         if (!inherits(conn, "error")) {
-          pkg <- tryCatch(unserialize(conn), error = identity)
-          valid <- is.character(pkg) && (pkg %in% names(active))
-          if (valid) {
-            active[[pkg]]$conn <- conn
+
+          hello <- renv_socket_hello(conn, server)
+          package <- if (is.list(hello)) hello$package
+          id <- if (is.list(hello)) hello$worker
+
+          if (is.character(package) && package %in% names(active)) {
+            renv_socket_welcome(conn, server)
+            reached <- TRUE
+            active[[package]]$conn <- conn
+            active[[package]]$pid <- hello$pid
+          } else if (is.character(id) && id %in% names(pool)) {
+            renv_socket_welcome(conn, server)
+            reached <- TRUE
+            worker <- pool[[id]]
+            worker$conn <- conn
+            worker$pid <- hello$pid
+            if (!is.null(worker$request))
+              worker <- renv_graph_install_pool_send(worker)
+            pool[[worker$id]] <- worker
           } else {
             close(conn)
           }
+
         }
+
+        pending <- socketSelect(list(server$socket), write = FALSE, timeout = 0)
+
       }
 
-      # handle worker results (flags[-1L] corresponds to conns)
-      wflags <- flags[-1L]
+      # handle source worker results (the flags following the server's
+      # correspond to conns)
+      wflags <- flags[seq_along(conns) + 1L]
       for (pkg in names(conns)[wflags]) {
 
         if (is.null(active[[pkg]]))
@@ -1650,26 +2703,49 @@ renv_graph_install <- function(descriptions) {
           units = "auto"
         )
 
-        if (showstatus) {
-          progress$clear()
-          progress$tick()
-        }
-
         result <- renv_graph_install_parse_result(data, elapsed)
 
-        handle(pkg, result)
         renv_graph_install_worker_cleanup(active[[pkg]])
         active[[pkg]] <- NULL
+        complete(pkg, result)
 
-        # decrement dependents' indegree and enqueue newly ready
-        if (result$success) {
-          for (dependent in revadj[[pkg]]) {
-            indegree[[dependent]] <- indegree[[dependent]] - 1L
-            if (indegree[[dependent]] == 0L)
-              ready <- c(ready, dependent)
-          }
+        if (showstatus && length(active) > 0L)
+          progress$update(names(active))
+
+      }
+
+      # handle binary worker results; a worker that exited (EOF) takes its
+      # package with it and leaves the pool, to be replaced on demand
+      pflags <- flags[seq_along(poolconns) + 1L + length(conns)]
+      for (id in names(poolconns)[pflags]) {
+
+        worker <- pool[[id]]
+        pkg <- worker$package
+        data <- tryCatch(unserialize(worker$conn), error = function(e) NULL)
+
+        if (is.null(data)) {
+          renv_graph_install_pool_close(worker)
+          pool[[id]] <- NULL
+        } else {
+          worker$package <- NULL
+          pool[[id]] <- worker
         }
-        # on failure: dependents keep indegree > 0, never enqueued
+
+        if (is.null(pkg))
+          next
+
+        elapsed <- difftime(
+          time1 = Sys.time(),
+          time2 = active[[pkg]]$start,
+          units = "auto"
+        )
+
+        # the worker is responsible for load-testing the packages it installs
+        result <- renv_graph_install_parse_result(data, elapsed)
+        result$tested <- TRUE
+
+        active[[pkg]] <- NULL
+        complete(pkg, result)
 
         if (showstatus && length(active) > 0L)
           progress$update(names(active))
@@ -1678,15 +2754,39 @@ renv_graph_install <- function(descriptions) {
 
     }
 
+    # the pool is no longer needed once every binary has been handled
+    for (worker in pool)
+      renv_graph_install_pool_close(worker)
+    pool <- list()
+
+    # report installs that failed while workers were draining before
+    # re-signaling, as the finalization error would otherwise hide them
+    if (!is.null(aborted)) {
+      renv_graph_install_errors(errors$data(), failed$data(), descriptions, external)
+      stop(aborted)
+    }
+
     # mark packages stuck due to failed dependencies
     stuck <- names(indegree)[indegree > 0L]
     stuck <- setdiff(stuck, failed$data())
+
+    # of those, the packages downstream of a failed package were never
+    # attempted, so remember them separately from the packages which failed
+    # themselves. packages stuck for another reason (a dependency cycle)
+    # aren't waiting on a failure, so they are not blocked (#2452)
+    pending <- failed$data()
+    while (length(pending)) {
+      pending <- intersect(unlist(revadj[pending], use.names = FALSE), stuck)
+      pending <- setdiff(pending, blocked)
+      blocked <- c(blocked, pending)
+    }
+
     for (pkg in stuck) failed$push(pkg)
 
   } else {
 
     # R < 4.0 fallback: wave-based, pipe-based collection
-    waves <- renv_graph_waves(installdescs)
+    waves <- renv_graph_waves(installdescs, external = external)
 
     remaining <- installnames
 
@@ -1702,6 +2802,18 @@ renv_graph_install <- function(descriptions) {
         next
 
       wave <- sort(wave)
+
+      # install packages cached since we last looked, before anything else
+      for (pkg in wave) {
+        if (cached(pkg)) {
+          if (showstatus) progress$tick()
+          remaining <- setdiff(remaining, pkg)
+          if (showstatus && length(remaining) > 0L)
+            progress$update(remaining)
+        }
+      }
+
+      wave <- intersect(wave, remaining)
 
       # install binary packages in this wave synchronously first
       for (pkg in wave) {
@@ -1812,7 +2924,8 @@ renv_graph_install <- function(descriptions) {
   # library unchanged for a clean rollback)
   trash <- NULL
   transactional <- config$install.transactional()
-  if (staged && length(all) > 0L && !(transactional && !failed$empty())) {
+  rolledback <- staged && transactional && !failed$empty()
+  if (staged && length(all) > 0L && !rolledback) {
 
     stagepaths <- file.path(templib, names(all))
     stagepaths <- stagepaths[file.exists(stagepaths)]
@@ -1842,8 +2955,14 @@ renv_graph_install <- function(descriptions) {
     renv_filebacked_clear("renv_hash_description", descpaths)
   }
 
+  # packages discarded by a transactional rollback never reached the library;
+  # don't report them as installed, but tell the caller what was discarded;
+  # see renv_graph_install_failed() (#2380)
   n <- length(all)
-  if (n > 0L) {
+  if (rolledback && n > 0L) {
+    writef("Rolled back installation of %s due to errors.", nplural("package", n))
+    all <- structure(list(), rolledback = names(all))
+  } else if (n > 0L) {
     fmt <- "Successfully installed %s in %s."
     elapsed <- timer$tick()
     writef(fmt, nplural("package", n), renv_difftime_format(elapsed))
@@ -1853,34 +2972,120 @@ renv_graph_install <- function(descriptions) {
   if (!is.null(trash))
     unlink(trash, recursive = TRUE)
 
+  # also report which packages failed, so callers can retry them differently
+  # from packages that were merely rolled back; this includes dependencies
+  # outside the requested set, e.g. excluded packages
+  if (!failed$empty())
+    attr(all, "failed") <- failed$data()
+
+  # of those, the 'blocked' packages were never attempted, as one of their
+  # dependencies failed; callers can retry them as originally requested (#2452)
+  if (length(blocked))
+    attr(all, "blocked") <- blocked
+
+  # and why each package failed, so callers can say so in their own errors
+  reasons <- renv_graph_install_reasons(errors$data(), failed$data(), descriptions, external)
+  if (length(reasons))
+    attr(all, "reasons") <- reasons
+
   # report errors
-  renv_graph_install_errors(errors$data(), failed$data(), descriptions)
+  renv_graph_install_errors(errors$data(), failed$data(), descriptions, external)
 
   invisible(all)
 
 }
 
-renv_graph_install_errors <- function(errors, failed, descriptions) {
+# find a valid cache entry for 'record', or NULL if the package can't be
+# installed from the cache -- because the cache is disabled, the record isn't
+# cacheable, the package was requested to be rebuilt, or no valid entry exists
+renv_graph_install_cache_find <- function(record, project) {
+
+  cacheable <-
+    renv_cache_config_enabled(project = project) &&
+    renv_record_cacheable(record) &&
+    !renv_restore_rebuild_required(record)
+
+  if (!cacheable)
+    return(NULL)
+
+  path <- renv_cache_find(record)
+  if (renv_cache_package_validate(path))
+    return(path)
+
+  NULL
+
+}
+
+# determine which of the requested 'packages' failed to install, given the
+# result of renv_graph_install(). packages discarded by a transactional
+# rollback didn't fail themselves; when only such packages are missing, the
+# rollback was caused by something outside the requested set (for example, a
+# dependency discovered during resolution), so report those failures instead
+renv_graph_install_failed <- function(records, packages) {
+
+  rolledback <- attr(records, "rolledback", exact = TRUE)
+  failed <- setdiff(packages, c(names(records), rolledback))
+  if (length(rolledback) && length(failed) == 0L)
+    failed <- attr(records, "failed", exact = TRUE)
+
+  failed
+
+}
+
+# describe, on one line, why the install that gave 'result' failed; the
+# worker's whole output is reported by renv_graph_install_errors()
+renv_graph_install_reason <- function(result) {
+
+  if (result$success)
+    return("install succeeded, but the package is not in the library")
+
+  # R CMD INSTALL says what went wrong on lines starting with 'ERROR:'; a
+  # worker that failed some other way (e.g. by exiting) has only one line
+  output <- result$output
+  reason <- sub("^ERROR:\\s*", "", grep("^ERROR:", output, value = TRUE))
+  if (length(reason) == 0L && length(output) == 1L)
+    reason <- output
+
+  if (length(reason))
+    return(paste("install failed:", paste(reason, collapse = "; ")))
+
+  status <- attr(output, "status", exact = TRUE)
+  if (is.null(status))
+    return("install failed")
+
+  sprintf("install failed [exit status %s]", format(status))
+
+}
+
+# the reason each failed package wasn't installed, as a list named by package
+renv_graph_install_reasons <- function(errors, failed, descriptions, external = NULL) {
+
+  # packages that failed directly
+  reasons <- lapply(errors, `[[`, "message")
+  names(reasons) <- map_chr(errors, `[[`, "package")
+
+  # find packages skipped due to failed dependencies (not in errors themselves);
+  # a package may have been waiting on a dependency it only reaches through
+  # the packages in 'external', as in renv_graph_adjacency()
+  skipped <- setdiff(failed, names(reasons))
+  for (pkg in skipped) {
+    deps <- renv_graph_deps(descriptions[[pkg]])
+    deps <- renv_graph_deps_expand(deps, external)
+    deps_failed <- intersect(deps, failed)
+    reasons[[pkg]] <- sprintf("dependency failed (%s)", paste(deps_failed, collapse = ", "))
+  }
+
+  reasons
+
+}
+
+renv_graph_install_errors <- function(errors, failed, descriptions, external = NULL) {
 
   if (length(errors) == 0L && length(failed) == 0L)
     return(invisible())
 
-  # build summary lines for packages that failed directly
-  messages <- map_chr(errors, function(item) {
-    sprintf("[%s]: %s", item$package, item$message)
-  })
-
-  # find packages skipped due to failed dependencies (not in errors themselves)
-  errpkgs <- map_chr(errors, `[[`, "package")
-  skipped <- setdiff(failed, errpkgs)
-  if (length(skipped) > 0L) {
-    skipmsgs <- map_chr(skipped, function(pkg) {
-      deps <- renv_graph_deps(descriptions[[pkg]])
-      deps_failed <- intersect(deps, failed)
-      sprintf("[%s]: dependency failed (%s)", pkg, paste(deps_failed, collapse = ", "))
-    })
-    messages <- c(messages, skipmsgs)
-  }
+  reasons <- renv_graph_install_reasons(errors, failed, descriptions, external)
+  messages <- sprintf("[%s]: %s", names(reasons), as.character(reasons))
 
   writef("")
   bulletin(
@@ -1889,7 +3094,7 @@ renv_graph_install_errors <- function(errors, failed, descriptions) {
     "You may need to manually download and install these packages."
   )
 
-  # show full R CMD INSTALL output for failed source installs
+  # show worker diagnostics for failed installs
   for (item in errors) {
 
     output <- item$output
@@ -1925,8 +3130,8 @@ renv_graph_install_needs_unpack <- function(record, type) {
   if (nzchar(subdir))
     return(TRUE)
 
-  # R CMD INSTALL only handles .tar.gz / .tgz archives;
-  # other formats (e.g. .zip) must be unpacked first
+  # R CMD INSTALL handles tarballs of any compression itself (it unpacks
+  # them with the internal tar), but .zip archives must be unpacked first
   archtype <- renv_archive_type(record$Path)
   if (!identical(archtype, "tar"))
     return(TRUE)
@@ -1943,10 +3148,14 @@ renv_graph_install_unpack_and_prepare <- function(record, type, staging, library
   path <- record$Path
   isarchive <- identical(renv_file_info(path)$isdir, FALSE)
 
-  # archives can often be used directly: R CMD INSTALL handles source
-  # archives natively, and binary archives can be extracted straight
-  # into the library.  We only need to unpack up front when the
-  # package is nested (RemoteSubdir) or needs pre-building.
+  # binary archives are extracted, and any RemoteSubdir resolved, as part of
+  # installation itself; see renv_graph_install_binary_worker()
+  if (identical(type, "binary"))
+    return(renv_graph_install_prepare(record, path, library, type, isarchive))
+
+  # R CMD INSTALL handles source archives natively, so we only need to
+  # unpack up front when the package is nested (RemoteSubdir), is a zip
+  # archive, or needs pre-building
   if (isarchive && !renv_graph_install_needs_unpack(record, type)) {
     return(renv_graph_install_prepare(record, path, library, type, isarchive = TRUE))
   }
@@ -1980,10 +3189,12 @@ renv_graph_install_prepare <- function(record, path, library, type, isarchive) {
   if (identical(type, "binary")) {
 
     # binary directory: copy into library
-    # binary archive: extract directly into library
+    # binary archive: let the worker extract and move it into the library
     list(
       type    = "binary",
       method  = if (isarchive) "extract" else "copy",
+      archive = if (isarchive) renv_archive_type(path),
+      subdir  = record$RemoteSubdir %||% "",
       path    = path,
       library = library,
       package = package
@@ -2034,9 +3245,9 @@ renv_graph_install_collect <- function(worker) {
 
   conn <- worker$connection
 
-  # readLines blocks until the process exits (EOF on pipe);
+  # this blocks until the process exits (EOF on pipe);
   # if the pipe breaks, the exit status from close() is the real signal
-  lines <- tryCatch(readLines(conn, warn = FALSE), error = identity)
+  lines <- tryCatch(renv_pipe_readlines(conn), error = identity)
   if (inherits(lines, "error"))
     lines <- character()
 
@@ -2053,40 +3264,51 @@ renv_graph_install_collect <- function(worker) {
 
 }
 
-renv_graph_install_launch_socket <- function(prepared, port) {
+# launch a worker process that builds a single source package
+renv_graph_install_launch_socket <- function(prepared, server, workdir = tempdir()) {
 
+  # merge stderr into stdout, as R CMD INSTALL writes its diagnostics
+  # (including the reason an install failed) to stderr
   command <- paste(prepared$command, "2>&1")
+
+  # on Windows, system() runs commands directly, so use cmd.exe for
+  # redirection (see renv_pipe_create() for the extra pair of quotes)
+  if (renv_platform_windows())
+    command <- paste0("cmd.exe /c \"", command, "\"")
+
+  install <- expr(suppressWarnings(system(!!command, intern = TRUE)))
+
   package <- prepared$package
 
   # build a self-contained R script that:
   # 1. connects to the parent immediately and sends the package name (hello)
-  # 2. runs the install command
+  # 2. installs the package, once the parent has answered
   # 3. sends the result on the same connection
   #
   # the persistent connection lets the parent detect worker death via
-  # socketSelect() + EOF, without needing PID files or polling
+  # socketSelect() + EOF, without needing PID files or polling; the pid is
+  # included so the parent can terminate a worker that has timed out
   code <- expr({
 
     main <- function() {
 
-      # connect to socket server created by parent
-      conn <- socketConnection(
-        host     = "127.0.0.1",
-        port     = !!port,
-        open     = "wb",
-        blocking = TRUE,
-        timeout  = 60
+      # connect to the socket server created by the parent, and notify it
+      # of the package we're installing
+      connect <- !!renv_socket_client
+      conn <- connect(
+        port    = !!server$port,
+        token   = !!server$token,
+        reply   = !!server$reply,
+        hello   = list(package = !!package, pid = Sys.getpid()),
+        timeout = 60
       )
       on.exit(close(conn), add = TRUE)
 
-      # notify parent of the package we're installing
-      serialize(!!package, conn)
-
-      # run the install command and send the result back;
+      # install the package and send the result back;
       # on success 'output' is a character vector with a "status"
       # attribute; on error it's a condition object
       output <- tryCatch(
-        suppressWarnings(system(!!command, intern = TRUE)),
+        !!install,
         error = identity
       )
 
@@ -2098,7 +3320,7 @@ renv_graph_install_launch_socket <- function(prepared, port) {
 
   })
 
-  script <- tempfile("renv-install-", fileext = ".R")
+  script <- tempfile("renv-install-", tmpdir = workdir, fileext = ".R")
   writeLines(deparse(code), con = script)
 
   system2(
@@ -2109,13 +3331,201 @@ renv_graph_install_launch_socket <- function(prepared, port) {
     wait    = FALSE
   )
 
-  list(package = package, start = Sys.time(), conn = NULL, script = script)
+  now <- Sys.time()
+  list(
+    package  = package,
+    start    = now,
+    launched = now,
+    conn     = NULL,
+    script   = script
+  )
+
+}
+
+# launch a persistent binary worker: it connects to the parent, announces
+# its id (and pid, so the parent can terminate it on timeout), then installs
+# (and load-tests) packages as requests arrive, until it is sent NULL or the
+# parent goes away
+renv_graph_install_pool_launch <- function(id, server, workdir) {
+
+  # a binary whose dependencies are still being built can keep its worker
+  # waiting for as long as those builds take, which is unbounded by default,
+  # so the worker should only give up when the parent goes away (its socket
+  # then closes). R documents that socket timeouts of up to 31 days are
+  # portable, so use that rather than a timeout tied to the install
+  timeout <- 30L * 86400L
+
+  # the worker uses only base R and utils, including when updating renv or
+  # running a development / embedded copy of renv, so the functions it
+  # needs are embedded in the script
+  code <- expr({
+
+    main <- function() {
+
+      connect <- !!renv_socket_client
+      conn <- connect(
+        port    = !!server$port,
+        token   = !!server$token,
+        reply   = !!server$reply,
+        hello   = list(worker = !!id, pid = Sys.getpid()),
+        timeout = !!timeout
+      )
+      on.exit(close(conn), add = TRUE)
+
+      install <- !!renv_graph_install_binary_worker
+      test <- !!renv_install_test_impl
+
+      repeat {
+
+        # NULL (or a closed connection) means the parent is done with us
+        request <- tryCatch(unserialize(conn), error = function(e) NULL)
+        if (is.null(request))
+          break
+
+        result <- tryCatch({
+          install(request$prepared, request$copy, request$tar)
+          if (!is.null(request$test))
+            test(request$prepared$package, request$test)
+          character()
+        }, error = identity)
+
+        serialize(result, conn)
+
+      }
+
+    }
+
+    main()
+
+  })
+
+  script <- tempfile("renv-worker-", tmpdir = workdir, fileext = ".R")
+  writeLines(deparse(code), con = script)
+
+  system2(
+    command = R(),
+    args    = c("--vanilla", "-s", "-f", renv_shell_path(script)),
+    stdout  = FALSE,
+    stderr  = FALSE,
+    wait    = FALSE
+  )
+
+  list(
+    id       = id,
+    conn     = NULL,
+    package  = NULL,
+    request  = NULL,
+    script   = script,
+    launched = Sys.time()
+  )
+
+}
+
+# everything a binary worker needs to install, and load-test, 'prepared'
+renv_graph_install_binary_request <- function(prepared) {
+  list(
+    prepared = prepared,
+    copy     = config$copy.method(),
+    tar      = renv_tar_exe(default = "internal"),
+    test     = renv_install_test_spec(prepared$package)
+  )
+}
+
+# send the worker its pending request. a write to a worker that has exited
+# fails here, and the package is then failed when its connection reports EOF
+renv_graph_install_pool_send <- function(worker) {
+
+  status <- catch(serialize(worker$request, worker$conn))
+  if (inherits(status, "error")) {
+    dlog("graph", "failed to send request to binary worker %s: %s",
+         worker$id, conditionMessage(status))
+  }
+
+  worker$request <- NULL
+  worker
+
+}
+
+renv_graph_install_pool_close <- function(worker) {
+
+  if (!is.null(worker$conn)) {
+
+    # ask a live worker to exit; one that has already gone just fails here
+    catch(serialize(NULL, worker$conn))
+
+    tryCatch(
+      close(worker$conn),
+      error = function(e) {
+        dlog("graph", "failed to close binary worker %s: %s",
+             worker$id, conditionMessage(e))
+      }
+    )
+
+  }
+
+  # best effort: on Windows, an exiting worker may still hold its script
+  # open, in which case it's removed along with the worker directory
+  invisible(unlink(worker$script) == 0L)
 
 }
 
 renv_graph_install_worker_cleanup <- function(worker) {
-  try(close(worker$conn), silent = TRUE)
-  unlink(worker$script)
+
+  if (!is.null(worker$conn))
+    tryCatch(
+      close(worker$conn),
+      error = function(e) {
+        dlog("graph", "failed to close worker connection for '%s': %s",
+             worker$package, conditionMessage(e))
+      }
+    )
+
+  # best effort: on Windows, an exiting worker may still hold its script
+  # open, in which case it's removed along with the worker directory
+  invisible(unlink(worker$script) == 0L)
+
+}
+
+# terminate a worker that has exceeded the install timeout. this ends the
+# worker's R process; the build it launched (R CMD INSTALL and the compilers
+# under it) is not in a process group of its own, so it is left to exit on
+# its own once its output pipe closes. best effort: a worker that never
+# connected has no known pid, and one that has already exited is just gone
+renv_graph_install_worker_kill <- function(worker) {
+
+  pid <- worker$pid
+  if (is.null(pid))
+    return(invisible(FALSE))
+
+  status <- catch(renv_process_kill(pid))
+  if (inherits(status, "error")) {
+    dlog("graph", "failed to terminate worker process %s: %s",
+         pid, conditionMessage(status))
+    return(invisible(FALSE))
+  }
+
+  invisible(TRUE)
+
+}
+
+renv_graph_install_workdir_remove <- function(workdir) {
+
+  if (unlink(workdir, recursive = TRUE) == 0L)
+    return(invisible(TRUE))
+  else if (!renv_platform_windows())
+    return(invisible(FALSE))
+
+  # On Windows, R can still have its input script open after sending the
+  # result. Retry briefly while workers finish exiting, but don't wait
+  # indefinitely for a failed or unresponsive worker.
+  for (attempt in 1:100) {
+    Sys.sleep(0.05)
+    if (unlink(workdir, recursive = TRUE) == 0L)
+      return(invisible(TRUE))
+  }
+
+  invisible(FALSE)
+
 }
 
 renv_graph_install_parse_result <- function(data, elapsed) {
@@ -2129,7 +3539,18 @@ renv_graph_install_parse_result <- function(data, elapsed) {
     ))
   }
 
-  # an error object means system() itself failed
+  # a binary worker reports a failed load test separately from a failed
+  # install: the package is in place, but can't be finalized
+  if (inherits(data, "renv_install_test_error")) {
+    return(list(
+      success = TRUE,
+      output  = character(),
+      elapsed = elapsed,
+      error   = data
+    ))
+  }
+
+  # an error object means extraction / copying or system() itself failed
   if (inherits(data, "error")) {
     return(list(
       success = FALSE,
@@ -2159,36 +3580,196 @@ renv_graph_install_backup <- function(installdir, pkg) {
 }
 
 renv_graph_install_binary <- function(prepared) {
+  copy <- config$copy.method()
+  tar <- renv_tar_exe(default = "internal")
+  renv_graph_install_binary_worker(prepared, copy, tar)
+}
 
+# This function is embedded in worker scripts: keep it self-contained, with
+# no references to the renv namespace or parent process state. It mirrors
+# renv_package_unpack() and renv_file_copy_dir() using only base R.
+renv_graph_install_binary_worker <- function(prepared, copy, tar) {
+
+  path <- prepared$path
   package <- prepared$package
-  library <- prepared$library
-  installpath <- file.path(library, package)
+  subdir <- prepared$subdir
+  target <- file.path(prepared$library, package)
 
-  if (identical(prepared$method, "copy"))
-    renv_file_copy(prepared$path, installpath, overwrite = TRUE)
-  else
-    renv_archive_decompress(prepared$path, exdir = library)
+  # work within the library so that the final rename stays on one
+  # filesystem; the temporary directory may be a small tmpfs.
+  #
+  # this adds the scratch directory to every extracted path, which matters on
+  # Windows, where R's internal unzip and untar can't write paths longer than
+  # MAX_PATH. staged installs (the default) keep the library path short, so a
+  # shorter scratch location is deliberately not provided: a library path long
+  # enough to hit the limit here is close to hitting it when loading packages
+  scratch <- tempfile(".renv-install-", tmpdir = prepared$library)
+  dir.create(scratch)
+  on.exit(unlink(scratch, recursive = TRUE), add = TRUE)
 
-  invisible(installpath)
+  if (identical(prepared$method, "extract")) {
+
+    unpackdir <- file.path(scratch, "unpack")
+    dir.create(unpackdir)
+
+    status <- if (identical(prepared$archive, "zip")) {
+      # unzip() warns rather than errors when extraction fails
+      status <- tryCatch(utils::unzip(path, exdir = unpackdir), condition = identity)
+      if (inherits(status, "condition"))
+        conditionMessage(status)
+    } else if (identical(prepared$archive, "tar")) {
+      # the internal tar warns about global PAX headers
+      status <- suppressWarnings(utils::untar(path, exdir = unpackdir, tar = tar))
+      if (!identical(status, 0L))
+        paste("exit status", status)
+    } else {
+      "unsupported archive type"
+    }
+
+    if (is.character(status)) {
+      fmt <- "failed to decompress '%s' [%s]"
+      stop(sprintf(fmt, basename(path), status), call. = FALSE)
+    }
+
+    # locate the package's DESCRIPTION file: at the expected location, within
+    # the RemoteSubdir, or as the shallowest one; otherwise accept an archive
+    # re-packed so that the package is at the top level
+    files <- list.files(
+      unpackdir,
+      pattern = "^DESCRIPTION$",
+      recursive = TRUE,
+      all.files = TRUE
+    )
+
+    # a DESCRIPTION at the archive root has no package directory to move
+    files <- grep("/DESCRIPTION$", files, value = TRUE)
+
+    expected <- file.path(package, "DESCRIPTION")
+    matches <- if (!nzchar(subdir) && expected %in% files) {
+      expected
+    } else if (nzchar(subdir)) {
+      pattern <- sprintf("(?:^|/)\\Q%s\\E/DESCRIPTION$", subdir)
+      grep(pattern, files, perl = TRUE, value = TRUE)
+    } else {
+      files[nchar(files) == min(c(nchar(files), Inf))]
+    }
+
+    if (length(matches) != 1L)
+      matches <- grep("^[^/]+/DESCRIPTION$", files, value = TRUE)
+
+    if (length(matches) != 1L) {
+      fmt <- "couldn't find DESCRIPTION file for package '%s' in archive '%s'"
+      stop(sprintf(fmt, package, path), call. = FALSE)
+    }
+
+    source <- file.path(unpackdir, dirname(matches))
+
+  } else {
+
+    # copy the package directory into the scratch directory with the
+    # configured copy method, treating warnings as failures
+    if (nzchar(subdir))
+      path <- file.path(path, subdir)
+
+    source <- file.path(scratch, package)
+    method <- if (is.function(copy)) "custom" else tolower(copy)
+    if (!method %in% c("custom", "r", "cp", "rsync", "robocopy"))
+      method <- if (.Platform$OS.type == "windows") "robocopy" else "cp"
+
+    if (identical(method, "custom")) {
+
+      status <- tryCatch(copy(path, source), warning = identity, error = identity)
+      if (inherits(status, "condition"))
+        stop(conditionMessage(status), call. = FALSE)
+
+    } else if (identical(method, "r")) {
+
+      # R copies the directory to a sub-directory of the requested folder
+      status <- tryCatch(
+        file.copy(path, scratch, recursive = TRUE, copy.mode = TRUE, copy.date = TRUE),
+        warning = identity
+      )
+
+      if (inherits(status, "condition"))
+        stop(conditionMessage(status), call. = FALSE)
+      else if (!all(status))
+        stop(sprintf("failed to copy '%s' to '%s'", path, scratch), call. = FALSE)
+
+      source <- file.path(scratch, basename(path))
+
+    } else {
+
+      from <- path.expand(path)
+      to <- path.expand(source)
+      args <- switch(
+        method,
+        cp = c("-PR", shQuote(sub("/*$", "/", from)), shQuote(to)),
+        rsync = c(
+          if (Sys.info()[["sysname"]] == "Darwin") "-aAX" else "-a",
+          shQuote(sub("/*$", "/", from)),
+          shQuote(to)
+        ),
+        robocopy = c("/E", "/Z", "/R:5", "/W:10", shQuote(from), shQuote(to))
+      )
+
+      output <- suppressWarnings(system2(method, args, stdout = TRUE, stderr = TRUE))
+      status <- attr(output, "status")
+      success <- if (identical(method, "robocopy")) 0:7 else 0L
+      if (!is.null(status) && !status %in% success) {
+        header <- sprintf("error copying directory [error code %i]", status)
+        stop(paste(c(header, output), collapse = "\n"), call. = FALSE)
+      }
+
+    }
+
+  }
+
+  # a copy method may return without producing the package directory
+  if (!dir.exists(source)) {
+    fmt <- "failed to move package to '%s' [no package directory at '%s']"
+    stop(sprintf(fmt, target, source), call. = FALSE)
+  }
+
+  # move the package into place; on Windows, file.rename() can fail
+  # transiently while antivirus software scans the new files (#2156), so
+  # retry there; elsewhere, failures are permanent
+  status <- tryCatch(file.rename(source, target), condition = identity)
+  retries <- if (.Platform$OS.type == "windows") 60L else 0L
+  for (attempt in seq_len(retries)) {
+    if (identical(status, TRUE))
+      break
+    Sys.sleep(1)
+    status <- tryCatch(file.rename(source, target), condition = identity)
+  }
+
+  if (!identical(status, TRUE)) {
+    reason <- if (inherits(status, "condition"))
+      conditionMessage(status)
+    else
+      "unknown error"
+    stop(sprintf("failed to move package to '%s' [%s]", target, reason), call. = FALSE)
+  }
+
+  invisible(target)
 
 }
 
-renv_graph_install_finalize <- function(record, prepared, library, project, linkable) {
+renv_graph_install_finalize <- function(record,
+                                        prepared,
+                                        library,
+                                        project,
+                                        linkable,
+                                        test = TRUE)
+{
 
   package <- record$Package
   installpath <- file.path(library, package)
 
-  # test loading; R CMD INSTALL already tests source packages,
-  # so we only need this for binaries (copy / extract)
-  if (identical(prepared$type, "binary")) {
-    tryCatch(
-      renv_install_test(package),
-      error = function(err) {
-        unlink(installpath, recursive = TRUE)
-        stop(err)
-      }
-    )
-  }
+  # test loading; R CMD INSTALL already tests source packages, and binary
+  # workers test what they install, so this is only needed for binaries
+  # installed in-process
+  if (test && identical(prepared$type, "binary"))
+    renv_install_test(package)
 
   # augment package metadata
   renv_package_augment(installpath, record)

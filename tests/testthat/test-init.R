@@ -54,6 +54,7 @@ test_that("we cannot initialize a project using 'brunch'", {
 test_that("attempts to initialize a project with a missing package is okay", {
 
   renv_tests_scope("missing")
+  renv_scope_options(renv.config.synchronized.check = TRUE)
 
   # package 'missing' does not exist and so cannot be installed;
   # this should warn but not crash with a vapply error
@@ -215,6 +216,35 @@ test_that("init() uses PPM by default", {
   renv_scope_options(repos = c(CRAN = "@CRAN@"))
   repos <- renv_init_repos()
   expect_equal(repos[["CRAN"]], "https://packagemanager.posit.co/cran/latest")
+
+})
+
+test_that("init() uses PPM by default in Positron", {
+  skip_on_cran()
+
+  # the repositories Positron sets when none have been chosen
+  renv_scope_options(repos = structure(
+    c(CRAN = "https://cran.rstudio.com/"),
+    IDE = TRUE
+  ))
+
+  repos <- renv_init_repos()
+  expect_equal(repos[["CRAN"]], "https://packagemanager.posit.co/cran/latest")
+
+  # a repository chosen in Positron's settings carries the same attribute
+  renv_scope_options(repos = structure(
+    c(CRAN = "https://cran.example.org/"),
+    IDE = TRUE
+  ))
+
+  repos <- renv_init_repos()
+  expect_equal(repos[["CRAN"]], "https://cran.example.org/")
+
+  # the same mirror set by the user has no attribute
+  renv_scope_options(repos = c(CRAN = "https://cran.rstudio.com/"))
+
+  repos <- renv_init_repos()
+  expect_equal(repos[["CRAN"]], "https://cran.rstudio.com/")
 
 })
 

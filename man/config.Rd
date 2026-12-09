@@ -59,7 +59,7 @@ Defaults to \code{NULL}.}
 Defaults to \code{"api.bitbucket.org/2.0"}.}
 \subsection{renv.config.copy.method}{The method to use when attempting to copy directories. See \strong{Copy Methods} for more information.
 Defaults to \code{"auto"}.}
-\subsection{renv.config.crandb.enabled}{Use the \href{https://github.com/r-hub/crandb}{crandb} service when looking up packages from CRAN which are not available in the configured repositories? When enabled, renv will query the crandb API to find the latest version of a package compatible with the current version of R. This can be useful when an older version of R is being used, and the latest version of a package on CRAN requires a newer version of R. Disabled by default.
+\subsection{renv.config.crandb.enabled}{Use the \href{https://github.com/r-hub/crandb}{crandb} service when looking up packages from CRAN which are not available in the configured repositories? When enabled, renv will query the crandb API to find the latest version of a package compatible with the current version of R. This can be useful when an older version of R is being used, and the latest version of a package on CRAN requires a newer version of R. Disabled by default. Explicitly setting this to \code{FALSE} also keeps renv from asking crandb for the dependencies of package versions which are no longer available from the configured repositories during install and restore; renv reads those from the repository's archive instead.
 Defaults to \code{FALSE}.}
 \subsection{renv.config.connect.timeout}{The amount of time to spend (in seconds) when attempting to download a file. Only applicable when the \code{curl} downloader is used.
 Defaults to \code{20L}.}
@@ -98,8 +98,10 @@ Defaults to \code{TRUE}.}
 Defaults to \code{TRUE}.}
 \subsection{renv.config.install.transactional}{Perform a transactional install of packages during install and restore? When enabled, renv will first install packages into a temporary library, and later copy or move those packages back into the project library only if all packages were successfully downloaded and installed. This can be useful if you'd like to avoid mutating your project library if installation of one or more packages fails.
 Defaults to \code{TRUE}.}
-\subsection{renv.config.install.jobs}{The number of packages to install concurrently during \code{install()} and \code{restore()}. Packages within the same dependency wave are installed in parallel using this many concurrent R CMD INSTALL processes. Set to \code{1L} for sequential installation.
+\subsection{renv.config.install.jobs}{The number of packages to install concurrently during \code{install()} and \code{restore()}. On R >= 4.0, source builds and binary installs are limited separately, so up to this many of each can run at once as their dependencies become ready. Setting this to \code{1L} builds one package at a time, but binary packages are still installed while a build is running.
 Defaults to \code{4L}.}
+\subsection{renv.config.install.timeout}{The maximum time, in seconds, that a single package may take to install during \code{install()} and \code{restore()}. A package that exceeds this limit is reported as having failed to install, and its worker process is terminated; other packages are unaffected. By default there is no limit, as large packages can legitimately take hours to build from source on slower machines. renv detects worker processes that exit unexpectedly without relying on this setting.
+Defaults to \code{NULL}.}
 \subsection{renv.config.install.verbose}{Be verbose when installing R packages from sources? When \code{TRUE}, renv will stream any output generated during package build + installation to the console.
 Defaults to \code{FALSE}.}
 \subsection{renv.config.locking.enabled}{Use interprocess locks when invoking methods which might mutate the project library? Enable this to allow multiple processes to use the same renv project, while minimizing risks relating to concurrent access to the project library. Disable this if you encounter locking issues. Locks are stored as files within the project at \code{renv/lock}; if you need to manually remove a stale lock you can do so via \code{unlink("renv/lock", recursive = TRUE)}.
@@ -108,7 +110,7 @@ Defaults to \code{FALSE}.}
 Defaults to \code{FALSE}.}
 \subsection{renv.config.namespaces.check}{Check, on project load, whether any namespaces have already been loaded from a path outside the project's active library paths? Packages loaded before renv activates are not managed by renv and can cause \code{renv::status()} and \code{renv::snapshot()} to report inconsistencies. When enabled, renv emits a warning listing the offending packages and the paths they were loaded from.
 Defaults to \code{TRUE}.}
-\subsection{renv.config.pak.enabled}{Use the \href{https://pak.r-lib.org/}{pak} package to install packages?
+\subsection{renv.config.pak.enabled}{Use the \href{https://pak.r-lib.org/}{pak} package to install packages? When enabled, \code{pak} is treated as a package used by the project, so \code{snapshot()} records the installed version of \code{pak} in the lockfile. If \code{pak} is itself recorded in the lockfile, \code{restore()} will install and use that version of \code{pak} when possible. The renv cache is still used: \code{restore()} installs the packages it finds in the cache without \code{pak}, and the packages \code{pak} installs are added to the cache.
 Defaults to \code{FALSE}.}
 \subsection{renv.config.ppm.enabled}{Boolean; enable \href{https://packagemanager.posit.co/}{Posit Package Manager} integration in renv projects? When \code{TRUE}, renv will attempt to transform repository URLs used by PPM into binary URLs as appropriate for the current Linux platform. Set this to \code{FALSE} if you'd like to continue using source-only PPM URLs, or if you find that renv is improperly transforming your repository URLs. You can still set and use PPM repositories with this option disabled; it only controls whether renv tries to transform source repository URLs into binary URLs on your behalf.
 Defaults to \code{TRUE}.}
@@ -132,8 +134,8 @@ Defaults to \code{TRUE}.}
 Defaults to \code{TRUE}.}
 \subsection{renv.config.startup.quiet}{Be quiet during startup? When set, renv will not display the typical \verb{Project <path> loaded. [renv <version>]} banner on startup.
 Defaults to \code{NULL}.}
-\subsection{renv.config.synchronized.check}{Check that the project library is synchronized with the lockfile on load?
-Defaults to \code{TRUE}.}
+\subsection{renv.config.synchronized.check}{Check that the project library is synchronized with the lockfile on load? By default, the check runs only in interactive sessions. Set this option to \code{TRUE} to run it in non-interactive sessions as well.
+Defaults to \code{NULL}.}
 \subsection{renv.config.sysreqs.check}{Check whether the requisite system packages are installed during package installation and restore? This feature uses the R System Requirements database maintained at \url{https://github.com/rstudio/r-system-requirements}.
 Defaults to \code{TRUE}.}
 \subsection{renv.config.updates.check}{Check for package updates when the session is initialized? This can be useful if you'd like to ensure that your project lockfile remains up-to-date with packages as they are released on CRAN.
@@ -175,11 +177,46 @@ You can also provide a custom copy method if required; e.g.
 \})
 }\if{html}{\out{</div>}}
 
+On \R >= 4.0, binary packages are installed by separate \R processes, which
+may also call a custom copy method. Such functions should therefore not
+rely on objects defined in the global environment.
+
 Note that renv will always first attempt to copy a directory first to a
 temporary path within the target folder, and then rename that temporary path
 to the final target destination. This helps avoid issues where a failed
 attempt to copy a directory could leave a half-copied directory behind
 in the final location.
+}
+
+\section{Locks}{
+
+
+When renv updates state that is shared between \R sessions, such as the
+package cache, it holds a lock so that other sessions wait until it's done.
+A session that wants a lock treats it as abandoned once the lock is older
+than the \code{renv.lock.timeout} option (60 seconds by default), or 60 times
+that if the session holding it is still running on the same machine.
+
+Most of these locks are held only briefly. Two are held for longer:
+\itemize{
+\item The lock a session holds while it queries package repositories. Other
+sessions that want the same answer wait for it, so that sessions started
+together don't each make the same queries. If this lock is taken over
+while it is still in use, the only cost is that the queries are made
+twice.
+\item The lock taken when the \code{locking.enabled} configuration option is set,
+which is held for as long as a function such as \code{renv::restore()} runs.
+While renv installs packages, it keeps marking the locks it holds as in
+use, so they aren't treated as abandoned. It doesn't do that during other
+work, such as downloading packages or taking a snapshot, or while pak
+installs packages (the \code{pak.enabled} configuration option). If that work
+takes long enough, another session can take over the lock while it is
+still in use: after an hour if it is on the same machine, and after a
+minute if it is on another machine sharing the project. A session that
+takes a lock from a process still running on the same machine prints a
+message saying so. If this could happen in your setup, raise the
+\code{renv.lock.timeout} option.
+}
 }
 
 \section{Project-local settings}{

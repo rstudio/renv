@@ -26,7 +26,8 @@ if the remote source is unreachable. The \code{Hash} field is not computed
 for enriched records. Additional DESCRIPTION-only fields (\code{Title},
 \code{Description}, \code{Author}, \code{Maintainer}) are only included when the
 source can supply them -- typically when crandb is reachable for CRAN
-packages, or when the source is a Git host (GitHub, GitLab, Bitbucket).
+packages, or when the source is a Git host (GitHub, GitLab, Bitbucket)
+or the URL of a package archive.
 Set to \code{FALSE} to keep the minimal record (\code{Package}, \code{Version},
 \code{Source}, \code{Repository}) produced by remote resolution.}
 }

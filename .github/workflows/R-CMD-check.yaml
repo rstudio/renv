@@ -12,6 +12,13 @@ on:
 
 name: R-CMD-check
 
+# A new push to a pull request cancels the run for the previous one, which
+# would otherwise keep spending the GitHub API budget every job shares.
+# Pushes to main each get their own group, so those always run to completion.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
 jobs:
   R-CMD-check:
     runs-on: ${{ matrix.config.os }}
@@ -26,8 +33,18 @@ jobs:
 
           - {os: windows-latest, r: 'release'}
 
-          # use 4.1 to check with rtools40's older compiler
-          - {os: windows-latest, r: '4.1'}
+          # use 4.2 to check with rtools42's older compiler; Posit Package
+          # Manager no longer serves Windows binaries for R 4.1
+          - {os: windows-latest, r: '4.2', rtools: '42'}
+
+          # Windows on ARM: binaries are served as ZIP files but installed
+          # via untar() on some builds of R, and public RSPM has no binaries,
+          # so dependencies are built from source (#2418). The ARM build of R
+          # defaults to r-universe as its CRAN mirror; use CRAN itself so that
+          # pak accepts the cached library (it only trusts installed source
+          # packages whose DESCRIPTION says 'Repository: CRAN') rather than
+          # rebuilding every package on every run
+          - {os: windows-11-arm, r: 'release', cran: 'https://cloud.r-project.org', rtools: '45-aarch64'}
 
           - {os: ubuntu-latest,   r: 'devel', http-user-agent: 'release'}
           - {os: ubuntu-latest,   r: 'release'}
@@ -45,11 +62,105 @@ jobs:
 
       - uses: r-lib/actions/setup-pandoc@v2
 
+      # the Windows runners come with Rtools for the current R on x86_64 only.
+      # for any other, setup-r spends two to three minutes on its installer,
+      # unless Rtools is already at its usual place on C:. a copy kept in the
+      # cache is restored in well under a minute; it goes to D:, the faster
+      # drive, and is linked from C:. without a copy, Rtools is installed
+      # here, on D:, as the cache restores to the path it was saved from.
+      #
+      # 'rtools' in the matrix must name the Rtools that setup-r would
+      # install; when it names another, setup-r installs its own as well
+      - name: Restore Rtools (Windows)
+        id: rtools
+        if: matrix.config.rtools
+        uses: actions/cache/restore@v6
+        with:
+          path: D:\rtools${{ matrix.config.rtools }}
+          key: rtools-${{ matrix.config.rtools }}-1
+
+      - name: Install Rtools (Windows)
+        if: matrix.config.rtools && steps.rtools.outputs.cache-hit != 'true'
+        run: |
+          $rtools = '${{ matrix.config.rtools }}'
+          $series = $rtools.Substring(0, 2)
+          $url = "https://github.com/r-hub/rtools$series/releases/download/latest/rtools$rtools.exe"
+          $installer = Join-Path $env:RUNNER_TEMP "rtools$rtools.exe"
+
+          curl.exe --fail --location --silent --show-error --output $installer $url
+          if ($LASTEXITCODE -ne 0) {
+            throw "failed to download $url"
+          }
+
+          $arguments = '/VERYSILENT', '/SUPPRESSMSGBOXES', "/DIR=D:\rtools$rtools"
+          $process = Start-Process -FilePath $installer -ArgumentList $arguments -Wait -PassThru
+          if ($process.ExitCode -ne 0) {
+            throw "the Rtools installer exited with status $($process.ExitCode)"
+          }
+        shell: pwsh
+
+      - name: Link Rtools into drive C (Windows)
+        if: matrix.config.rtools
+        run: |
+          $rtools = '${{ matrix.config.rtools }}'
+          New-Item -ItemType Junction -Path "C:\rtools$rtools" -Target "D:\rtools$rtools" | Out-Null
+        shell: pwsh
+
       - uses: r-lib/actions/setup-r@v2
         with:
           r-version: ${{ matrix.config.r }}
           http-user-agent: ${{ matrix.config.http-user-agent }}
+          cran: ${{ matrix.config.cran }}
           use-public-rspm: true
+
+      # testthat runs two test processes unless told otherwise, and the
+      # runners have three or four processors
+      - name: Run tests on every processor
+        run: |
+          line <- sprintf("TESTTHAT_CPUS=%i", parallel::detectCores())
+          cat(line, file = Sys.getenv("GITHUB_ENV"), sep = "\n", append = TRUE)
+        shell: Rscript {0}
+
+      # the tests do nearly all of their work in the temporary directory,
+      # and the C: drive of GitHub's Windows runners is much slower than D:
+      - name: Use a temporary directory on drive D (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          if (Test-Path 'D:\') {
+            New-Item -ItemType Directory -Force -Path 'D:\Temp' | Out-Null
+            Add-Content -Path $env:GITHUB_ENV -Value 'TMPDIR=D:\Temp'
+          }
+        shell: pwsh
+
+      # setup-r-dependencies never caches pak, so pak (one of renv's Suggests)
+      # would be built from source on every run wherever the repositories
+      # have no binary of it: on Windows ARM, and for R-devel on Linux, where
+      # the build takes about two minutes. On Windows ARM that build also
+      # downloads a file from GitHub, which often fails with a 503
+      # (r-lib/zip#161). Install the prebuilt pak that the action uses for
+      # itself instead; it is the same release as CRAN's. pak only keeps an
+      # installed package in place of one from CRAN's sources if its
+      # DESCRIPTION says 'Repository: CRAN' (see above), and the prebuilt one
+      # doesn't, so say so. If any of this fails, pak is built from source as
+      # before
+      - name: Install prebuilt pak (Windows ARM, R-devel)
+        if: matrix.config.os == 'windows-11-arm' || matrix.config.r == 'devel'
+        run: |
+          library <- Sys.getenv("R_LIBS_USER")
+          dir.create(library, recursive = TRUE, showWarnings = FALSE)
+
+          repos <- sprintf(
+            "https://r-lib.github.io/p/pak/stable/%s/%s/%s",
+            .Platform$pkgType,
+            R.Version()$os,
+            R.Version()$arch
+          )
+          install.packages("pak", lib = library, repos = repos)
+
+          description <- file.path(library, "pak", "DESCRIPTION")
+          if (file.exists(description))
+            cat("Repository: CRAN\n", file = description, append = TRUE)
+        shell: Rscript {0}
 
       - uses: r-lib/actions/setup-r-dependencies@v2
         with:
@@ -59,3 +170,14 @@ jobs:
       - uses: r-lib/actions/check-r-package@v2
         with:
           upload-snapshots: true
+
+      # a copy is close to a gigabyte, and one saved for a pull request can't
+      # be used by another, so only runs for a push save one. it's saved last,
+      # as the installer leaves pacman's keyring being set up for a while, and
+      # files changing under it make the save fail
+      - name: Save Rtools (Windows)
+        if: ${{ !cancelled() && matrix.config.rtools && steps.rtools.outputs.cache-hit != 'true' && github.event_name == 'push' }}
+        uses: actions/cache/save@v6
+        with:
+          path: D:\rtools${{ matrix.config.rtools }}
+          key: ${{ steps.rtools.outputs.cache-primary-key }}

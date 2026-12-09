@@ -37,51 +37,98 @@ renv_update_find_repos_impl <- function(record) {
 
 }
 
-renv_update_find_git <- function(records) {
-  renv_parallel_exec(records, renv_update_find_git_impl)
-}
-
-renv_update_find_git_impl <- function(record) {
-
-  sha <- renv_remotes_resolve_git_sha_ref(record)
-
-  # if sha is empty:
-  # `git remote-ls origin ref` expects ref to be a reference, not a sha
-  # it is empty if ref isn't a reference on the repo
-  # this may be due to record$RemoteRef actually being a sha
-  # or it may be because record$RemoteRef is not a real ref
-  # but we can't check, so we will try to fetch the ref & see what we get
-  oldsha <- record$RemoteSha %||% ""
-  if (nzchar(oldsha) && identical(sha, oldsha))
-    return(NULL)
-
-  current <- record
-  current$RemoteSha <- sha
-
-  desc <- renv_remotes_resolve_git_description(current)
-
-  current$Version <- desc$Version
-  current$Package <- desc$Package
-
-  updated <- renv_version_ge(current$Version, record$Version)
-  if (updated)
-    return(current)
-
-}
-
-renv_update_find_github <- function(records) {
+# check each record for updates, in parallel if possible; errors are collected,
+# to be reported under the given key
+renv_update_find_parallel <- function(records, key, callback) {
 
   names(records) <- map_chr(records, `[[`, "Package")
   results <- renv_parallel_exec(records, function(record) {
-    catch(renv_update_find_github_impl(record))
+    catch(callback(record))
   })
 
   failed <- map_lgl(results, inherits, "error")
   if (any(failed))
-    renv_update_errors_set("github", results[failed])
+    renv_update_errors_set(key, results[failed])
 
   results[!failed]
 
+}
+
+renv_update_find_git <- function(records) {
+
+  renv_scope_git_clones()
+  results <- renv_update_find_parallel(records, "git", renv_update_find_git_impl)
+
+  # the checks may have run in forked processes, whose clones this process
+  # doesn't know about; adopt them, so that installing an update can re-use
+  # its clone, and so that the clones are removed along with the others
+  map(results, function(result) {
+    if (!is.null(result))
+      renv_git_clone_adopt(result$record, result$path)
+    result$record
+  })
+
+}
+
+renv_update_find_git_impl <- function(record) {
+
+  # no sha is found if the ref couldn't be found on the remote; that's expected
+  # when the ref is itself a commit, which has no updates, but otherwise means
+  # the ref no longer exists (e.g. a deleted branch)
+  sha <- record$RemoteSha %||% ""
+  ref <- renv_git_ref(record)
+  shas <- renv_remotes_resolve_git_sha_ref(record)
+  if (empty(shas)) {
+
+    if (renv_git_ref_is_commit(ref, sha))
+      return(NULL)
+
+    fmt <- "ref '%s' was not found in git repository '%s'"
+    stopf(fmt, ref, record$RemoteUrl)
+
+  }
+
+  # for an annotated tag, remotes records the sha of the tag itself, rather
+  # than that of the commit it points at, so accept either
+  if (sha %in% shas)
+    return(NULL)
+
+  current <- record
+  current$RemoteSha <- shas[[1L]]
+
+  # the clone is handed back to the caller, so that it can be re-used to
+  # install the update; it's removed here if there's no update to install,
+  # or if it couldn't be read, since a forked caller can't do so. a clone
+  # made by an earlier check in this process (or by its caller) is shared
+  # through the clone cache, which removes it when the operation completes
+  clone <- the$git_clones$keys[[renv_git_clone_key(current)]]
+  cached <- !is.null(clone) && dir.exists(clone)
+  path <- renv_remotes_resolve_git_clone(current)
+  result <- catch({
+    desc <- renv_description_read(path, subdir = current$RemoteSubdir)
+    current$Version <- desc$Version
+    current$Package <- desc$Package
+
+    # without a recorded commit, we can't tell whether the installed package
+    # is out of date, so only report an update if a newer version is available
+    compare <- renv_version_compare(current$Version, record$Version)
+    if (nzchar(sha)) compare >= 0L else compare > 0L
+  })
+
+  if (inherits(result, "error") || !result) {
+    if (!cached)
+      unlink(path, recursive = TRUE, force = TRUE)
+    if (inherits(result, "error"))
+      stop(result)
+    return(NULL)
+  }
+
+  list(record = current, path = path)
+
+}
+
+renv_update_find_github <- function(records) {
+  renv_update_find_parallel(records, "github", renv_update_find_github_impl)
 }
 
 renv_update_find_github_impl <- function(record) {
@@ -129,6 +176,26 @@ renv_update_find_github_impl <- function(record) {
 }
 
 
+renv_update_find_cellar <- function(records) {
+  lapply(records, renv_update_find_cellar_impl)
+}
+
+renv_update_find_cellar_impl <- function(record) {
+
+  if (empty(record$Version))
+    return(NULL)
+
+  # honor the same package type and source preferences as install()
+  latest <- renv_graph_description_cellar_find(record$Package)
+  if (is.null(latest) || !renv_version_gt(latest$Version, record$Version))
+    return(NULL)
+
+  # only the cellar is searched, so that a package kept there is never
+  # replaced by a package of the same name from a package repository
+  list(Package = record$Package, Version = latest$Version, Source = "Cellar")
+
+}
+
 renv_update_find_remote <- function(records, type) {
 
   update <- switch(type,
@@ -137,16 +204,9 @@ renv_update_find_remote <- function(records, type) {
     stopf("Unsupported type %s", type)
   )
 
-  names(records) <- map_chr(records, `[[`, "Package")
-  results <- renv_parallel_exec(records, function(record) {
-    catch(renv_update_find_remote_impl(record, update))
+  renv_update_find_parallel(records, type, function(record) {
+    renv_update_find_remote_impl(record, update)
   })
-
-  failed <- map_lgl(results, inherits, "error")
-  if (any(failed))
-    renv_update_errors_set(type, results[failed])
-
-  results[!failed]
 
 }
 
@@ -174,18 +234,22 @@ renv_update_find_remote_impl <- function(record, update) {
 
 renv_update_find <- function(records) {
 
-  sources <- extract_chr(records, "Source")
+  # group on the normalized source, since the same source can be spelled in
+  # different ways; e.g. packages installed by renv from git have Source 'git',
+  # whereas those installed by remotes (via 'git2r' or 'xgit') have Source 'Git'
+  sources <- map_chr(records, renv_record_source, normalize = TRUE)
   grouped <- split(records, sources)
 
   # retrieve updates
   results <- enumerate(grouped, function(source, records) {
     case(
-      source == "Bioconductor" ~ renv_update_find_repos(records),
-      source == "Repository"   ~ renv_update_find_repos(records),
-      source == "GitHub"       ~ renv_update_find_github(records),
-      source == "Git"          ~ renv_update_find_git(records),
-      source == "GitLab"       ~ renv_update_find_remote(records, "gitlab"),
-      source == "Bitbucket"    ~ renv_update_find_remote(records, "bitbucket")
+      source == "bioconductor" ~ renv_update_find_repos(records),
+      source == "repository"   ~ renv_update_find_repos(records),
+      source == "cellar"       ~ renv_update_find_cellar(records),
+      source == "github"       ~ renv_update_find_github(records),
+      source == "git"          ~ renv_update_find_git(records),
+      source == "gitlab"       ~ renv_update_find_remote(records, "gitlab"),
+      source == "bitbucket"    ~ renv_update_find_remote(records, "bitbucket")
     )
   })
 
@@ -210,12 +274,18 @@ renv_update_find <- function(records) {
 #'
 #' @description
 #' Update packages which are currently out-of-date. Currently supports CRAN,
-#' Bioconductor, other CRAN-like repositories, GitHub, GitLab, Git, and
-#' BitBucket.
+#' Bioconductor, other CRAN-like repositories, the package cellar, GitHub,
+#' GitLab, Git, and BitBucket.
 #'
 #' Updates will only be checked from the same source -- for example,
 #' if a package was installed from GitHub, but a newer version is
 #' available on CRAN, that updated version will not be seen.
+#'
+#' In a project shared between platforms, a newly-released version of a
+#' package may be available as a binary on one platform before another. Use
+#' the `update.filter` project setting (see [settings]) to only update a
+#' package once binaries of its new version are available for each of those
+#' platforms.
 #'
 #' @inherit renv-params
 #'
@@ -264,6 +334,7 @@ update <- function(packages = NULL,
   renv_consent_check()
   renv_scope_error_handler()
   renv_dots_check(...)
+  renv_install_preamble(type = type)
 
   project <- renv_project_resolve(project)
   renv_project_lock(project = project)
@@ -285,7 +356,7 @@ update <- function(packages = NULL,
   # if users have requested the use of pak, delegate there
   if (config$pak.enabled() && !recursing()) {
     packages <- setdiff(packages, exclude)
-    renv_pak_init()
+    renv_pak_init(project = project)
     return(
       renv_pak_install(
         packages = packages,
@@ -353,11 +424,16 @@ update <- function(packages = NULL,
   if (bioc)
     renv_scope_bioconductor(project = project)
 
-  # ensure database of available packages is current
+  # ensure database of available packages is current, including those
+  # for the other platforms whose binaries this project waits for
+  binaries <- NULL
   if (repo) {
-    for (type in renv_package_pkgtypes()) {
+
+    for (type in renv_package_pkgtypes())
       available_packages(type = type)
-    }
+
+    binaries <- renv_update_binaries_types(project)
+
   }
 
   printf("- Checking for updated packages ... ")
@@ -377,13 +453,26 @@ update <- function(packages = NULL,
 
   })
 
+  # share clones of git remotes between the update checks and the install
+  renv_scope_git_clones()
+
   updates <- renv_update_find(selected)
   writef("Done!")
 
   renv_update_errors_emit()
 
+  # hold back the updates whose binaries are not yet available for each
+  # of the platforms this project waits for
+  held <- renv_update_binaries_held(updates, records, binaries)
+  renv_update_binaries_report(held, selected, updates)
+  updates <- updates[setdiff(names(updates), names(held))]
+
   if (empty(updates)) {
-    writef("- All packages appear to be up-to-date.")
+    fmt <- if (empty(held))
+      "- All packages appear to be up-to-date."
+    else
+      "- No other updates are available."
+    writef(fmt)
     return(invisible(TRUE))
   }
 
@@ -423,6 +512,227 @@ update <- function(packages = NULL,
 
 }
 
+# find the updates to hold back until binaries of each of the given types
+# (from the 'update.filter' project setting) are available. returns what
+# each such update is waiting for; 'installed' holds the installed packages
+renv_update_binaries_held <- function(updates, installed, types) {
+
+  if (empty(types) || empty(updates))
+    return(list())
+
+  # installing an update also updates the packages it requires, when the
+  # installed ones are too old for it. so the updates of every installed
+  # package are looked at, whether or not they were asked for
+  others <- installed[setdiff(names(installed), names(updates))]
+  others <- lapply(others, renv_update_binaries_candidate)
+  candidates <- c(updates, Filter(Negate(is.null), others))
+
+  # only package repositories say which binaries they have
+  sources <- map_chr(candidates, renv_record_source, normalize = TRUE)
+  candidates <- candidates[sources %in% c("repository", "bioconductor")]
+
+  held <- lapply(candidates, renv_update_binaries_missing, types = types)
+  held <- held[lengths(held) > 0L]
+
+  # an update that requires a held-back update has to wait with it;
+  # this can cascade
+  repeat {
+
+    rest <- candidates[setdiff(names(candidates), names(held))]
+    blocked <- lapply(rest, renv_update_binaries_blocked, old = installed, held = names(held))
+    blocked <- blocked[lengths(blocked) > 0L]
+    if (empty(blocked))
+      break
+
+    held <- c(held, blocked)
+
+  }
+
+  held[intersect(names(updates), names(held))]
+
+}
+
+# the update the repositories have for an installed package, if any
+renv_update_binaries_candidate <- function(record) {
+
+  source <- renv_record_source(record, normalize = TRUE)
+  if (!source %in% c("repository", "bioconductor"))
+    return(NULL)
+
+  latest <- catch(renv_update_find_repos_impl(record))
+  if (inherits(latest, "error"))
+    return(NULL)
+
+  latest
+
+}
+
+# the index entry for the sources of this version of a package, which says
+# what the version requires. empty when the repositories don't have it
+renv_update_binaries_entry <- function(record) {
+
+  entry <- catch(
+    renv_available_packages_entry(
+      package = record$Package,
+      type    = "source",
+      filter  = record$Version,
+      quiet   = TRUE
+    )
+  )
+
+  if (inherits(entry, "error"))
+    return(list())
+
+  entry
+
+}
+
+# the binary types, of those given, that this update is not available as
+renv_update_binaries_missing <- function(record, types) {
+
+  # without the sources of this version, assume a binary is needed
+  # everywhere, which errs towards holding the update back
+  entry <- renv_update_binaries_entry(record)
+
+  # a package without compiled code can be installed from source anywhere
+  if (identical(entry[["NeedsCompilation"]], "no"))
+    return(character())
+
+  # no binary is coming for an operating system the package doesn't support
+  ostype <- entry[["OS_type"]] %||% record[["OS_type"]] %||% NA_character_
+  if (!is.na(ostype)) {
+    windows <- map_lgl(types, renv_pkgtype_windows)
+    types <- types[windows == identical(ostype, "windows")]
+  }
+
+  available <- map_lgl(
+    types,
+    renv_update_binaries_available,
+    package = record$Package,
+    version = record$Version
+  )
+
+  types[!available]
+
+}
+
+# the requirements of this update, on packages whose updates are held back,
+# that the installed versions of those packages don't satisfy
+renv_update_binaries_blocked <- function(record, old, held) {
+
+  entry <- renv_update_binaries_entry(record)
+  fields <- unlist(entry[c("Depends", "Imports", "LinkingTo")])
+  field <- paste(fields[!is.na(fields)], collapse = ", ")
+
+  requirements <- renv_description_parse_field(field)
+  if (is.null(requirements))
+    return(character())
+
+  reasons <- character()
+  for (i in which(requirements$Package %in% held)) {
+
+    package <- requirements$Package[[i]]
+    op <- requirements$Require[[i]]
+    required <- requirements$Version[[i]]
+    if (renv_version_satisfies(old[[package]]$Version, op, required))
+      next
+
+    reason <- sprintf("requires %s (%s %s)", package, op, required)
+    reasons <- c(reasons, reason)
+
+  }
+
+  reasons
+
+}
+
+# the binary types named by the 'update.filter' project setting
+renv_update_binaries_types <- function(project) {
+
+  types <- settings$update.filter(project = project)
+
+  explicit <- setdiff(types, "binary")
+  for (type in explicit)
+    renv_update_binaries_index(type, quiet = FALSE)
+
+  if (!"binary" %in% types)
+    return(explicit)
+
+  # "binary" stands for the types CRAN builds for this version of R. those
+  # are only a guess for other repositories, and CRAN itself has no macOS
+  # binaries for R-devel, so a type that no repository has is not waited for
+  guessed <- filter(renv_pkgtype_cran(), renv_update_binaries_exists)
+  union(explicit, guessed)
+
+}
+
+# does any repository have binaries of this type? a repository that could
+# not be reached may have them, so the type is then waited for all the same
+renv_update_binaries_exists <- function(type) {
+
+  unreachable <- FALSE
+  dbs <- withCallingHandlers(
+    renv_update_binaries_index(type),
+    renv.index.skip = function(cnd) {
+      errors <- unlist(cnd$data, recursive = FALSE)
+      unreachable <<- any(map_lgl(errors, renv_download_error_unreachable))
+    }
+  )
+
+  unreachable || any(map_int(dbs, NROW) > 0L)
+
+}
+
+# the packages of a binary type in the repositories. the indexes for other
+# platforms are not found beneath the URL of a Posit Package Manager
+# repository of Linux binaries, only beneath its platform-neutral form
+renv_update_binaries_index <- function(type, quiet = TRUE) {
+
+  repos <- renv_repos_normalize()
+  repos[] <- renv_ppm_normalize(repos)
+
+  # a repository need not have binaries for every platform, so one without
+  # an index for this type is not a failure worth reporting
+  renv_scope_caution(FALSE)
+  available_packages(type = type, repos = repos, quiet = quiet)
+
+}
+
+renv_update_binaries_available <- function(type, package, version) {
+
+  dbs <- renv_update_binaries_index(type)
+  for (db in dbs) {
+    if (version %in% db$Version[db$Package == package])
+      return(TRUE)
+  }
+
+  FALSE
+
+}
+
+renv_update_binaries_report <- function(held, old, new) {
+
+  if (empty(held))
+    return(invisible())
+
+  values <- enum_chr(held, function(package, reasons) {
+    fmt <- "%s [%s -> %s]: %s"
+    lhs <- old[[package]]$Version
+    rhs <- new[[package]]$Version
+    sprintf(fmt, package, lhs, rhs, paste(reasons, collapse = ", "))
+  })
+
+  bulletin(
+    "The following package(s) have updates that are waiting for binaries:",
+    values,
+    c(
+      "These updates are held back by the 'update.filter' project setting.",
+      "Use `renv::install()` to install them anyway."
+    )
+  )
+
+}
+
 renv_update_errors_set <- function(key, errors) {
   assign(key, errors, envir = the$update_errors)
 }
@@ -447,6 +757,7 @@ renv_update_errors_emit <- function() {
   # then emit errors for each class
   renv_update_errors_emit_repos()
   renv_update_errors_emit_remote("github", "GitHub")
+  renv_update_errors_emit_remote("git", "Git")
   renv_update_errors_emit_remote("gitlab", "GitLab")
   renv_update_errors_emit_remote("bitbucket", "BitBucket")
 

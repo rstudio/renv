@@ -94,3 +94,37 @@ test_that("a settings global option is handled correctly", {
   expect_equal(settings$ignored.packages(), "odbc")
   expect_null(settings$bioconductor.version())
 })
+
+# https://github.com/rstudio/renv/issues/1188
+test_that("update.filter accepts 'binary' and binary package types", {
+
+  renv_tests_scope()
+  init()
+
+  expect_identical(settings$update.filter(), character())
+
+  settings$update.filter("binary")
+  expect_equal(settings$update.filter(), "binary")
+
+  types <- c("win.binary", "mac.binary.big-sur-arm64", "linux.binary.noble")
+  settings$update.filter(types)
+  expect_equal(settings$update.filter(), types)
+
+  # the setting survives being written to, and read from, the settings file
+  persisted <- renv_settings_read_impl("renv/settings.json")
+  expect_equal(persisted$update.filter, types)
+
+  settings$update.filter(NULL)
+  expect_identical(settings$update.filter(), character())
+
+  # these say how a package is installed, not which binaries to wait for
+  expect_warning(settings$update.filter("source"))
+  expect_identical(settings$update.filter(), character())
+
+  expect_warning(settings$update.filter(c("win.binary", "both")))
+  expect_identical(settings$update.filter(), character())
+
+  expect_warning(settings$update.filter("win.binaryy"))
+  expect_identical(settings$update.filter(), character())
+
+})

@@ -9,9 +9,10 @@ the$status_running <- FALSE
 #' ensure that `status()` reports no issues, as this maximizes your chances of
 #' successfully `restore()`ing the project in the future or on another machine.
 #'
-#' `renv::load()` will report if any issues are detected when starting an
-#' renv project; we recommend resolving these issues before doing any
-#' further work on your project.
+#' In interactive sessions, `renv::load()` reports synchronization issues by
+#' default. Set `RENV_CONFIG_SYNCHRONIZED_CHECK=TRUE` to run this check when
+#' loading a project in a non-interactive session. We recommend resolving
+#' reported issues before doing further work on your project.
 #'
 #' See the headings below for specific advice on resolving any issues
 #' revealed by `status()`.
@@ -183,6 +184,15 @@ status <- function(project = NULL,
   renv_lockfile_records(lockfile) <- omit(renv_lockfile_records(lockfile), ignored)
   renv_lockfile_records(library) <- omit(renv_lockfile_records(library), ignored)
 
+  # a project whose lockfile records pak needs it installed, just as one
+  # which has it installed needs it recorded
+  known <- c(
+    names(renv_lockfile_records(library)),
+    names(renv_lockfile_records(lockfile))
+  )
+
+  packages <- union(packages, renv_pak_dependency("pak" %in% known))
+
   synchronized <- all(
     renv_status_check_consistent(lockfile, library, packages),
     renv_status_check_synchronized(lockfile, library),
@@ -238,12 +248,15 @@ renv_status_check_consistent <- function(lockfile, library, used) {
     return(FALSE)
 
   issues <- status[!ok, , drop = FALSE]
+  advice <- renv_status_check_consistent_advice(issues)
+
   missing <- issues$used & !issues$installed
   if (all(missing)) {
 
     bulletin(
-      preamble = "The following package(s) are used in this project, but are not installed:",
-      values   = issues$package[missing]
+      preamble  = "The following package(s) are used in this project, but are not installed:",
+      values    = issues$package[missing],
+      postamble = advice
     )
 
     return(FALSE)
@@ -261,7 +274,34 @@ renv_status_check_consistent <- function(lockfile, library, used) {
   print(issues, row.names = FALSE, right = FALSE)
   writef()
 
+  if (length(advice)) {
+    writef(advice)
+    writef()
+  }
+
   FALSE
+
+}
+
+# restore() is suggested before install() so that install(), called without
+# arguments, can reuse the versions restore() put in the library
+renv_status_check_consistent_advice <- function(issues) {
+
+  missing <- !issues$installed
+
+  # a recorded package that is not used should leave the lockfile instead, but
+  # usage is only known once every used package is installed
+  needed <- issues$used | any(issues$used & missing)
+
+  c(
+    if (any(missing & needed & issues$recorded))
+      "Use `renv::restore()` to install the packages recorded in the lockfile.",
+    if (any(missing & !issues$recorded))
+      c(
+        "Use `renv::install()` to install the packages not recorded in the lockfile,",
+        "then `renv::snapshot()` to record them."
+      )
+  )
 
 }
 

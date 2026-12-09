@@ -190,26 +190,31 @@ test_that("snapshot includes own package when include-self is set", {
 
 })
 
-test_that("include-self: FALSE excludes own package in golem projects", {
+test_that("snapshot ignores own package in golem projects", {
 
   renv_tests_scope()
   ensure_directory("bread")
   renv_scope_wd("bread")
 
-  writeLines(
-    c(
-      "Type: Package",
-      "Package: bread",
-      "Config/renv/snapshot/include-self: FALSE"
-    ),
-    con = "DESCRIPTION"
-  )
+  writeLines(c("Type: Package", "Package: bread"), con = "DESCRIPTION")
 
-  # golem projects normally include self in the lockfile
+  # a golem application, deployed with the app.R that golem generates
+  # https://github.com/rstudio/renv/issues/2444
   ensure_directory("inst")
   writeLines("default: {}", con = "inst/golem-config.yml")
+  writeLines("bread::run_app()", con = "app.R")
 
-  expect_equal(renv_project_ignored_packages_self(getwd()), "bread")
+  install("bread")
+
+  lockfile <- snapshot(lockfile = NULL)
+  records <- renv_lockfile_records(lockfile)
+  expect_true(is.null(records[["bread"]]))
+
+  # rsconnect snapshots the packages it discovers in the bundle
+  deps <- dependencies()
+  lockfile <- snapshot(packages = deps$Package, lockfile = NULL)
+  records <- renv_lockfile_records(lockfile)
+  expect_true(is.null(records[["bread"]]))
 
 })
 
@@ -224,6 +229,39 @@ test_that("snapshot warns about unsatisfied dependencies", {
   renv_dcf_write(toast, file = descpath)
 
   expect_snapshot(snapshot(), error = TRUE)
+
+})
+
+test_that("snapshot warns about unsatisfied project DESCRIPTION constraints", {
+
+  renv_tests_scope("bread")
+  init(settings = list(use.cache = FALSE))
+
+  desc <- c(
+    "Type: Project",
+    "Package: myproject",
+    "Imports: bread (>= 2.0.0)"
+  )
+  writeLines(desc, con = "DESCRIPTION")
+
+  expect_snapshot(snapshot(), error = TRUE)
+
+})
+
+test_that("snapshot ignores constraints on Suggests in the project DESCRIPTION", {
+
+  renv_tests_scope("bread")
+  init(settings = list(use.cache = FALSE))
+
+  desc <- c(
+    "Type: Project",
+    "Package: myproject",
+    "Suggests: bread (>= 2.0.0)"
+  )
+  writeLines(desc, con = "DESCRIPTION")
+
+  lockfile <- snapshot(lockfile = NULL)
+  expect_equal(renv_lockfile_records(lockfile)$bread$Version, "1.0.0")
 
 })
 
@@ -1035,5 +1073,104 @@ test_that("snapshot(description) creates a record from a path", {
   record <- snapshot(description = descpath)
   expect_true(is.list(record))
   expect_equal(record$Package, "utils")
+
+})
+
+test_that("a package known only to crandb is not attributed to the repositories", {
+
+  renv_tests_scope()
+  renv_scope_options(renv.config.crandb.enabled = TRUE)
+
+  # crandb isn't restricted to the repositories in use, so it can't tell us
+  # that a package with no recorded source was installed from one of them
+  local_mocked_bindings(
+    renv_available_packages_latest_crandb = function(package, ...) {
+      list(
+        Package    = package,
+        Version    = "9.9.9",
+        Source     = "Repository",
+        Repository = "CRAN"
+      )
+    }
+  )
+
+  dcf <- list(Package = "nonexistent.package", Version = "1.0.0")
+  expect_identical(renv_snapshot_description_source(dcf), list(Source = "unknown"))
+
+})
+
+test_that("crandb is not used to check the release of Bioconductor packages", {
+
+  project <- renv_tests_scope()
+  renv_scope_options(renv.config.crandb.enabled = TRUE, renv.verbose = FALSE)
+
+  # the check compares each package against what the Bioconductor repositories
+  # provide; a CRAN version of the same name says nothing about that
+  local_mocked_bindings(
+    renv_available_packages_latest_crandb = function(package, ...) {
+      list(
+        Package    = package,
+        Version    = "9.9.9",
+        Source     = "Repository",
+        Repository = "CRAN"
+      )
+    }
+  )
+
+  local_mocked_bindings(
+    renv_bioconductor_enabled = function(...) TRUE,
+    renv_bioconductor_repos   = function(...) getOption("repos")
+  )
+
+  lockfile <- list(
+    Bioconductor = list(Version = "3.20"),
+    Packages = list(
+      BiocManager = list(
+        Package = "BiocManager",
+        Version = "1.30.0",
+        Source  = "Repository"
+      ),
+      nonexistent.package = list(
+        Package = "nonexistent.package",
+        Version = "9.9.0",
+        Source  = "Bioconductor"
+      )
+    )
+  )
+
+  problems <- renv_snapshot_validate_bioconductor(project, lockfile, NULL)
+  expect_match(problems, "nonexistent.package", fixed = TRUE)
+
+})
+
+test_that("snapshot does not require the Suggests of installed packages", {
+
+  renv_tests_scope("breakfast")
+  init()
+
+  # breakfast suggests egg, which the project does not use
+  fields <- c("Imports", "Depends", "LinkingTo", "Suggests")
+  settings$package.dependency.fields(fields)
+
+  lockfile <- snapshot()
+  expect_false("egg" %in% names(renv_lockfile_records(lockfile)))
+
+})
+
+test_that("snapshot ignores constraints on the Suggests of installed packages", {
+
+  renv_tests_scope(c("breakfast", "egg"))
+  init(settings = list(use.cache = FALSE))
+
+  descpath <- system.file("DESCRIPTION", package = "breakfast")
+  breakfast <- renv_description_read(descpath)
+  breakfast$Suggests <- "egg (>= 2.0.0)"
+  renv_dcf_write(breakfast, file = descpath)
+
+  fields <- c("Imports", "Depends", "LinkingTo", "Suggests")
+  settings$package.dependency.fields(fields)
+
+  lockfile <- snapshot()
+  expect_true("egg" %in% names(renv_lockfile_records(lockfile)))
 
 })
