@@ -80,9 +80,11 @@ renv_rtools_compatible <- function(spec, rversion = getRversion()) {
   if (is.null(spec$version))
     return(FALSE)
 
+  # only the newest series is left open-ended, as it serves newer releases
+  # of R until the next series appears; cap it when adding that series
   ranges <- list(
     "4.5" = c("4.5.0", "9.9.9"),
-    "4.4" = c("4.4.0", "9.9.9"),
+    "4.4" = c("4.4.0", "4.5.0"),
     "4.3" = c("4.3.0", "4.4.0"),
     "4.2" = c("4.2.0", "4.3.0"),
     "4.0" = c("4.0.0", "4.2.0"),

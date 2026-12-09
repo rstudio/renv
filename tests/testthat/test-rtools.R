@@ -66,6 +66,8 @@ test_that("Rtools compatibility follows the series' supported R versions", {
 
   expect_true(renv_rtools_compatible(spec("4.2"), rversion = "4.2.1"))
   expect_false(renv_rtools_compatible(spec("4.2"), rversion = "4.3.0"))
+  expect_true(renv_rtools_compatible(spec("4.4"), rversion = "4.4.2"))
+  expect_false(renv_rtools_compatible(spec("4.4"), rversion = "4.5.0"))
   expect_true(renv_rtools_compatible(spec("4.5"), rversion = "4.6.0"))
   expect_false(renv_rtools_compatible(spec("4.6"), rversion = "4.5.1"))
   expect_true(renv_rtools_compatible(spec("4.6"), rversion = "4.7.0"))
