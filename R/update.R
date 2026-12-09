@@ -360,6 +360,7 @@ update <- function(packages = NULL,
     return(
       renv_pak_install(
         packages = packages,
+        update   = TRUE,
         library  = library,
         rebuild  = rebuild,
         type     = type,

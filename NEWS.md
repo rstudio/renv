@@ -1,5 +1,14 @@
 # renv (development version)
 
+* Fixed an issue where `renv::install()`, called without packages and with
+  pak integration enabled (the `pak.enabled` configuration option), updated
+  the packages already installed in the project library, and did not install
+  the packages the project uses that were missing. `renv::install()` now
+  installs the project's missing packages and leaves the installed ones as
+  they are, as it does without pak, and `renv::install(exclude = <...>)`
+  installs them without the excluded packages rather than doing nothing.
+  Use `renv::update()` to update installed packages.
+
 * The `requirements.txt` file that renv uses to record the Python packages
   installed in a virtual environment can now be placed elsewhere, by setting
   the `RENV_PATHS_PIP_REQUIREMENTS` environment variable. A relative path is
