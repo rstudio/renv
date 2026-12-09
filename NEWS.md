@@ -1,5 +1,12 @@
 # renv (development version)
 
+* Fixed an issue where R failed to start with "evaluation nested too deeply"
+  when the renv autoloader was disabled for a project in the user's home
+  directory. The `.Rprofile` of such a project is also the user profile,
+  and `renv/activate.R` sourced it again each time it ran. With the
+  autoloader disabled, `renv/activate.R` no longer sources the user profile
+  when it is the project profile that R has already read.
+
 * The `requirements.txt` file that renv uses to record the Python packages
   installed in a virtual environment can now be placed elsewhere, by setting
   the `RENV_PATHS_PIP_REQUIREMENTS` environment variable. A relative path is

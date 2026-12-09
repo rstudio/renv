@@ -137,3 +137,35 @@ test_that("a disabled autoloader sources the user profile", {
   expect_equal(output, c("user profile sourced", "session started"))
 
 })
+
+test_that("a disabled autoloader does not source a profile that is also the user profile", {
+
+  skip_on_cran()
+  skip_on_os("windows")
+
+  # a project in the home directory: its profile is the user profile too
+  project <- renv_tests_scope()
+  renv_infrastructure_write_activate(project, version = "1.0.0")
+  writeLines(
+    c("writeLines('profile sourced')", "source('renv/activate.R')"),
+    con = ".Rprofile"
+  )
+
+  renv_scope_envvars(
+    HOME = project,
+    R_PROFILE_USER = NULL,
+    RENV_CONFIG_AUTOLOADER_ENABLED = "FALSE",
+    RENV_CONFIG_USER_PROFILE = NULL
+  )
+
+  # skip environ files, as one can set R_PROFILE_USER
+  code <- renv_shell_quote("writeLines('session started')")
+  output <- renv_system_exec(
+    command = R(),
+    args    = c("--no-environ", "-s", "-e", code),
+    action  = "starting R with the autoloader disabled"
+  )
+
+  expect_equal(output, c("profile sourced", "session started"))
+
+})
