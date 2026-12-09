@@ -90,18 +90,18 @@ test_that("install() without packages asks pak for what the project needs", {
   expect_false(called$upgrade)
 
   # a package named in the Remotes field of the project's DESCRIPTION file
-  # is requested from there
+  # is requested from there, whether the project uses it in that file
+  # ('bread') or elsewhere ('oatmeal')
   writeLines(
-    c("Imports: bread", "Remotes: bread@0.1.0"),
+    c("Imports: bread", "Remotes: bread@0.1.0, oatmeal@1.0.0"),
     con = file.path(project, "DESCRIPTION")
   )
   quietly(install())
-  expect_setequal(called$pkg, c("oatmeal", "bread@0.1.0"))
+  expect_setequal(called$pkg, c("oatmeal@1.0.0", "bread@0.1.0"))
 
-  # as is a package it requires at an exact version
-  writeLines("Imports: bread (== 0.1.0)", con = file.path(project, "DESCRIPTION"))
-  quietly(install())
-  expect_setequal(called$pkg, c("oatmeal", "bread@0.1.0"))
+  # an excluded package is left out
+  quietly(install(exclude = "bread"))
+  expect_equal(unname(called$pkg), "oatmeal@1.0.0")
 
   # pak reads the DESCRIPTION file of a package project itself
   writeLines(

@@ -291,41 +291,45 @@ renv_pak_install_dev_deps <- function(project, library, prompt) {
 }
 
 # the packages install() installs when it is given none: those the project
-# uses, as without pak. each is named by package, and is either the package's
-# name or, when the project's DESCRIPTION file pins the package, its record
+# uses and does not have, as without pak. each is named by package, and is
+# either the package's name or, when the project's DESCRIPTION file lists
+# the package in Remotes, the record for that remote
 renv_pak_install_dependencies <- function(project, library, exclude) {
 
   packages <- renv_snapshot_dependencies(project, dev = TRUE)
-  ignored <- c("renv", renv_project_ignored_packages(project), exclude)
-  packages <- setdiff(packages, ignored)
 
-  pinned <- renv_project_remotes(project, filter = renv_pak_install_pinned)
+  ignored <- c(
+    "renv",
+    renv_packages_base(),
+    renv_project_ignored_packages(project),
+    exclude
+  )
+
+  packages <- setdiff(packages, ignored)
 
   # pak installs the latest version of a package it is asked for by name,
   # even with 'upgrade = FALSE', so only ask for the packages that are missing
   installed <- map_lgl(packages, renv_package_installed, lib.loc = library)
-  packages <- packages[!installed | packages %in% names(pinned)]
+  packages <- packages[!installed]
+  if (empty(packages))
+    return(list())
+
+  remotes <- renv_description_remotes(file.path(project, "DESCRIPTION"))
 
   requests <- lapply(packages, function(package) {
 
-    resolve <- pinned[[package]]
-    if (is.null(resolve))
-      return(package)
+    # a remote which names its package is resolved lazily
+    remote <- remotes[[package]] %||% package
+    if (is.function(remote))
+      remote <- remote()
 
-    resolve()
+    remote
 
   })
 
   names(requests) <- packages
   requests
 
-}
-
-# a filter for renv_project_remotes(): keep the packages which the project's
-# DESCRIPTION file lists in Remotes, or requires at an exact version
-renv_pak_install_pinned <- function(specs, remotes) {
-  exact <- map_lgl(specs, function(spec) !is.null(renv_project_remotes_version(spec)))
-  specs[exact | names(specs) %in% names(remotes)]
 }
 
 renv_pak_install <- function(packages,
