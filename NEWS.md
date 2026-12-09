@@ -9,6 +9,12 @@
   installs the project's other missing packages rather than doing nothing.
   Use `renv::update()` to update installed packages.
 
+* renv's internal map of Bioconductor releases to their associated R versions
+  now includes Bioconductor 3.23, 3.24 and 3.25. renv uses this map to warn
+  when a project pins a Bioconductor release which wasn't built for the
+  version of R in use; without these entries, no warning was issued for
+  projects using those releases.
+
 * The `requirements.txt` file that renv uses to record the Python packages
   installed in a virtual environment can now be placed elsewhere, by setting
   the `RENV_PATHS_PIP_REQUIREMENTS` environment variable. A relative path is

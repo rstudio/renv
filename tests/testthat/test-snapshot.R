@@ -15,6 +15,10 @@ test_that("snapshot is idempotent", {
 
 test_that("snapshot failures are reported", {
 
+  # 'oatmeal' is linked into the library from the cache, so removing its
+  # DESCRIPTION file breaks the cache entry; use a cache of our own, so
+  # that later tests don't find the broken entry
+  renv_scope_envvars(RENV_PATHS_ROOT = renv_scope_tempfile())
   renv_tests_scope("oatmeal")
   init()
 
