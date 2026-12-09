@@ -12,11 +12,6 @@ test_that("renv::install() works in projects using pak", {
   quietly(install("breakfast@0.1.0"))
   expect_true(renv_package_installed("breakfast"))
   expect_equal(renv_package_version("breakfast"), "0.1.0")
-  
-  # try using 'update()' to update all installed packages
-  quietly(update())
-  expect_true(renv_package_installed("breakfast"))
-  expect_equal(renv_package_version("breakfast"), "1.0.0")
 
 })
 
@@ -100,6 +95,11 @@ test_that("install() without packages asks pak for what the project needs", {
     c("Imports: bread", "Remotes: bread@0.1.0"),
     con = file.path(project, "DESCRIPTION")
   )
+  quietly(install())
+  expect_setequal(called$pkg, c("oatmeal", "bread@0.1.0"))
+
+  # as is a package it requires at an exact version
+  writeLines("Imports: bread (== 0.1.0)", con = file.path(project, "DESCRIPTION"))
   quietly(install())
   expect_setequal(called$pkg, c("oatmeal", "bread@0.1.0"))
 

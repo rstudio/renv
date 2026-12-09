@@ -291,38 +291,41 @@ renv_pak_install_dev_deps <- function(project, library, prompt) {
 }
 
 # the packages install() installs when it is given none: those the project
-# uses, as without pak. each is named by package, and requested from the
-# project's Remotes when it is listed there
-renv_pak_install_dependencies <- function(project, library) {
+# uses, as without pak. each is named by package, and is either the package's
+# name or, when the project's DESCRIPTION file pins the package, its record
+renv_pak_install_dependencies <- function(project, library, exclude) {
 
   packages <- renv_snapshot_dependencies(project, dev = TRUE)
-  ignored <- c("renv", renv_project_ignored_packages(project))
+  ignored <- c("renv", renv_project_ignored_packages(project), exclude)
   packages <- setdiff(packages, ignored)
 
-  remotes <- renv_description_remotes(file.path(project, "DESCRIPTION"))
+  pinned <- renv_project_remotes(project, filter = renv_pak_install_pinned)
 
   # pak installs the latest version of a package it is asked for by name,
   # even with 'upgrade = FALSE', so only ask for the packages that are missing
   installed <- map_lgl(packages, renv_package_installed, lib.loc = library)
-  packages <- packages[!installed | packages %in% names(remotes)]
+  packages <- packages[!installed | packages %in% names(pinned)]
 
-  specs <- map_chr(packages, function(package) {
+  requests <- lapply(packages, function(package) {
 
-    remote <- remotes[[package]]
-    if (is.null(remote))
+    resolve <- pinned[[package]]
+    if (is.null(resolve))
       return(package)
 
-    # a remote which names its package is resolved lazily
-    if (is.function(remote))
-      remote <- remote()
-
-    renv_record_format_remote(remote, pak = TRUE)
+    resolve()
 
   })
 
-  names(specs) <- packages
-  specs
+  names(requests) <- packages
+  requests
 
+}
+
+# a filter for renv_project_remotes(): keep the packages which the project's
+# DESCRIPTION file lists in Remotes, or requires at an exact version
+renv_pak_install_pinned <- function(specs, remotes) {
+  exact <- map_lgl(specs, function(spec) !is.null(renv_project_remotes_version(spec)))
+  specs[exact | names(specs) %in% names(remotes)]
 }
 
 renv_pak_install <- function(packages,
@@ -348,6 +351,26 @@ renv_pak_install <- function(packages,
   name <- Sys.getenv("_R_CHECK_PACKAGE_NAME_", unset = NA)
   if (identical(name, "renv"))
     renv_scope_envvars("_R_CHECK_PACKAGE_NAME_" = NULL)
+
+  # packages the caller asked for are reinstalled. when none are asked for,
+  # install() installs the packages the project uses, as it does without pak,
+  # and those are only installed when missing
+  requested <- length(packages) > 0L || length(include) > 0L
+  if (!requested) {
+
+    # update() with no packages updates the packages which are installed
+    if (update)
+      return(renv_pak_update(project, library, prompt))
+
+    # pak reads the version requirements and remotes of a package project
+    # from its DESCRIPTION file itself, but can't be asked to leave some
+    # of its dependencies out
+    if (renv_project_type(project) == "package" && empty(exclude))
+      return(renv_pak_install_dev_deps(project, library, prompt))
+
+    packages <- renv_pak_install_dependencies(project, library, exclude)
+
+  }
 
   # convert the requested packages into pak-compatible remote specifications.
   # some callers (e.g. renv::use(), rebuild(), repair()) hand us a named list
@@ -375,36 +398,16 @@ renv_pak_install <- function(packages,
   nms <- names(packages) %||% rep.int("", length(specs))
   names(specs) <- ifelse(nzchar(nms), nms, specs)
 
-  # packages the caller asked for are reinstalled; packages the project
-  # uses, which are installed when none are asked for, are only installed
-  # when missing. if no packages were specified positionally but include
-  # was, treat it as the request set (e.g. install(include = ...))
+  # apply include / exclude consistently with the non-pak install path,
+  # so the semantics of these arguments don't depend on the installer.
+  # if no packages were specified positionally but include was, treat it
+  # as the request set (e.g. install(include = ...))
   # https://github.com/rstudio/renv/issues/2281
-  requested <- length(specs) > 0L || length(include) > 0L
-
   if (length(specs) == 0L && length(include)) {
     specs <- as.character(include)
     names(specs) <- specs
   }
 
-  if (!requested) {
-
-    # update() with no packages updates the packages which are installed
-    if (update)
-      return(renv_pak_update(project, library, prompt))
-
-    # pak reads the version requirements and remotes of a package project
-    # from its DESCRIPTION file itself, but can't be asked to leave some
-    # of its dependencies out
-    if (renv_project_type(project) == "package" && empty(exclude))
-      return(renv_pak_install_dev_deps(project, library, prompt))
-
-    specs <- renv_pak_install_dependencies(project, library)
-
-  }
-
-  # apply include / exclude consistently with the non-pak install path,
-  # so the semantics of these arguments don't depend on the installer
   if (length(exclude))
     specs <- specs[!names(specs) %in% exclude]
 

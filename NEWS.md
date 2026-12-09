@@ -6,7 +6,7 @@
   the packages the project uses that were missing. `renv::install()` now
   installs the project's missing packages and leaves the installed ones as
   they are, as it does without pak, and `renv::install(exclude = <...>)`
-  installs them without the excluded packages rather than doing nothing.
+  installs the project's other missing packages rather than doing nothing.
   Use `renv::update()` to update installed packages.
 
 * The `requirements.txt` file that renv uses to record the Python packages
