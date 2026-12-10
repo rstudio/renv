@@ -1,5 +1,11 @@
 # renv (development version)
 
+* Fixed an issue where `renv::update(exclude = <...>)`, with pak integration
+  enabled (the `pak.enabled` configuration option), updated the excluded
+  packages when it was called without naming the packages to update.
+  Excluded packages are now left as they are, including when a package being
+  updated depends on them, unless the update requires a newer version of an
+  excluded package. (#2595)
 * Fixed an issue where `renv::restore()` and `renv::install()` reported a
   failed download for a package recorded from r-universe when the
   repositories no longer had its version. renv asked Posit Package Manager

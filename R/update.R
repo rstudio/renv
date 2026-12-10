@@ -357,10 +357,10 @@ update <- function(packages = NULL,
   # updates installs nothing, so that is left to the code below
   if (config$pak.enabled() && !recursing() && !check) {
 
-    packages <- setdiff(packages, exclude)
     renv_pak_init(project = project)
     result <- renv_pak_install(
       packages = packages,
+      exclude  = exclude,
       update   = TRUE,
       library  = library,
       rebuild  = rebuild,
@@ -373,7 +373,7 @@ update <- function(packages = NULL,
       renv_install_lock(
         packages = renv_pak_installed(result),
         libpaths = library,
-        exclude  = NULL,
+        exclude  = exclude,
         project  = project
       )
     }
