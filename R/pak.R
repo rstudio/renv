@@ -670,16 +670,27 @@ renv_pak_restore_cache <- function(records, packages, prompt, project) {
 
     # pak isn't asked for a cached package, so it won't install the
     # dependencies which aren't among 'packages'. as pak would, install those
-    # which are missing, and leave those which are installed alone
-    deps <- renv_graph_deps(renv_description_read(cache))
+    # which are missing or don't meet the package's version requirements, and
+    # leave the other installed ones alone
+    # https://github.com/rstudio/renv/issues/2580
+    desc <- renv_description_read(cache)
+    deps <- renv_graph_deps(desc)
     deps <- setdiff(deps, c(packages, "renv", "pak"))
-    missing <- deps[!map_lgl(deps, renv_package_installed)]
-    queue <- c(queue, intersect(missing, names(records)))
+
+    requirements <- renv_graph_requirements(list(desc))
+    usable <- map_lgl(
+      deps,
+      renv_pak_dependency_usable,
+      requirements = requirements
+    )
+
+    needed <- deps[!usable]
+    queue <- c(queue, intersect(needed, names(records)))
 
     # only pak can find a dependency the lockfile doesn't record, and it needs
     # the package's own remotes and version requirements to do so; leave the
     # package to pak as well
-    if (!all(missing %in% names(records))) {
+    if (!all(needed %in% names(records))) {
       remaining <- c(remaining, package)
       next
     }
@@ -716,6 +727,19 @@ renv_pak_restore_cache <- function(records, packages, prompt, project) {
     renv_install_package_cache(records[[package]], caches[[package]], linker)
 
   restored
+
+}
+
+# is 'package' installed, at a version satisfying the 'requirements' (from
+# renv_graph_requirements()) of the package which depends on it?
+renv_pak_dependency_usable <- function(package, requirements) {
+
+  path <- renv_package_find(package, lib.loc = renv_libpaths_all())
+  if (!nzchar(path))
+    return(FALSE)
+
+  version <- renv_description_read(path)[["Version"]]
+  renv_graph_compatible(version, requirements[[package]])
 
 }
 
