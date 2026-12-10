@@ -2,6 +2,20 @@
 
 ## renv (development version)
 
+- renv now downloads its database of the binary packages available from
+  Posit Public Package Manager at most once for each call to
+  [`renv::restore()`](https://rstudio.github.io/renv/dev/reference/restore.md)
+  or
+  [`renv::install()`](https://rstudio.github.io/renv/dev/reference/install.md),
+  and stops trying for the rest of the R session, with a warning, once
+  the download fails because the host could not be reached or the
+  request timed out. Previously, on macOS and Windows, renv could
+  download the database again for each package whose requested version
+  was not the current one, and on networks where that request hangs
+  until it times out, a restore could take hours. As with crandb,
+  detecting an unreachable host relies on the `curl` program.
+  ([\#2577](https://github.com/rstudio/renv/issues/2577))
+
 - Fixed an issue where
   [`renv::restore()`](https://rstudio.github.io/renv/dev/reference/restore.md)
   could install a build of pak made for another platform. When renv
@@ -636,7 +650,11 @@
   available version. Previously, packages that were never attempted
   because one of their dependencies failed were also retried at the
   latest available version, rather than the version recorded in the
-  lockfile. ([\#2452](https://github.com/rstudio/renv/issues/2452))
+  lockfile. If such a package then fails to install at the version
+  recorded in the lockfile, it is retried at the latest available
+  version in turn.
+  ([\#2452](https://github.com/rstudio/renv/issues/2452),
+  [\#2578](https://github.com/rstudio/renv/issues/2578))
 
 - [`renv::dependencies()`](https://rstudio.github.io/renv/dev/reference/dependencies.md)
   is now stricter when extracting chunk options from R Markdown, Quarto
