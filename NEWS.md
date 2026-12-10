@@ -445,7 +445,9 @@
   only the packages that failed to install at the latest available version.
   Previously, packages that were never attempted because one of their
   dependencies failed were also retried at the latest available version,
-  rather than the version recorded in the lockfile. (#2452)
+  rather than the version recorded in the lockfile. If such a package then
+  fails to install at the version recorded in the lockfile, it is retried
+  at the latest available version in turn. (#2452, #2578)
 
 * `renv::dependencies()` is now stricter when extracting chunk options from
   R Markdown, Quarto and Sweave documents, and package names from
