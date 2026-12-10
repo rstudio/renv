@@ -1572,13 +1572,25 @@ test_that("strict retrieval doesn't ask P3M for a record that names its reposito
 
 })
 
-test_that("P3M is asked for a record with a commit by its version", {
+test_that("a record pinned to a commit is retrieved from it, not from P3M", {
 
-  asked <- NULL
+  # no repository has the package, so that every method is tried
+  renv_tests_scope(isolated = TRUE)
+  renv_scope_options(pkgType = "both", repos = character())
+
+  asked <- character()
   local_mocked_bindings(
-    renv_retrieve_repos_p3m_date = function(record) as.Date("2024-01-15"),
-    renv_retrieve_package = function(record, url, path, defer = FALSE) {
-      asked <<- url
+    renv_p3m_enabled = function(type = NULL) TRUE,
+    renv_retrieve_repos_p3m = function(record) {
+      asked <<- c(asked, "p3m")
+      FALSE
+    },
+    renv_retrieve_repos_archive = function(record) {
+      asked <<- c(asked, "archive")
+      FALSE
+    },
+    renv_retrieve_git = function(record) {
+      asked <<- c(asked, "git")
       TRUE
     }
   )
@@ -1589,14 +1601,22 @@ test_that("P3M is asked for a record with a commit by its version", {
     Package    = "bread",
     Version    = "1.0.0",
     Source     = "Repository",
-    Repository = "https://example.r-universe.dev",
+    Repository = "file:///nonexistent/universe",
     RemoteUrl  = "https://github.com/example/bread",
     RemoteSha  = "0123456789abcdef0123456789abcdef01234567"
   )
 
-  expect_true(renv_retrieve_repos_p3m(record))
-  expected <- paste0("bread_1.0.0", renv_package_ext("binary"))
-  expect_equal(basename(asked), expected)
+  capture.output(status <- renv_retrieve_repos(record))
+  expect_true(status)
+  expect_identical(asked, "git")
+
+  # the same version, recorded without a commit, is looked for by version
+  asked <- character()
+  record$RemoteUrl <- NULL
+  record$RemoteSha <- NULL
+  capture.output(status <- catch(renv_retrieve_repos(record)))
+  expect_s3_class(status, "error")
+  expect_identical(asked, c("p3m", "archive"))
 
 })
 

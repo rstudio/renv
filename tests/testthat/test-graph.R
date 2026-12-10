@@ -690,16 +690,25 @@ test_that("renv_graph_url_repository prefers a P3M binary over the source archiv
 
 })
 
-test_that("a P3M binary is asked for by version when the record has a commit", {
+test_that("a record pinned to a commit isn't resolved to P3M or the archive", {
 
+  renv_tests_scope()
   renv_scope_options(pkgType = "both")
 
+  # the repositories only carry a newer version than the one requested
+  repourl <- contrib.url(getOption("repos")[[1L]], type = "source")
   local_mocked_bindings(
+    renv_available_packages_latest = function(package, ...) {
+      record <- list(Package = package, Version = "9.9.9", Source = "Repository")
+      renv_record_tag(record, type = "source", url = repourl, name = "CRAN")
+    },
+    renv_available_packages_entry = function(...) stop("version not available"),
     renv_p3m_enabled = function(type = NULL) TRUE,
     renv_retrieve_repos_p3m_date = function(record) as.Date("2024-01-15")
   )
 
-  # r-universe stamps the packages it builds with the commit they came from
+  # r-universe stamps the packages it builds with the commit they came from;
+  # sequential retrieval gets such a package from that commit
   # https://github.com/rstudio/renv/issues/2582
   desc <- list(
     Package    = "bread",
@@ -710,9 +719,13 @@ test_that("a P3M binary is asked for by version when the record has a commit", {
     RemoteSha  = "0123456789abcdef0123456789abcdef01234567"
   )
 
-  info <- renv_graph_url_repository_p3m(desc)
-  expected <- paste0("bread_1.0.0", renv_package_ext("binary"))
-  expect_equal(basename(info$url), expected)
+  expect_null(renv_graph_url_repository(desc))
+
+  # the same version, recorded without a commit, is
+  desc$RemoteUrl <- NULL
+  desc$RemoteSha <- NULL
+  info <- renv_graph_url_repository(desc)
+  expect_equal(info$reponame, "P3M")
 
 })
 

@@ -1623,10 +1623,18 @@ renv_graph_url_repository <- function(desc) {
 
   }
 
-  # the requested version is not in current available packages. P3M may
-  # still have a binary for it, from the snapshot taken when it was current;
-  # prefer that over building the archived sources, as sequential retrieval
-  # does (renv_retrieve_repos())
+  # the requested version is not in current available packages. a record
+  # from r-universe names the commit it was built from, and sequential
+  # retrieval gets the package from there (renv_retrieve_repos()), not from
+  # P3M or the archive
+  # https://github.com/rstudio/renv/issues/2582
+  unifields <- c("RemoteUrl", "RemoteSha")
+  if (is.null(pinned) && all(unifields %in% names(desc)))
+    return(NULL)
+
+  # P3M may still have a binary for it, from the snapshot taken when it was
+  # current; prefer that over building the archived sources, as sequential
+  # retrieval does (renv_retrieve_repos())
   info <- renv_graph_url_repository_p3m(desc)
   if (!is.null(info))
     return(info)
@@ -1676,7 +1684,7 @@ renv_graph_url_repository_p3m <- function(desc) {
 
   suffix <- contrib.url("", type = "binary")
   base <- renv_p3m_url(date, suffix)
-  name <- renv_retrieve_repos_p3m_name(record)
+  name <- renv_retrieve_name(record, type = "binary")
 
   list(
     url      = file.path(base, name),

@@ -1103,6 +1103,15 @@ renv_retrieve_repos <- function(record) {
   # https://github.com/rstudio/renv/issues/2551
   strict <- renv_restore_strict_repository(record)
 
+  # r-universe stamps a package with the commit it was built from (currently
+  # inferred from the presence of these fields). once the repositories no
+  # longer have the recorded version, the package is retrieved from that
+  # commit. P3M and the archive have a package by its version only, which
+  # need not be the same code, and r-universe keeps no archive
+  # https://github.com/rstudio/renv/issues/2582
+  unifields <- c("RemoteUrl", "RemoteSha")
+  commit <- is.null(strict) && all(unifields %in% names(record))
+
   # collect list of 'methods' for retrieval
   methods <- stack(mode = "list")
 
@@ -1122,7 +1131,7 @@ renv_retrieve_repos <- function(record) {
     methods$push(renv_retrieve_repos_binary_fallback)
 
     # if p3m is enabled, check those binaries as well
-    if (renv_p3m_enabled() && is.null(strict))
+    if (renv_p3m_enabled() && is.null(strict) && !commit)
       methods$push(renv_retrieve_repos_p3m)
 
   }
@@ -1137,9 +1146,7 @@ renv_retrieve_repos <- function(record) {
     methods$push(renv_retrieve_repos_source_fallback)
 
     # if this is a package from r-universe, try restoring from github
-    # (currently inferred from presence for RemoteUrl field)
-    unifields <- c("RemoteUrl", "RemoteSha")
-    if (is.null(strict) && all(unifields %in% names(record)))
+    if (commit)
       methods$push(renv_retrieve_git)
     else
       methods$push(renv_retrieve_repos_archive)
@@ -1279,15 +1286,6 @@ renv_retrieve_repos_p3m_date <- function(record) {
 
 }
 
-# the name of the binary P3M serves for this record. P3M has CRAN's build of
-# each version, in a file named for the version. renv_retrieve_name() would
-# put the commit of a record from r-universe in its place
-# https://github.com/rstudio/renv/issues/2582
-renv_retrieve_repos_p3m_name <- function(record) {
-  ext <- renv_package_ext("binary")
-  paste0(record$Package, "_", record$Version, ext)
-}
-
 renv_retrieve_repos_p3m <- function(record) {
 
   date <- renv_retrieve_repos_p3m_date(record)
@@ -1297,7 +1295,7 @@ renv_retrieve_repos_p3m <- function(record) {
   # form url to binary package
   suffix <- contrib.url("", type = "binary")
   base <- renv_p3m_url(date, suffix)
-  name <- renv_retrieve_repos_p3m_name(record)
+  name <- renv_retrieve_name(record, type = "binary")
   url <- file.path(base, name)
 
   # form path to saved file
