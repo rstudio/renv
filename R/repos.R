@@ -71,9 +71,12 @@ renv_repos_validate <- function(repos = getOption("repos")) {
 
 renv_repos_baseurl <- function(url) {
 
-  # match only the suffixes added by contrib.url(): a repository's own path
-  # can contain 'bin', as in '<repo>/bin/linux/<platform>/<R version>' (#2188)
-  pattern <- "/(?:src/contrib|bin/(?:windows|macosx))(?:/|$)"
+  # match only the suffixes added by contrib.url(): 'src/contrib', and
+  # 'bin/<system>[/<build>]/contrib/<R version>' for a binary package type.
+  # requiring 'contrib/<R version>' matters, as a repository's own path can
+  # contain 'bin', as in '<repo>/bin/linux/<platform>/<R version>' (#2188)
+  binary <- "bin/[[:lower:]]+(?:/[[:alnum:]_-]+)?/contrib/[0-9]+[.][0-9]+"
+  pattern <- sprintf("/(?:src/contrib|%s)(?:/|$)", binary)
   index <- regexpr(pattern, url, perl = TRUE)
   ifelse(index == -1L, url, substring(url, 1L, index - 1L))
 }

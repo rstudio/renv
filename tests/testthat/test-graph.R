@@ -976,6 +976,45 @@ test_that("strict restores don't take a version the recorded repository lacks fr
 
 })
 
+# https://github.com/rstudio/renv/issues/2583
+test_that("the archive of a repository with a custom binary package type is found", {
+
+  skip_if(getRversion() < "4.6.0", "custom binary package types require R 4.6.0")
+  renv_tests_scope()
+
+  platform <- .Platform
+  platform$pkgType <- "linux.binary.ubuntu-jammy"
+  renv_scope_binding(baseenv(), ".Platform", platform)
+  renv_scope_options(pkgType = "binary")
+
+  # a repository with bread 1.0.0 as a binary, and bread 0.0.1 in its archive
+  repopath <- renv_scope_tempfile("renv-repos-")
+  fmt <- if (renv_platform_windows()) "file:///%s" else "file://%s"
+  repourl <- sprintf(fmt, renv_path_normalize(repopath))
+
+  source <- file.path(renv_tests_repopath(), "src/contrib")
+  contrib <- file.path(repopath, "src/contrib")
+  archive <- file.path(contrib, "Archive/bread")
+  ensure_directory(archive)
+  expect_true(file.copy(file.path(source, "bread_1.0.0.tar.gz"), to = contrib))
+  expect_true(file.copy(file.path(source, "bread_0.0.1.tar.gz"), to = archive))
+  tools::write_PACKAGES(contrib, type = "source")
+
+  binary <- paste0(repopath, contrib.url("", type = "binary"))
+  ensure_directory(binary)
+  indexes <- list.files(contrib, pattern = "^PACKAGES", full.names = TRUE)
+  expect_true(all(file.copy(indexes, to = binary)))
+
+  renv_scope_options(repos = c(CUSTOM = repourl))
+
+  desc <- list(Package = "bread", Version = "0.0.1", Source = "Repository")
+  info <- renv_graph_url_repository(desc)
+
+  expected <- file.path(repourl, "src/contrib/Archive/bread/bread_0.0.1.tar.gz")
+  expect_equal(info$url, expected)
+
+})
+
 # adjacency graph ----
 
 test_that("renv_graph_adjacency computes correct structure for chain", {
