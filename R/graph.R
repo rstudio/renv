@@ -3287,7 +3287,9 @@ renv_graph_install_launch_socket <- function(prepared, server, workdir = tempdir
   if (renv_platform_unix() && is.finite(renv_graph_install_timeout()))
     limit <- 30L * 86400L
 
-  install <- expr(suppressWarnings(system(!!command, intern = TRUE, timeout = !!limit)))
+  install <- expr(
+    suppressWarnings(system(!!command, intern = TRUE, timeout = !!limit))
+  )
 
   package <- prepared$package
 
