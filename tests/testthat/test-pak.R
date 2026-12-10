@@ -870,6 +870,9 @@ test_that("restore() installs the version of pak recorded in the lockfile (#2169
 
 test_that("pak from r-lib's repositories is recorded with its stream's URL (#2576)", {
 
+  # a repository in use named 'r-lib' would be recorded by that name
+  renv_tests_scope_repos()
+
   # as renv describes the pak it installs on macOS arm64
   contents <- heredoc("
     Package: pak
