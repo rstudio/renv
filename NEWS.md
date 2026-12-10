@@ -1,5 +1,15 @@
 # renv (development version)
 
+* renv now downloads its database of the binary packages available from
+  Posit Public Package Manager at most once for each call to
+  `renv::restore()` or `renv::install()`, and stops trying for the rest of
+  the R session, with a warning, once the download fails because the host
+  could not be reached or the request timed out. Previously, on macOS and
+  Windows, renv could download the database again for each package whose
+  requested version was not the current one, and on networks where that
+  request hangs until it times out, a restore could take hours. As with
+  crandb, detecting an unreachable host relies on the `curl` program. (#2577)
+
 * Fixed an issue where `renv::restore()` could install a build of pak made
   for another platform. When renv installs pak itself, it uses r-lib's
   repository of pak for the current platform, and `renv::snapshot()`
