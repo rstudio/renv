@@ -2,6 +2,48 @@
 
 ## renv (development version)
 
+- Fixed an issue where
+  [`renv::restore()`](https://rstudio.github.io/renv/dev/reference/restore.md)
+  and
+  [`renv::install()`](https://rstudio.github.io/renv/dev/reference/install.md)
+  reported a failed download for a package recorded from r-universe when
+  the repositories no longer had its version. renv asked Posit Package
+  Manager and the repository’s archive for the package, neither of which
+  has r-universe’s builds, before retrieving it from the commit in its
+  record. Such a package is now retrieved from that commit directly, and
+  is listed among the packages to be compiled from source before
+  installation begins.
+  ([\#2582](https://github.com/rstudio/renv/issues/2582))
+
+- Fixed an issue where a source package whose installation exceeded the
+  `install.timeout` limit could later remove the version of that package
+  which was installed before, when staged installs were disabled (the
+  `install.staged` configuration option). renv stopped waiting for the
+  build but left it running, and a build that failed afterwards removed
+  the package’s directory, which by then held the previous version
+  again. renv now ends the build, and waits for it to finish, before
+  putting the previous version back.
+  ([\#2581](https://github.com/rstudio/renv/issues/2581))
+
+- Fixed an issue where
+  [`renv::restore()`](https://rstudio.github.io/renv/dev/reference/restore.md)
+  reported that the dependency tree was repaired, and suggested calling
+  [`renv::snapshot()`](https://rstudio.github.io/renv/dev/reference/snapshot.md),
+  after installing the version of a package recorded in the lockfile
+  from the package cellar when the lockfile recorded that package as
+  coming from a repository.
+  ([\#2584](https://github.com/rstudio/renv/issues/2584))
+
+- Fixed an issue where `renv::update(check = TRUE)`, with pak
+  integration enabled (the `pak.enabled` configuration option),
+  installed the available updates rather than only reporting them, and
+  where
+  [`renv::install()`](https://rstudio.github.io/renv/dev/reference/install.md)
+  and
+  [`renv::update()`](https://rstudio.github.io/renv/dev/reference/update.md)
+  did not update the lockfile when called with `lock = TRUE`.
+  ([\#2586](https://github.com/rstudio/renv/issues/2586))
+
 - renv now downloads its database of the binary packages available from
   Posit Public Package Manager at most once for each call to
   [`renv::restore()`](https://rstudio.github.io/renv/dev/reference/restore.md)
