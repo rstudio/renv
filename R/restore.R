@@ -352,6 +352,17 @@ renv_restore_run_actions <- function(project, actions, current, lockfile, descri
   # detect dependency tree repair
   diff <- renv_lockfile_diff_packages(lockrecords, records)
   diff <- diff[diff != "remove"]
+
+  # the cellar is used in place of the source a lockfile record names, so
+  # the lockfile's version installed from there is not a repair
+  # https://github.com/rstudio/renv/issues/2584
+  cellar <- map_lgl(names(diff), function(package) {
+    record <- records[[package]]
+    identical(renv_record_source(record, normalize = TRUE), "cellar") &&
+      identical(record$Version, lockrecords[[package]]$Version)
+  })
+  diff <- diff[!cellar]
+
   if (!empty(diff)) {
     renv_pretty_print_records(
       "The dependency tree was repaired during package installation:",

@@ -537,3 +537,41 @@ test_that("binary requests can use cellar sources on source-only platforms", {
   expect_equal(renv_package_version("skeleton"), "1.0.1")
 
 })
+
+# https://github.com/rstudio/renv/issues/2584
+test_that("restoring a repository record from the cellar is not reported as a repair", {
+
+  skip_on_cran()
+  renv_tests_scope()
+
+  # the repository has moved on to a newer version ...
+  renv_tests_scope_repos_custom(heredoc('
+    Package: skeleton
+    Version: 1.0.1
+  '))
+
+  # ... and the cellar has the version that the lockfile records
+  cellar <- renv_scope_tempfile("renv-cellar-2584-")
+  ensure_directory(cellar)
+  renv_scope_envvars(RENV_PATHS_CELLAR = cellar)
+  renv_scope_options(renv.config.cache.enabled = FALSE)
+
+  file.copy(renv_tests_path("local/skeleton/skeleton_1.0.0.tar.gz"), cellar)
+
+  lockfile <- renv_lockfile_init(project = getwd())
+  renv_lockfile_records(lockfile) <- list(
+    skeleton = list(
+      Package    = "skeleton",
+      Version    = "1.0.0",
+      Source     = "Repository",
+      Repository = "CRAN"
+    )
+  )
+
+  renv_scope_options(renv.verbose = TRUE, renv.caution.verbose = TRUE)
+  output <- capture.output(restore(lockfile = lockfile, prompt = FALSE))
+
+  expect_equal(renv_package_version("skeleton"), "1.0.0")
+  expect_false(any(grepl("dependency tree was repaired", output, fixed = TRUE)))
+
+})
