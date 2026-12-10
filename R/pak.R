@@ -186,13 +186,61 @@ renv_pak_available <- function(lib.loc = NULL) {
 
 renv_pak_repos <- function(stream) {
 
+  # 'stream' may be a call to renv_pak_stream(), which queries repositories.
+  # pass it on unevaluated, as it isn't needed where r-lib has no repository
+  renv_pak_repos_platform(renv_pak_repos_stream(stream)) %||% getOption("repos")
+
+}
+
+# r-lib publishes pak in one repository per stream and platform, under the
+# stream's URL. a lockfile records the stream's URL, which names the same
+# version of pak on every platform; the URL of the repository for one
+# platform would install pak built for that platform everywhere
+# https://github.com/rstudio/renv/issues/2576
+renv_pak_repos_stream <- function(stream) {
+  paste("https://r-lib.github.io/p/pak", stream, sep = "/")
+}
+
+# the repository of pak for this platform under a stream's URL, or NULL if
+# r-lib has no build of pak which renv can use here
+renv_pak_repos_platform <- function(url) {
+
   # on macOS, we can only use pak binaries with CRAN R
   if (renv_platform_macos() && .Platform$pkgType == "source")
-    return(getOption("repos"))
+    return(NULL)
 
-  # otherwise, use pre-built pak binaries
-  fmt <- "https://r-lib.github.io/p/pak/%s/%s/%s/%s"
-  sprintf(fmt, stream, .Platform$pkgType, version$os, version$arch)
+  paste(url, .Platform$pkgType, version$os, version$arch, sep = "/")
+
+}
+
+# the URL of the stream which 'url', one of r-lib's repositories of pak,
+# belongs to; NULL for any other repository
+renv_pak_repos_portable <- function(url) {
+
+  prefix <- renv_pak_repos_stream("")
+  matches <- is.character(url) && length(url) == 1L && startsWith(url, prefix)
+  if (!isTRUE(matches))
+    return(NULL)
+
+  path <- substring(url, nchar(prefix) + 1L)
+  stream <- strsplit(path, "/", fixed = TRUE)[[1L]][1L]
+  if (!is.na(stream) && nzchar(stream))
+    renv_pak_repos_stream(stream)
+
+}
+
+# 'record', as it is to be installed on this platform. a record for pak from
+# r-lib names its stream's URL or, if written by an older version of renv,
+# the repository for the platform it was written on. either way, it's
+# installed from the repository for this platform; without one, the record
+# names no repository, and pak comes from the repositories in use
+renv_pak_record_repository <- function(record) {
+
+  url <- renv_pak_repos_portable(record[["Repository"]])
+  if (!is.null(url))
+    record[["Repository"]] <- renv_pak_repos_platform(url)
+
+  record
 
 }
 
