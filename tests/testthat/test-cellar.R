@@ -574,4 +574,16 @@ test_that("restoring a repository record from the cellar is not reported as a re
   expect_equal(renv_package_version("skeleton"), "1.0.0")
   expect_false(any(grepl("dependency tree was repaired", output, fixed = TRUE)))
 
+  # an archive of that version need not be the commit a record is pinned to
+  capture.output(remove("skeleton"))
+  lockfile$R$Repositories <- list()
+  renv_scope_options(repos = character())
+  renv_lockfile_records(lockfile)$skeleton$RemoteSha <-
+    "0123456789abcdef0123456789abcdef01234567"
+
+  output <- capture.output(restore(lockfile = lockfile, prompt = FALSE))
+
+  expect_equal(renv_package_version("skeleton"), "1.0.0")
+  expect_true(any(grepl("dependency tree was repaired", output, fixed = TRUE)))
+
 })

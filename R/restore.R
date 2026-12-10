@@ -354,12 +354,15 @@ renv_restore_run_actions <- function(project, actions, current, lockfile, descri
   diff <- diff[diff != "remove"]
 
   # the cellar is used in place of the source a lockfile record names, so
-  # the lockfile's version installed from there is not a repair
+  # the lockfile's version installed from there is not a repair. a record
+  # pinned to a commit is matched by that commit and not by its version, as
+  # in renv_retrieve_cellar_find()
   # https://github.com/rstudio/renv/issues/2584
   cellar <- map_lgl(names(diff), function(package) {
     record <- records[[package]]
+    lockrecord <- lockrecords[[package]]
     identical(renv_record_source(record, normalize = TRUE), "cellar") &&
-      identical(record$Version, lockrecords[[package]]$Version)
+      identical(record$Version, lockrecord$RemoteSha %||% lockrecord$Version)
   })
   diff <- diff[!cellar]
 
