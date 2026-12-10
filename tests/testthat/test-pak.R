@@ -1170,6 +1170,77 @@ test_that("restore() installs the dependencies of a cached package with pak (#18
 
 })
 
+# replace the library's packages with phone 0.1.0, installed by renv itself
+# and kept out of the cache
+renv_tests_pak_install_old_phone <- function(library) {
+
+  unlink(list.files(library, full.names = TRUE), recursive = TRUE)
+
+  renv_scope_options(
+    renv.config.pak.enabled    = FALSE,
+    renv.config.cache.enabled  = FALSE,
+    renv.config.auto.snapshot  = FALSE
+  )
+
+  quietly(install("phone@0.1.0"))
+
+}
+
+test_that("restore() updates a dependency too old for a cached package with pak (#2580)", {
+
+  skip_on_cran()
+  skip_on_windows()
+  skip_if_not_installed("pak")
+  pak <- renv_namespace_load("pak")
+
+  tempcache <- renv_scope_tempfile("renv-tempcache-")
+  ensure_directory(tempcache)
+  renv_scope_envvars(RENV_PATHS_CACHE = tempcache)
+
+  # 'kevin' depends on 'phone (>= 1.0.0)'
+  renv_tests_scope("kevin")
+  init()
+  library <- renv_paths_library()
+
+  renv_scope_options(renv.config.pak.enabled = TRUE)
+  requested <- NULL
+  local_mocked_bindings(
+    .package = "pak",
+    pkg_install = function(pkg, ...) {
+      requested <<- pkg
+      data.frame(package = character(), type = character())
+    }
+  )
+
+  # the lockfile's 'phone' is in the cache
+  renv_tests_pak_install_old_phone(library)
+  quietly(restore(packages = "kevin"))
+  expect_null(requested)
+  expect_equal(renv_package_version("phone"), "1.0.0")
+
+  renv_tests_pak_install_old_phone(library)
+  quietly(restore(exclude = "phone"))
+  expect_null(requested)
+  expect_equal(renv_package_version("phone"), "1.0.0")
+
+  # the lockfile's 'phone' isn't in the cache, so pak installs it
+  renv_tests_pak_install_old_phone(library)
+  unlink(renv_cache_list(packages = "phone"), recursive = TRUE)
+  quietly(restore(packages = "kevin"))
+  expect_equal(unname(requested), "phone@1.0.0")
+
+  # the lockfile doesn't record 'phone', so pak has to resolve it for 'kevin'
+  path <- file.path(getwd(), "renv.lock")
+  lockfile <- renv_lockfile_read(path)
+  lockfile$Packages$phone <- NULL
+  quietly(renv_lockfile_write(lockfile, file = path))
+
+  requested <- NULL
+  quietly(restore(packages = "kevin"))
+  expect_equal(unname(requested), "kevin@1.0.0")
+
+})
+
 test_that("restore() leaves a package to pak when the lockfile doesn't record a dependency (#1846)", {
 
   skip_on_cran()
