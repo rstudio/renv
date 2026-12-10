@@ -2667,6 +2667,9 @@ test_that("gitlab DESCRIPTION path handles empty RemoteSubdir", {
 # https://github.com/rstudio/renv/issues/2370
 test_that("repository graph reads DESCRIPTION from GitHub for r-universe records", {
 
+  # the repository named in the record is asked for its package index
+  skip_on_cran()
+
   renv_tests_scope()
 
   args <- NULL

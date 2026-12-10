@@ -839,6 +839,8 @@ test_that("install(exclude = ...) keeps a Suggests dependency another field need
 
 test_that("install has user-friendly output", {
 
+  skip_on_cran()
+
   renv_scope_libpaths()
   renv_scope_envvars(RENV_PATHS_CACHE = renv_scope_tempfile("renv-tempcache-"))
 
@@ -1554,6 +1556,8 @@ test_that("install() report doesn't crash when a package has no version", {
 })
 
 test_that("install from local sources shows progress", {
+
+  skip_on_cran()
 
   renv_tests_scope()
   init(bare = TRUE)

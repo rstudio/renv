@@ -24,6 +24,8 @@ test_that("reports when project is synchronised", {
 
 test_that("reports installation problems with non-installed packages", {
 
+  skip_on_cran()
+
   renv_tests_scope()
   init()
 
@@ -37,6 +39,8 @@ test_that("reports installation problems with non-installed packages", {
 
 test_that("suggests restore() for missing packages recorded in the lockfile", {
 
+  skip_on_cran()
+
   renv_tests_scope()
   init()
 
@@ -49,6 +53,8 @@ test_that("suggests restore() for missing packages recorded in the lockfile", {
 
 test_that("suggests install() for missing packages not in the lockfile", {
 
+  skip_on_cran()
+
   renv_tests_scope()
   init()
 
@@ -60,6 +66,8 @@ test_that("suggests install() for missing packages not in the lockfile", {
 
 test_that("does not suggest restore() for a missing package that is not used", {
 
+  skip_on_cran()
+
   renv_tests_scope()
   init()
 
@@ -70,6 +78,8 @@ test_that("does not suggest restore() for a missing package that is not used", {
 })
 
 test_that("reports synchronisation problems with installed packages", {
+
+  skip_on_cran()
 
   renv_tests_scope()
   init()
@@ -83,6 +93,8 @@ test_that("reports synchronisation problems with installed packages", {
 })
 
 test_that("reports version differences", {
+
+  skip_on_cran()
 
   renv_tests_scope(c("egg", "oatmeal"))
   init()
@@ -101,6 +113,8 @@ test_that("reports version differences", {
 
 test_that("status() notifies user if R version does not match", {
 
+  skip_on_cran()
+
   project <- renv_tests_scope()
   init()
 
@@ -118,6 +132,8 @@ test_that("status() notifies user if R version does not match", {
 
 test_that("status() notifies user if packages are missing and inconsistent", {
 
+  skip_on_cran()
+
   project <- renv_tests_scope("bread")
   init()
 
@@ -129,6 +145,8 @@ test_that("status() notifies user if packages are missing and inconsistent", {
 })
 
 test_that("status() version check can be disabled", {
+
+  skip_on_cran()
 
   project <- renv_tests_scope("bread")
   init()

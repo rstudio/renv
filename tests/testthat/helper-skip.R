@@ -94,3 +94,21 @@ skip_if_local <- function() {
 skip_on_windows <- function() {
   testthat::skip_on_os("windows")
 }
+
+# GNU tar runs a separate program to read a compressed tarball, and fails
+# when that program is not installed; other tars decompress by themselves
+skip_if_tar_lacks <- function(programs) {
+
+  tar <- Sys.which("tar")
+  if (!nzchar(tar))
+    return(invisible())
+
+  version <- suppressWarnings(system2(tar, "--version", stdout = TRUE, stderr = TRUE))
+  if (!any(grepl("GNU tar", version, fixed = TRUE)))
+    return(invisible())
+
+  missing <- programs[!nzchar(Sys.which(programs))]
+  fmt <- "tar cannot read these archives: %s not installed"
+  testthat::skip_if(length(missing) > 0L, sprintf(fmt, paste(missing, collapse = ", ")))
+
+}

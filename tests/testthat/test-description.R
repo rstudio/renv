@@ -1,6 +1,9 @@
 
 test_that("snapshotting broken DESCRIPTION files is an error", {
 
+  # a package with no recorded source is looked for in the repositories
+  renv_tests_scope_repos()
+
   # empty file
   file <- renv_scope_tempfile()
   file.create(file)

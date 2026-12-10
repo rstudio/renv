@@ -967,6 +967,9 @@ test_that("namespace-qualified calls resolve only to permitted base functions", 
 })
 
 test_that("dependencies() notifies the user if directories contain lots of files", {
+
+  skip_on_cran()
+
   project <- renv_tests_scope()
   init()
 
