@@ -623,6 +623,7 @@ test_that("an archive does not satisfy a binary-only request", {
   renv_scope_options(
     repos = c(ARCHIVED = archive$url),
     renv.config.crandb.enabled = FALSE,
+    renv.config.ppm.enabled = FALSE,
     renv.install.allowArchivedPackages = TRUE
   )
 
