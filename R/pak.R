@@ -185,8 +185,11 @@ renv_pak_available <- function(lib.loc = NULL) {
 }
 
 renv_pak_repos <- function(stream) {
-  url <- renv_pak_repos_stream(stream)
-  renv_pak_repos_platform(url) %||% getOption("repos")
+
+  # 'stream' may be a call to renv_pak_stream(), which queries repositories.
+  # pass it on unevaluated, as it isn't needed where r-lib has no repository
+  renv_pak_repos_platform(renv_pak_repos_stream(stream)) %||% getOption("repos")
+
 }
 
 # r-lib publishes pak in one repository per stream and platform, under the

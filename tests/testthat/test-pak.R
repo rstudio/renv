@@ -938,6 +938,17 @@ test_that("a record for pak from r-lib names the repository for this platform (#
 
 })
 
+test_that("renv_pak_repos() doesn't look for a stream where r-lib has no repository (#2576)", {
+
+  # as with R built from source on macOS
+  local_mocked_bindings(renv_pak_repos_platform = function(url) NULL)
+  renv_scope_options(repos = c(CRAN = "https://cloud.r-project.org"))
+
+  repos <- renv_pak_repos(stop("unexpected search for a stream of pak"))
+  expect_equal(repos, c(CRAN = "https://cloud.r-project.org"))
+
+})
+
 # stand-ins for r-lib's repositories of pak in one stream: the repository at
 # the stream's own URL (where r-lib has pak for Linux x86_64), the one for
 # another platform, and the one for this platform. the title of each pak
