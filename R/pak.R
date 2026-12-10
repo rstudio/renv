@@ -116,6 +116,7 @@ renv_pak_init_record <- function(record, force = FALSE, project = NULL) {
     catch(renv_namespace_unload("pak"))
 
   renv_scope_options(renv.config.pak.enabled = FALSE)
+  record <- renv_pak_record_repository(record)
 
   # pak is being installed so that it can carry out an operation which will
   # itself ask the user (if they wanted to be asked) before touching the
@@ -185,14 +186,61 @@ renv_pak_available <- function(lib.loc = NULL) {
 }
 
 renv_pak_repos <- function(stream) {
+  url <- renv_pak_repos_stream(stream)
+  renv_pak_repos_platform(url) %||% getOption("repos")
+}
+
+# r-lib publishes pak in one repository per stream and platform, under the
+# stream's URL. a lockfile records the stream's URL, which names the same
+# version of pak on every platform; the URL of the repository for one
+# platform would install pak built for that platform everywhere
+# https://github.com/rstudio/renv/issues/2576
+renv_pak_repos_stream <- function(stream) {
+  paste("https://r-lib.github.io/p/pak", stream, sep = "/")
+}
+
+# the repository of pak for this platform under a stream's URL, or NULL if
+# r-lib has no build of pak which renv can use here
+renv_pak_repos_platform <- function(url) {
 
   # on macOS, we can only use pak binaries with CRAN R
   if (renv_platform_macos() && .Platform$pkgType == "source")
-    return(getOption("repos"))
+    return(NULL)
 
-  # otherwise, use pre-built pak binaries
-  fmt <- "https://r-lib.github.io/p/pak/%s/%s/%s/%s"
-  sprintf(fmt, stream, .Platform$pkgType, version$os, version$arch)
+  paste(url, .Platform$pkgType, version$os, version$arch, sep = "/")
+
+}
+
+# the URL of the stream which 'url', one of r-lib's repositories of pak,
+# belongs to; NULL for any other repository
+renv_pak_repos_portable <- function(url) {
+
+  if (!is.character(url) || length(url) != 1L)
+    return(NULL)
+
+  prefix <- renv_pak_repos_stream("")
+  if (!startsWith(url, prefix))
+    return(NULL)
+
+  path <- substring(url, nchar(prefix) + 1L)
+  stream <- strsplit(path, "/", fixed = TRUE)[[1L]][1L]
+  if (!is.na(stream) && nzchar(stream))
+    renv_pak_repos_stream(stream)
+
+}
+
+# 'record', to be installed from the repository of pak for this platform
+# when it names one of r-lib's repositories of pak. that may be the stream's
+# URL, or the repository for another platform, as recorded by older
+# versions of renv
+renv_pak_record_repository <- function(record) {
+
+  url <- renv_pak_repos_portable(record[["Repository"]])
+  if (is.null(url))
+    return(record)
+
+  record[["Repository"]] <- renv_pak_repos_platform(url)
+  record
 
 }
 

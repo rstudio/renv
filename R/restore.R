@@ -688,6 +688,9 @@ renv_restore_normalize_impl <- function(record) {
     }
   }
 
+  # use the repository of pak for this platform
+  record <- renv_pak_record_repository(record)
+
   # apply override if set
   override <- config$repos.override()
   if (length(override)) {

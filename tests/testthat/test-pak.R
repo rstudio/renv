@@ -868,6 +868,100 @@ test_that("restore() installs the version of pak recorded in the lockfile (#2169
 
 })
 
+test_that("pak from r-lib's repositories is recorded with its stream's URL (#2576)", {
+
+  # as renv describes the pak it installs on macOS arm64
+  contents <- heredoc("
+    Package: pak
+    Version: 0.11.2
+    RemoteType: standard
+    RemotePkgRef: pak
+    RemoteRef: pak
+    RemoteRepos: https://r-lib.github.io/p/pak/stable/mac.binary.sonoma-arm64/darwin23/aarch64
+    RemoteReposName: r-lib
+    RemotePkgPlatform: aarch64-apple-darwin23
+    RemoteSha: 0.11.2
+  ")
+
+  descfile <- renv_scope_tempfile("renv-description-")
+  writeLines(contents, con = descfile)
+  record <- renv_snapshot_description(descfile)
+
+  expect_equal(record$Source, "Repository")
+  expect_equal(record$Repository, "https://r-lib.github.io/p/pak/stable")
+
+})
+
+test_that("restore() installs a recorded pak from this platform's r-lib repository (#2576)", {
+
+  skip_if(
+    renv_platform_macos() && identical(.Platform$pkgType, "source"),
+    "r-lib has no builds of pak for this platform"
+  )
+
+  # keep the P3M transformation of repository URLs, which queries them, out
+  renv_scope_options(renv.config.ppm.enabled = FALSE)
+
+  # a lockfile written by an older version of renv names the repository for
+  # the platform it was written on
+  other <- if (renv_platform_windows())
+    "source/linux-gnu/x86_64"
+  else
+    "win.binary/mingw32/x86_64"
+
+  repository <- c(
+    stable = "https://r-lib.github.io/p/pak/stable",
+    devel  = "https://r-lib.github.io/p/pak/devel",
+    older  = file.path("https://r-lib.github.io/p/pak/stable", other),
+    other  = "https://example.org/p/pak/stable"
+  )
+
+  records <- lapply(repository, function(url) {
+    list(Package = "pak", Version = "0.11.2", Source = "Repository", Repository = url)
+  })
+
+  lockfile <- renv_restore_normalize(list(Packages = records))
+  actual <- map_chr(renv_lockfile_records(lockfile), `[[`, "Repository")
+
+  expected <- c(
+    stable = renv_pak_repos("stable"),
+    devel  = renv_pak_repos("devel"),
+    older  = renv_pak_repos("stable"),
+    other  = "https://example.org/p/pak/stable"
+  )
+
+  expect_equal(actual, expected)
+
+})
+
+test_that("renv_pak_init() installs a recorded pak from this platform's r-lib repository (#2576)", {
+
+  skip_if(
+    renv_platform_macos() && identical(.Platform$pkgType, "source"),
+    "r-lib has no builds of pak for this platform"
+  )
+
+  args <- NULL
+  local_mocked_bindings(
+    install               = function(packages, ...) { args <<- packages; invisible(NULL) },
+    renv_namespace_load   = function(...) invisible(NULL),
+    renv_namespace_unload = function(...) invisible(NULL)
+  )
+
+  record <- list(
+    Package    = "pak",
+    Version    = "99.99.99",
+    Source     = "Repository",
+    Repository = "https://r-lib.github.io/p/pak/stable"
+  )
+
+  lockfile <- list(Packages = list(pak = record))
+  renv_pak_init(lockfile = lockfile)
+
+  expect_equal(args$pak$Repository, renv_pak_repos("stable"))
+
+})
+
 test_that("crandb doesn't stand in for a pak stream without a usable pak", {
 
   renv_tests_scope()
