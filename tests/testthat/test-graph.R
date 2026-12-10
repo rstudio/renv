@@ -697,8 +697,10 @@ test_that("a record pinned to a commit isn't resolved to P3M or the archive", {
 
   # the repositories only carry a newer version than the one requested
   repourl <- contrib.url(getOption("repos")[[1L]], type = "source")
+  p3m <- NULL
   local_mocked_bindings(
-    renv_available_packages_latest = function(package, ...) {
+    renv_available_packages_latest = function(package, ..., p3m) {
+      p3m <<- p3m
       record <- list(Package = package, Version = "9.9.9", Source = "Repository")
       renv_record_tag(record, type = "source", url = repourl, name = "CRAN")
     },
@@ -720,12 +722,14 @@ test_that("a record pinned to a commit isn't resolved to P3M or the archive", {
   )
 
   expect_null(renv_graph_url_repository(desc))
+  expect_false(p3m)
 
   # the same version, recorded without a commit, is
   desc$RemoteUrl <- NULL
   desc$RemoteSha <- NULL
   info <- renv_graph_url_repository(desc)
   expect_equal(info$reponame, "P3M")
+  expect_true(p3m)
 
 })
 

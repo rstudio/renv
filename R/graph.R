@@ -1573,12 +1573,21 @@ renv_graph_url_repository <- function(desc) {
     when(matches, current, c(baseurl, current))
   }
 
+  # r-universe stamps a package with the commit it was built from (currently
+  # inferred from the presence of these fields). when the repositories don't
+  # have the recorded version, sequential retrieval gets the package from
+  # that commit (renv_retrieve_repos()). P3M and the archive have a package
+  # by its version only, which need not be the same code
+  # https://github.com/rstudio/renv/issues/2582
+  unifields <- c("RemoteUrl", "RemoteSha")
+  commit <- is.null(pinned) && all(unifields %in% names(desc))
+
   record <- catch(
     renv_available_packages_latest(
       package = package,
       repos   = repos,
       crandb  = is.null(pinned),
-      p3m     = is.null(pinned)
+      p3m     = is.null(pinned) && !commit
     )
   )
 
@@ -1623,13 +1632,9 @@ renv_graph_url_repository <- function(desc) {
 
   }
 
-  # the requested version is not in current available packages. a record
-  # from r-universe names the commit it was built from, and sequential
-  # retrieval gets the package from there (renv_retrieve_repos()), not from
-  # P3M or the archive
-  # https://github.com/rstudio/renv/issues/2582
-  unifields <- c("RemoteUrl", "RemoteSha")
-  if (is.null(pinned) && all(unifields %in% names(desc)))
+  # the requested version is not in current available packages; fall back to
+  # sequential retrieval for a record pinned to a commit
+  if (commit)
     return(NULL)
 
   # P3M may still have a binary for it, from the snapshot taken when it was
