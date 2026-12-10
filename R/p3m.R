@@ -1,4 +1,7 @@
 
+# set once a download of the P3M database fails without its host having answered
+the$p3m_database_unreachable <- FALSE
+
 renv_p3m_enabled <- function(type = NULL) {
   type <- type %||% getOption("pkgType", default = "source")
   !identical(type, "source") && config$ppm.enabled()
@@ -220,19 +223,59 @@ renv_p3m_database_url <- function() {
 
 renv_p3m_database_refresh <- function(explicit = TRUE) {
 
-  if (explicit || renv_p3m_database_refresh_required())
-    renv_p3m_database_refresh_impl()
+  if (explicit)
+    return(renv_p3m_database_refresh_impl())
+
+  # this is called ahead of each lookup in the database, and so many times
+  # during an install. memoize what came of the first attempt rather than
+  # whether one was needed: that stays true after a download, and a download
+  # that fails can take minutes to do so (#2577)
+  status <- dynamic(
+    key   = list(),
+    value = catch(renv_p3m_database_refresh_auto())
+  )
+
+  if (inherits(status, "error"))
+    stop(status)
+
+  invisible(status)
+
+}
+
+renv_p3m_database_refresh_auto <- function() {
+
+  if (!renv_p3m_database_refresh_required())
+    return(FALSE)
+
+  if (the$p3m_database_unreachable)
+    stopf("the P3M database could not be reached earlier in this R session")
+
+  status <- catch(renv_p3m_database_refresh_impl())
+  if (!inherits(status, "error"))
+    return(TRUE)
+
+  # an answer with an error costs little to ask for again in the next call;
+  # only give up for the session if the host didn't answer
+  if (!renv_download_error_unreachable(status))
+    stop(status)
+
+  # set this before warning, as the warning is an error with options(warn = 2)
+  the$p3m_database_unreachable <- TRUE
+
+  # a warning rather than output: this is said only once, and so must not be
+  # lost when output is turned off
+  fmt <- "'%s' could not be reached; renv will not try to download the P3M database again in this R session."
+  parts <- c(
+    sprintf(fmt, renv_p3m_database_url()),
+    "Set options(renv.config.ppm.enabled = FALSE) to keep renv from looking for P3M binaries."
+  )
+
+  warning(paste(parts, collapse = "\n"), call. = FALSE)
+  stop(status)
 
 }
 
 renv_p3m_database_refresh_required <- function() {
-  dynamic(
-    key   = list(),
-    value = renv_p3m_database_refresh_required_impl()
-  )
-}
-
-renv_p3m_database_refresh_required_impl <- function() {
 
   # if the cache doesn't exist, we must refresh
   path <- renv_p3m_database_path()

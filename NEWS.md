@@ -1,5 +1,15 @@
 # renv (development version)
 
+* renv now downloads its database of the binary packages available from
+  Posit Public Package Manager at most once for each call to
+  `renv::restore()` or `renv::install()`, and stops trying for the rest of
+  the R session, with a warning, once the download fails because the host
+  could not be reached or the request timed out. Previously, on macOS and
+  Windows, renv could download the database again for each package whose
+  requested version was not the current one, and on networks where that
+  request hangs until it times out, a restore could take hours. As with
+  crandb, detecting an unreachable host relies on the `curl` program. (#2577)
+
 * On Windows, renv no longer uses an installation of Rtools 4.4 with R 4.5
   and newer, which require Rtools 4.5. Previously, renv placed Rtools 4.4 on
   the `PATH` when installing packages with those versions of R if Rtools 4.5
