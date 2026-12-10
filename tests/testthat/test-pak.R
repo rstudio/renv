@@ -892,7 +892,7 @@ test_that("pak from r-lib's repositories is recorded with its stream's URL (#257
 
 })
 
-test_that("a recorded pak is installed from this platform's r-lib repository (#2576)", {
+test_that("a record for pak from r-lib names the repository for this platform (#2576)", {
 
   skip_if(
     renv_platform_macos() && identical(.Platform$pkgType, "source"),
@@ -906,42 +906,137 @@ test_that("a recorded pak is installed from this platform's r-lib repository (#2
   else
     "win.binary/mingw32/x86_64"
 
-  recorded <- c(
+  recorded <- list(
     stable = "https://r-lib.github.io/p/pak/stable",
     devel  = "https://r-lib.github.io/p/pak/devel",
     older  = paste("https://r-lib.github.io/p/pak/stable", other, sep = "/"),
-    other  = "https://example.org/p/pak/stable"
+    other  = "https://example.org/p/pak/stable",
+    named  = "CRAN",
+    none   = NULL
   )
 
   platform <- paste(.Platform$pkgType, R.version$os, R.version$arch, sep = "/")
-  expected <- c(
+  expected <- list(
     stable = paste("https://r-lib.github.io/p/pak/stable", platform, sep = "/"),
     devel  = paste("https://r-lib.github.io/p/pak/devel", platform, sep = "/"),
     older  = paste("https://r-lib.github.io/p/pak/stable", platform, sep = "/"),
-    other  = "https://example.org/p/pak/stable"
+    other  = "https://example.org/p/pak/stable",
+    named  = "CRAN",
+    none   = NULL
   )
 
-  # the repository looked in first for the package to download
-  queried <- NULL
-  local_mocked_bindings(
-    renv_available_packages_latest = function(package, repos = NULL, ...) {
-      queried <<- repos[[1L]]
-      stop("not available")
-    }
-  )
-
-  actual <- map_chr(recorded, function(url) {
-    desc <- list(Package = "pak", Version = "0.11.2", Source = "Repository", Repository = url)
-    renv_graph_url_repository(desc)
-    queried
+  actual <- lapply(recorded, function(repository) {
+    record <- list(Package = "pak", Version = "0.11.2", Source = "Repository")
+    record[["Repository"]] <- repository
+    renv_pak_record_repository(record)[["Repository"]]
   })
 
   expect_equal(actual, expected)
 
-  # a strict restore only installs pak from that repository
-  renv_scope_restore(strict = TRUE)
-  record <- list(Package = "pak", Version = "0.11.2", Source = "Repository", Repository = recorded[["stable"]])
-  expect_equal(renv_restore_strict_repository(record), expected[["stable"]])
+})
+
+# stand-ins for r-lib's repositories of pak in one stream: the repository at
+# the stream's own URL (where r-lib has pak for Linux x86_64), the one for
+# another platform, and the one for this platform. the title of each pak
+# names the repository it came from. returns the URL which stands in for
+# 'https://r-lib.github.io/p/pak'
+renv_tests_pak_repos <- function(scope = parent.frame()) {
+
+  root <- renv_scope_tempfile("renv-pak-repos-", scope = scope)
+  platform <- file.path(.Platform$pkgType, R.version$os, R.version$arch)
+
+  repos <- c(
+    stream   = "stable",
+    other    = "stable/other/os/arch",
+    platform = file.path("stable", platform)
+  )
+
+  sources <- renv_scope_tempfile("renv-pak-sources-")
+  ensure_directory(file.path(sources, "pak"))
+  renv_scope_wd(sources)
+
+  for (name in names(repos)) {
+
+    contrib <- file.path(root, repos[[name]], "src/contrib")
+    ensure_directory(contrib)
+
+    contents <- c("Package: pak", "Version: 0.11.2", paste("Title:", name))
+    writeLines(contents, con = "pak/DESCRIPTION")
+    tar(file.path(contrib, "pak_0.11.2.tar.gz"), "pak", compression = "gzip")
+    tools::write_PACKAGES(contrib, type = "source")
+
+  }
+
+  fmt <- if (renv_platform_windows()) "file:///%s" else "file://%s"
+  sprintf(fmt, renv_path_normalize(root))
+
+}
+
+test_that("a recorded pak is installed from r-lib's repository for this platform (#2576)", {
+
+  skip_on_cran()
+  skip_if(
+    renv_platform_macos() && identical(.Platform$pkgType, "source"),
+    "r-lib has no builds of pak for this platform"
+  )
+
+  renv_tests_scope()
+
+  # pak is downloaded anew each time it's asked for below
+  renv_scope_options(renv.config.cache.enabled = FALSE)
+  sources <- renv_scope_tempfile("renv-sources-")
+  renv_scope_envvars(RENV_PATHS_SOURCE = sources)
+
+  # the project's repository has a newer pak, so the recorded version is
+  # also looked for once the latest version is found not to be it
+  descriptions <- list(
+    heredoc("
+      Package: pak
+      Version: 0.12.0
+      Title: configured
+    ")
+  )
+  renv_tests_scope_repos_custom(descriptions)
+  init()
+
+  url <- renv_tests_pak_repos()
+  local_mocked_bindings(
+    renv_pak_repos_stream = function(stream) paste(url, stream, sep = "/")
+  )
+
+  # as recorded by this version of renv, and by an older version of renv on
+  # another platform
+  recorded <- paste(url, c("stable", "stable/other/os/arch"), sep = "/")
+  installed <- file.path(renv_libpaths_active(), "pak")
+
+  for (repository in recorded) {
+
+    record <- list(
+      Package    = "pak",
+      Version    = "0.11.2",
+      Source     = "Repository",
+      Repository = repository
+    )
+
+    lockfile <- renv_lockfile_read("renv.lock")
+    lockfile$Packages$pak <- record
+    renv_lockfile_write(lockfile, file = "renv.lock")
+
+    restore()
+    expect_equal(renv_description_read(installed)$Title, "platform")
+
+    # as when renv installs pak for its own use, and rebuilds or repairs it
+    remove("pak")
+    unlink(sources, recursive = TRUE)
+    install(packages = list(pak = record))
+    expect_equal(renv_description_read(installed)$Title, "platform")
+
+    remove("pak")
+    destdir <- renv_scope_tempfile("renv-destdir-")
+    paths <- retrieve(lockfile = "renv.lock", destdir = destdir)
+    expect_equal(renv_description_read(paths[["pak"]])$Title, "platform")
+
+  }
 
 })
 

@@ -454,7 +454,7 @@ renv_restore_strict_repository <- function(record) {
     return(NULL)
 
   record <- attr(record, "record", exact = TRUE) %||% record
-  repository <- renv_pak_repos_resolve(record[["Repository"]])
+  repository <- record[["Repository"]]
   if (is.character(repository) && grepl("://", repository, fixed = TRUE))
     renv_repos_baseurl(repository)
 

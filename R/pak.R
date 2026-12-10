@@ -214,11 +214,9 @@ renv_pak_repos_platform <- function(url) {
 # belongs to; NULL for any other repository
 renv_pak_repos_portable <- function(url) {
 
-  if (!is.character(url) || length(url) != 1L)
-    return(NULL)
-
   prefix <- renv_pak_repos_stream("")
-  if (!startsWith(url, prefix))
+  matches <- is.character(url) && length(url) == 1L && startsWith(url, prefix)
+  if (!isTRUE(matches))
     return(NULL)
 
   path <- substring(url, nchar(prefix) + 1L)
@@ -228,17 +226,18 @@ renv_pak_repos_portable <- function(url) {
 
 }
 
-# the repository to install a package from, for a record that names
-# 'repository'. a record for pak from r-lib names the stream's URL, or, if
-# written by an older version of renv, the repository for the platform it
-# was written on; either way, pak comes from the repository for this platform
-renv_pak_repos_resolve <- function(repository) {
+# 'record', as it is to be installed on this platform. a record for pak from
+# r-lib names its stream's URL or, if written by an older version of renv,
+# the repository for the platform it was written on. either way, it's
+# installed from the repository for this platform; without one, the record
+# names no repository, and pak comes from the repositories in use
+renv_pak_record_repository <- function(record) {
 
-  url <- renv_pak_repos_portable(repository)
-  if (is.null(url))
-    return(repository)
+  url <- renv_pak_repos_portable(record[["Repository"]])
+  if (!is.null(url))
+    record[["Repository"]] <- renv_pak_repos_platform(url)
 
-  renv_pak_repos_platform(url)
+  record
 
 }
 

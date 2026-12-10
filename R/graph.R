@@ -231,6 +231,9 @@ renv_graph_resolve <- function(remote,
   if (is.function(record))
     record <- record()
 
+  # pak from r-lib is installed from the repository for this platform
+  record <- renv_pak_record_repository(record)
+
   # skip base packages (utils, methods, etc.) -- they can't be installed
   package <- record$Package
   if (package %in% renv_packages_base())
@@ -1565,7 +1568,7 @@ renv_graph_url_repository <- function(desc) {
   # crandb are not that repository, so neither is asked
   # https://github.com/rstudio/renv/issues/2551
   pinned <- renv_restore_strict_repository(desc)
-  repository <- renv_pak_repos_resolve(desc[["Repository"]])
+  repository <- desc[["Repository"]]
   repos <- pinned %||% if (is.character(repository) && grepl("://", repository, fixed = TRUE)) {
     baseurl <- renv_repos_baseurl(repository)
     current <- getOption("repos")

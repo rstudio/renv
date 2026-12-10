@@ -8,7 +8,10 @@
   not be loaded. The lockfile now names r-lib's repository without the
   platform (for example, `https://r-lib.github.io/p/pak/stable`), and pak is
   installed from the repository for the platform in use, including from
-  lockfiles written by earlier versions of renv. (#2576)
+  lockfiles written by earlier versions of renv. A pak for another platform
+  that was installed this way is not replaced; remove it with
+  `renv::remove("pak")` and `renv::purge("pak")`, and restore the project
+  again. (#2576)
 
 * On Windows, renv no longer uses an installation of Rtools 4.4 with R 4.5
   and newer, which require Rtools 4.5. Previously, renv placed Rtools 4.4 on
