@@ -537,3 +537,50 @@ test_that("binary requests can use cellar sources on source-only platforms", {
   expect_equal(renv_package_version("skeleton"), "1.0.1")
 
 })
+
+# https://github.com/rstudio/renv/issues/2596
+test_that("a repository record restored from the cellar is restored only once", {
+
+  skip_on_cran()
+  renv_tests_scope()
+
+  # this archive doesn't say which repository it's from, as with any
+  # archive that 'R CMD build' produces
+  cellar <- renv_scope_tempfile("renv-cellar-2596-")
+  ensure_directory(cellar)
+  renv_scope_envvars(RENV_PATHS_CELLAR = cellar)
+  renv_scope_options(renv.config.cache.enabled = FALSE)
+
+  archive <- renv_tests_path("local/skeleton/skeleton_1.0.0.tar.gz")
+  expect_null(renv_description_read(archive)$Repository)
+  file.copy(archive, cellar)
+
+  lockfile <- renv_lockfile_init(project = getwd())
+  renv_lockfile_records(lockfile) <- list(
+    skeleton = list(
+      Package    = "skeleton",
+      Version    = "1.0.0",
+      Source     = "Repository",
+      Repository = "CRAN"
+    )
+  )
+
+  records <- restore(lockfile = lockfile, prompt = FALSE)
+  expect_named(records, "skeleton")
+
+  # the installed copy is described as the lockfile describes it ...
+  record <- renv_snapshot_description(package = "skeleton")
+  expect_equal(record$Source, "Repository")
+  expect_equal(record$Repository, "CRAN")
+
+  # ... so there is nothing left to restore
+  records <- restore(lockfile = lockfile, prompt = FALSE)
+  expect_length(records, 0L)
+
+  # a package asked for by name is still described as a cellar package
+  remove("skeleton")
+  install("skeleton@1.0.0")
+  record <- renv_snapshot_description(package = "skeleton")
+  expect_equal(record$Source, "Cellar")
+
+})
