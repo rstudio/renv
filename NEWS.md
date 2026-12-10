@@ -1,5 +1,12 @@
 # renv (development version)
 
+* Fixed an issue where `renv::restore()` and `renv::install()` asked Posit
+  Package Manager for a binary named for the commit of a package recorded
+  from r-universe, rather than for its version, when the repositories no
+  longer had that version. No such file exists, so the download was reported
+  as failed and the package was then retrieved from another source, most
+  often built from source. (#2582)
+
 * On Windows, renv no longer uses an installation of Rtools 4.4 with R 4.5
   and newer, which require Rtools 4.5. Previously, renv placed Rtools 4.4 on
   the `PATH` when installing packages with those versions of R if Rtools 4.5

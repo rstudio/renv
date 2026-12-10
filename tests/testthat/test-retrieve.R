@@ -1572,6 +1572,34 @@ test_that("strict retrieval doesn't ask P3M for a record that names its reposito
 
 })
 
+test_that("P3M is asked for a record with a commit by its version", {
+
+  asked <- NULL
+  local_mocked_bindings(
+    renv_retrieve_repos_p3m_date = function(record) as.Date("2024-01-15"),
+    renv_retrieve_package = function(record, url, path, defer = FALSE) {
+      asked <<- url
+      TRUE
+    }
+  )
+
+  # r-universe stamps the packages it builds with the commit they came from
+  # https://github.com/rstudio/renv/issues/2582
+  record <- list(
+    Package    = "bread",
+    Version    = "1.0.0",
+    Source     = "Repository",
+    Repository = "https://example.r-universe.dev",
+    RemoteUrl  = "https://github.com/example/bread",
+    RemoteSha  = "0123456789abcdef0123456789abcdef01234567"
+  )
+
+  expect_true(renv_retrieve_repos_p3m(record))
+  expected <- paste0("bread_1.0.0", renv_package_ext("binary"))
+  expect_equal(basename(asked), expected)
+
+})
+
 test_that("archives are looked for in the recorded repository first", {
 
   record <- list(Package = "bread", Version = "1.0.0", Repository = "B")

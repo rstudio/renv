@@ -1676,7 +1676,7 @@ renv_graph_url_repository_p3m <- function(desc) {
 
   suffix <- contrib.url("", type = "binary")
   base <- renv_p3m_url(date, suffix)
-  name <- renv_retrieve_name(record, type = "binary")
+  name <- renv_retrieve_repos_p3m_name(record)
 
   list(
     url      = file.path(base, name),

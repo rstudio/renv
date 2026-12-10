@@ -1279,6 +1279,15 @@ renv_retrieve_repos_p3m_date <- function(record) {
 
 }
 
+# the name of the binary P3M serves for this record. P3M has CRAN's build of
+# each version, in a file named for the version. renv_retrieve_name() would
+# put the commit of a record from r-universe in its place
+# https://github.com/rstudio/renv/issues/2582
+renv_retrieve_repos_p3m_name <- function(record) {
+  ext <- renv_package_ext("binary")
+  paste0(record$Package, "_", record$Version, ext)
+}
+
 renv_retrieve_repos_p3m <- function(record) {
 
   date <- renv_retrieve_repos_p3m_date(record)
@@ -1288,7 +1297,7 @@ renv_retrieve_repos_p3m <- function(record) {
   # form url to binary package
   suffix <- contrib.url("", type = "binary")
   base <- renv_p3m_url(date, suffix)
-  name <- renv_retrieve_name(record, type = "binary")
+  name <- renv_retrieve_repos_p3m_name(record)
   url <- file.path(base, name)
 
   # form path to saved file

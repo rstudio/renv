@@ -690,6 +690,32 @@ test_that("renv_graph_url_repository prefers a P3M binary over the source archiv
 
 })
 
+test_that("a P3M binary is asked for by version when the record has a commit", {
+
+  renv_scope_options(pkgType = "both")
+
+  local_mocked_bindings(
+    renv_p3m_enabled = function(type = NULL) TRUE,
+    renv_retrieve_repos_p3m_date = function(record) as.Date("2024-01-15")
+  )
+
+  # r-universe stamps the packages it builds with the commit they came from
+  # https://github.com/rstudio/renv/issues/2582
+  desc <- list(
+    Package    = "bread",
+    Version    = "1.0.0",
+    Source     = "Repository",
+    Repository = "https://example.r-universe.dev",
+    RemoteUrl  = "https://github.com/example/bread",
+    RemoteSha  = "0123456789abcdef0123456789abcdef01234567"
+  )
+
+  info <- renv_graph_url_repository_p3m(desc)
+  expected <- paste0("bread_1.0.0", renv_package_ext("binary"))
+  expect_equal(basename(info$url), expected)
+
+})
+
 test_that("P3M database failures fall through to the source archive", {
 
   renv_tests_scope()
