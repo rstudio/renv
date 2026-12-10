@@ -2361,13 +2361,7 @@ renv_graph_install <- function(descriptions) {
     if (showstatus)
       progress$reset("Installing", length(installnames))
 
-    # each package may take at most this long (in seconds) to install; by
-    # default there is no limit, since large packages can legitimately take
-    # hours to build from source, and workers that die are detected through
-    # their socket closing rather than by a timeout (#2437)
-    timeout <- config$install.timeout() %||% Inf
-    if (!is.finite(timeout) || timeout <= 0)
-      timeout <- Inf
+    timeout <- renv_graph_install_timeout()
 
     # once 'pkg' is installed, its dependents are one step closer to ready
     release <- function(pkg) {
@@ -2519,6 +2513,16 @@ renv_graph_install <- function(descriptions) {
           progress$tick()
         }
 
+        # stop a build before recording the failure, as that puts any
+        # previous installation back: a build that was still running would
+        # carry on writing to the library, and R CMD INSTALL removes the
+        # package's directory when it fails (#2581)
+        id <- active[[pkg]]$worker
+        if (is.null(id))
+          renv_graph_install_worker_stop(active[[pkg]])
+        else
+          renv_graph_install_worker_kill(pool[[id]])
+
         fmt <- paste(
           "package installation timed out after %s;",
           "see the 'install.timeout' setting in ?renv::config to adjust this limit"
@@ -2529,12 +2533,9 @@ renv_graph_install <- function(descriptions) {
           elapsed = elapsed
         ))
 
-        id <- active[[pkg]]$worker
         if (is.null(id)) {
-          renv_graph_install_worker_kill(active[[pkg]])
           renv_graph_install_worker_cleanup(active[[pkg]])
         } else {
-          renv_graph_install_worker_kill(pool[[id]])
           renv_graph_install_pool_close(pool[[id]])
           pool[[id]] <- NULL
         }
@@ -3288,7 +3289,19 @@ renv_graph_install_launch_socket <- function(prepared, server, workdir = tempdir
   if (renv_platform_windows())
     command <- paste0("cmd.exe /c \"", command, "\"")
 
-  install <- expr(suppressWarnings(system(!!command, intern = TRUE)))
+  # given a timeout, R runs the command in a process group of its own, and
+  # passes the signals it receives on to that group; that is what lets a
+  # build which has timed out be stopped as a whole (see
+  # renv_graph_install_worker_stop()). the limit itself is enforced by the
+  # parent, so this one only has to be too long to matter. Windows needs
+  # none of this: there, R's child processes end along with R
+  limit <- 0L
+  if (renv_platform_unix() && is.finite(renv_graph_install_timeout()))
+    limit <- 30L * 86400L
+
+  install <- expr(
+    suppressWarnings(system(!!command, intern = TRUE, timeout = !!limit))
+  )
 
   package <- prepared$package
 
@@ -3498,11 +3511,60 @@ renv_graph_install_worker_cleanup <- function(worker) {
 
 }
 
-# terminate a worker that has exceeded the install timeout. this ends the
-# worker's R process; the build it launched (R CMD INSTALL and the compilers
-# under it) is not in a process group of its own, so it is left to exit on
-# its own once its output pipe closes. best effort: a worker that never
-# connected has no known pid, and one that has already exited is just gone
+# each package may take at most this long (in seconds) to install; by
+# default there is no limit, since large packages can legitimately take
+# hours to build from source, and workers that die are detected through
+# their socket closing rather than by a timeout (#2437)
+renv_graph_install_timeout <- function() {
+
+  timeout <- config$install.timeout() %||% Inf
+  if (!is.finite(timeout) || timeout <= 0)
+    timeout <- Inf
+
+  timeout
+
+}
+
+# stop a source worker that has exceeded the install timeout, and wait for
+# its build to end. the worker is interrupted, then terminated; it passes
+# either signal on to the build (see renv_graph_install_launch_socket()), and
+# an interrupted R CMD INSTALL removes what it had installed so far.
+#
+# the worker's connection tells us when the build has ended: it becomes
+# readable once the worker reports, and the build's own processes inherit
+# it, so it doesn't close while any of them is running.
+#
+# best effort: a worker that never connected has no known pid, and a build
+# that ignores both signals is left running
+renv_graph_install_worker_stop <- function(worker, grace = 10) {
+
+  pid <- worker$pid
+  if (is.null(pid))
+    return(invisible(FALSE))
+
+  for (signal in c(tools::SIGINT, tools::SIGTERM)) {
+
+    status <- catch(renv_process_kill(pid, signal))
+    if (inherits(status, "error")) {
+      dlog("graph", "failed to signal worker process %s: %s",
+           pid, conditionMessage(status))
+      return(invisible(FALSE))
+    }
+
+    if (socketSelect(list(worker$conn), write = FALSE, timeout = grace))
+      return(invisible(TRUE))
+
+  }
+
+  invisible(FALSE)
+
+}
+
+# terminate a binary worker that has exceeded the install timeout. this ends
+# the worker's R process; a program it was running (tar, or a copy) is left
+# to finish, and only ever writes to the worker's scratch directory. best
+# effort: a worker that never connected has no known pid, and one that has
+# already exited is just gone
 renv_graph_install_worker_kill <- function(worker) {
 
   pid <- worker$pid
