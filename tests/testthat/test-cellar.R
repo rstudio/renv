@@ -586,4 +586,19 @@ test_that("restoring a repository record from the cellar is not reported as a re
   expect_equal(renv_package_version("skeleton"), "1.0.0")
   expect_true(any(grepl("dependency tree was repaired", output, fixed = TRUE)))
 
+  # nor does it stand in for a package recorded from elsewhere, which a
+  # retry with the latest versions can replace with one from the cellar
+  installed <- list(Package = "skeleton", Version = "1.0.0", Source = "Cellar")
+  github <- list(
+    Package        = "skeleton",
+    Version        = "1.0.0",
+    Source         = "GitHub",
+    RemoteType     = "github",
+    RemoteUsername = "kevinushey",
+    RemoteRepo     = "skeleton",
+    RemoteRef      = "main"
+  )
+  expect_false(renv_restore_cellar_satisfies(github, installed))
+  expect_false(renv_restore_cellar_satisfies(NULL, installed))
+
 })

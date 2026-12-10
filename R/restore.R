@@ -353,16 +353,11 @@ renv_restore_run_actions <- function(project, actions, current, lockfile, descri
   diff <- renv_lockfile_diff_packages(lockrecords, records)
   diff <- diff[diff != "remove"]
 
-  # the cellar is used in place of the source a lockfile record names, so
-  # the lockfile's version installed from there is not a repair. a record
-  # pinned to a commit is matched by that commit and not by its version, as
-  # in renv_retrieve_cellar_find()
+  # a package installed from the cellar in place of the repository its
+  # lockfile record names is not a repair
   # https://github.com/rstudio/renv/issues/2584
   cellar <- map_lgl(names(diff), function(package) {
-    record <- records[[package]]
-    lockrecord <- lockrecords[[package]]
-    identical(renv_record_source(record, normalize = TRUE), "cellar") &&
-      identical(record$Version, lockrecord$RemoteSha %||% lockrecord$Version)
+    renv_restore_cellar_satisfies(lockrecords[[package]], records[[package]])
   })
   diff <- diff[!cellar]
 
@@ -379,6 +374,25 @@ renv_restore_run_actions <- function(project, actions, current, lockfile, descri
 
   # return status
   invisible(records)
+
+}
+
+# is 'record', as installed, the archive the cellar holds for 'lockrecord'?
+# the cellar stands in for a repository, so only a record from a repository
+# can be satisfied by it: a retry can install an archive from the cellar for
+# a package recorded from elsewhere, e.g. GitHub. as in
+# renv_retrieve_cellar_find(), a record pinned to a commit is matched by that
+# commit, and not by its version
+renv_restore_cellar_satisfies <- function(lockrecord, record) {
+
+  if (!identical(renv_record_source(record, normalize = TRUE), "cellar"))
+    return(FALSE)
+
+  source <- renv_record_source(lockrecord, normalize = TRUE)
+  if (!source %in% c("repository", "bioconductor"))
+    return(FALSE)
+
+  identical(record$Version, lockrecord$RemoteSha %||% lockrecord$Version)
 
 }
 
