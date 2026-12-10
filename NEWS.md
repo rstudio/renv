@@ -1,5 +1,9 @@
 # renv (development version)
 
+* Fixed an issue where `renv::restore()` reported that the dependency tree
+  was repaired, and suggested calling `renv::snapshot()`, after installing
+  the version of a package recorded in the lockfile from the package cellar
+  when the lockfile recorded that package as coming from a repository. (#2584)
 * Fixed an issue where `renv::update(check = TRUE)`, with pak integration
   enabled (the `pak.enabled` configuration option), installed the available
   updates rather than only reporting them, and where `renv::install()` and
