@@ -553,6 +553,68 @@ test_that("update() with pak ignores a DESCRIPTION without a Package field (#169
 
 })
 
+test_that("update(check = TRUE) reports updates without installing them with pak (#2586)", {
+
+  skip_on_cran()
+  skip_on_windows()
+  skip_if_not_installed("pak")
+  pak <- renv_namespace_load("pak")
+  renv_scope_options(renv.config.pak.enabled = TRUE)
+  project <- renv_tests_scope()
+
+  quietly(install("breakfast@0.1.0"))
+  expect_equal(renv_package_version("breakfast"), "0.1.0")
+
+  updates <- quietly(update(check = TRUE))
+  expect_s3_class(updates, "renv_updates")
+  expect_equal(updates$new$breakfast$Version, "1.0.0")
+  expect_equal(renv_package_version("breakfast"), "0.1.0")
+
+})
+
+test_that("install(lock = TRUE) updates the lockfile with pak (#2586)", {
+
+  skip_on_cran()
+  skip_on_windows()
+  skip_if_not_installed("pak")
+  pak <- renv_namespace_load("pak")
+  renv_scope_options(renv.config.pak.enabled = TRUE)
+  project <- renv_tests_scope()
+  init()
+
+  # 'breakfast' depends on 'oatmeal' and 'toast', and 'toast' on 'bread'
+  quietly(install("breakfast@0.1.0", lock = TRUE))
+  actual <- renv_lockfile_records(renv_lockfile_load(project = project))
+
+  # the lockfile describes those packages as a snapshot would
+  writeLines("library(breakfast)", con = "dependencies.R")
+  expected <- renv_lockfile_records(snapshot(lockfile = NULL))
+
+  packages <- c("bread", "breakfast", "oatmeal", "toast")
+  expect_equal(actual$breakfast$Version, "0.1.0")
+  expect_mapequal(actual[packages], expected[packages])
+
+})
+
+test_that("update(lock = TRUE) updates the lockfile with pak (#2586)", {
+
+  skip_on_cran()
+  skip_on_windows()
+  skip_if_not_installed("pak")
+  pak <- renv_namespace_load("pak")
+  renv_scope_options(renv.config.pak.enabled = TRUE)
+  project <- renv_tests_scope()
+  init()
+
+  quietly(install("breakfast@0.1.0", lock = TRUE))
+  quietly(update(lock = TRUE))
+  expect_equal(renv_package_version("breakfast"), "1.0.0")
+
+  records <- renv_lockfile_records(renv_lockfile_load(project = project))
+  expect_equal(records$breakfast$Version, "1.0.0")
+
+})
+
 # https://github.com/rstudio/renv/issues/2282
 test_that("renv::init() routes through pak when pak.enabled = TRUE", {
 

@@ -1,5 +1,11 @@
 # renv (development version)
 
+* Fixed an issue where `renv::update(check = TRUE)`, with pak integration
+  enabled (the `pak.enabled` configuration option), installed the available
+  updates rather than only reporting them, and where `renv::install()` and
+  `renv::update()` did not update the lockfile when called with `lock = TRUE`.
+  (#2586)
+
 * renv now downloads its database of the binary packages available from
   Posit Public Package Manager at most once for each call to
   `renv::restore()` or `renv::install()`, and stops trying for the rest of

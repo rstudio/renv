@@ -730,6 +730,13 @@ renv_pak_restore_cache <- function(records, packages, prompt, project) {
 
 }
 
+# the packages pak installed, as opposed to those it found in the library and
+# left alone ('installed'), and the '<package>-deps' entry it reports for a
+# package project ('deps'). 'result' is the value returned by pak, if any
+renv_pak_installed <- function(result) {
+  result$package[!result$type %in% c("installed", "deps")]
+}
+
 # is 'package' installed, at a version satisfying the 'requirements' (from
 # renv_graph_requirements()) of the package which depends on it?
 renv_pak_dependency_usable <- function(package, requirements) {
