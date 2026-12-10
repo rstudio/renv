@@ -9,10 +9,9 @@
   platform (for example, `https://r-lib.github.io/p/pak/stable`), and pak is
   installed from the repository for the platform in use, including from
   lockfiles written by earlier versions of renv. A pak for another platform
-  that was installed this way is not replaced; remove it from the project
-  library with `renv::remove("pak")` and from the cache with, for example,
-  `renv::purge("pak", version = "0.11.2")`, and restore the project again.
-  (#2576)
+  that was installed this way is not replaced: it needs to be removed from
+  the project library and from the package cache before the project is
+  restored again. (#2576)
 
 * On Windows, renv no longer uses an installation of Rtools 4.4 with R 4.5
   and newer, which require Rtools 4.5. Previously, renv placed Rtools 4.4 on
