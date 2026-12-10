@@ -1,5 +1,13 @@
 # renv (development version)
 
+* Fixed an issue where `renv::restore()` and `renv::install()` reported a
+  failed download for a package recorded from r-universe when the
+  repositories no longer had its version. renv asked Posit Package Manager
+  and the repository's archive for the package, neither of which has
+  r-universe's builds, before retrieving it from the commit in its record.
+  Such a package is now retrieved from that commit directly, and is listed
+  among the packages to be compiled from source before installation
+  begins. (#2582)
 * Fixed an issue where a source package whose installation exceeded the
   `install.timeout` limit could later remove the version of that package
   which was installed before, when staged installs were disabled (the
