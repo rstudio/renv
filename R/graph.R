@@ -2345,9 +2345,6 @@ renv_graph_install <- function(descriptions) {
     pool <- list()
     poolid <- 0L
 
-    # ready packages which weren't in the cache, and are waiting for a slot
-    waiting <- character()
-
     # clean up every outstanding worker if the event loop exits early
     # (e.g. on interrupt)
     defer({
@@ -2430,7 +2427,7 @@ renv_graph_install <- function(descriptions) {
         # it becomes ready; it's looked up once more when it gets a slot,
         # just before it would be built, but not each time around while it
         # waits, as the lookups for a long queue of packages add up (#2585)
-        if ((free || !(pkg %in% waiting)) && cached(pkg)) {
+        if ((free || !isTRUE(entry$waiting)) && cached(pkg)) {
           ready <- ready[-i]
           if (showstatus) progress$tick()
           release(pkg)
@@ -2440,7 +2437,10 @@ renv_graph_install <- function(descriptions) {
         # wait for a slot before preparing this package, as that work would
         # otherwise be repeated each time we came back to it
         if (!free) {
-          waiting <- union(waiting, pkg)
+          if (!isTRUE(entry$waiting)) {
+            entry$waiting <- TRUE
+            entries[[pkg]] <- entry
+          }
           i <- i + 1L
           next
         }
