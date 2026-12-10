@@ -269,7 +269,7 @@ renv_pak_update <- function(project, library, prompt) {
   # and a DESCRIPTION used just to declare explicit dependencies needs none
   # https://github.com/rstudio/renv/issues/1692
   if (renv_project_type(project) == "package")
-    return(renv_pak_install_dev_deps(project, library, prompt))
+    return(renv_pak_install_dev_deps(project, library, prompt, upgrade = TRUE))
 
   # read description files for all installed packages
   # TODO: do we want to also update packages in other library paths,
@@ -323,18 +323,19 @@ renv_pak_remote <- function(spec) {
 
 }
 
-renv_pak_install_dev_deps <- function(project, library, prompt) {
+renv_pak_install_dev_deps <- function(project, library, prompt, upgrade) {
 
   pak <- renv_namespace_load("pak")
 
   result <- pak$local_install_dev_deps(
-    root = project,
-    lib  = library[[1L]],
-    ask  = prompt
+    root    = project,
+    lib     = library[[1L]],
+    upgrade = upgrade,
+    ask     = prompt
   )
 
   renv_pak_cache_synchronize(result, project = project)
-  result
+  invisible(result)
 
 }
 
@@ -418,7 +419,7 @@ renv_pak_install <- function(packages,
     # from its DESCRIPTION file itself, but can't be asked to leave some
     # of its dependencies out
     if (renv_project_type(project) == "package" && empty(exclude))
-      return(renv_pak_install_dev_deps(project, library, prompt))
+      return(renv_pak_install_dev_deps(project, library, prompt, upgrade = FALSE))
 
     packages <- renv_pak_install_dependencies(project, library, exclude)
 
