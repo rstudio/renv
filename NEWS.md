@@ -4,8 +4,14 @@
   call, and `renv::status()` reported it as out of sync, when the lockfile
   recorded the package as coming from a repository and it was installed from
   an archive in the package cellar whose `DESCRIPTION` file had no
-  `Repository` field. Such a package is now marked, when it is installed, as
-  coming from the repository named in the lockfile. (#2596)
+  `Repository` field. `renv::restore()` and `renv::status()` now accept the
+  version recorded in the lockfile, installed from the package cellar, for a
+  package recorded as coming from a repository. (#2596)
+
+* Fixed an issue where `renv::restore()` reported that the dependency tree
+  was repaired, and suggested calling `renv::snapshot()`, after installing
+  the version of a package recorded in the lockfile from the package cellar
+  when the lockfile recorded that package as coming from a repository. (#2584)
 
 * On Windows, renv no longer uses an installation of Rtools 4.4 with R 4.5
   and newer, which require Rtools 4.5. Previously, renv placed Rtools 4.4 on

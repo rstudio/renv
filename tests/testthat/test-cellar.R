@@ -538,22 +538,25 @@ test_that("binary requests can use cellar sources on source-only platforms", {
 
 })
 
-# https://github.com/rstudio/renv/issues/2596
-test_that("a repository record restored from the cellar is restored only once", {
+# https://github.com/rstudio/renv/issues/2584
+test_that("restoring a repository record from the cellar is not reported as a repair", {
 
   skip_on_cran()
   renv_tests_scope()
 
-  # this archive doesn't say which repository it's from, as with any
-  # archive that 'R CMD build' produces
-  cellar <- renv_scope_tempfile("renv-cellar-2596-")
+  # the repository has moved on to a newer version ...
+  renv_tests_scope_repos_custom(heredoc('
+    Package: skeleton
+    Version: 1.0.1
+  '))
+
+  # ... and the cellar has the version that the lockfile records
+  cellar <- renv_scope_tempfile("renv-cellar-2584-")
   ensure_directory(cellar)
   renv_scope_envvars(RENV_PATHS_CELLAR = cellar)
   renv_scope_options(renv.config.cache.enabled = FALSE)
 
-  archive <- renv_tests_path("local/skeleton/skeleton_1.0.0.tar.gz")
-  expect_null(renv_description_read(archive)$Repository)
-  file.copy(archive, cellar)
+  file.copy(renv_tests_path("local/skeleton/skeleton_1.0.0.tar.gz"), cellar)
 
   lockfile <- renv_lockfile_init(project = getwd())
   renv_lockfile_records(lockfile) <- list(
@@ -565,22 +568,37 @@ test_that("a repository record restored from the cellar is restored only once", 
     )
   )
 
-  records <- restore(lockfile = lockfile, prompt = FALSE)
-  expect_named(records, "skeleton")
+  renv_scope_options(renv.verbose = TRUE, renv.caution.verbose = TRUE)
+  output <- capture.output(restore(lockfile = lockfile, prompt = FALSE))
 
-  # the installed copy is described as the lockfile describes it ...
-  record <- renv_snapshot_description(package = "skeleton")
-  expect_equal(record$Source, "Repository")
-  expect_equal(record$Repository, "CRAN")
+  expect_equal(renv_package_version("skeleton"), "1.0.0")
+  expect_false(any(grepl("dependency tree was repaired", output, fixed = TRUE)))
 
-  # ... so there is nothing left to restore
-  records <- restore(lockfile = lockfile, prompt = FALSE)
-  expect_length(records, 0L)
+  # an archive of that version need not be the commit a record is pinned to
+  capture.output(remove("skeleton"))
+  lockfile$R$Repositories <- list()
+  renv_scope_options(repos = character())
+  renv_lockfile_records(lockfile)$skeleton$RemoteSha <-
+    "0123456789abcdef0123456789abcdef01234567"
 
-  # a package asked for by name is still described as a cellar package
-  remove("skeleton")
-  install("skeleton@1.0.0")
-  record <- renv_snapshot_description(package = "skeleton")
-  expect_equal(record$Source, "Cellar")
+  output <- capture.output(restore(lockfile = lockfile, prompt = FALSE))
+
+  expect_equal(renv_package_version("skeleton"), "1.0.0")
+  expect_true(any(grepl("dependency tree was repaired", output, fixed = TRUE)))
+
+  # nor does it stand in for a package recorded from elsewhere, which a
+  # retry with the latest versions can replace with one from the cellar
+  installed <- list(Package = "skeleton", Version = "1.0.0", Source = "Cellar")
+  github <- list(
+    Package        = "skeleton",
+    Version        = "1.0.0",
+    Source         = "GitHub",
+    RemoteType     = "github",
+    RemoteUsername = "kevinushey",
+    RemoteRepo     = "skeleton",
+    RemoteRef      = "main"
+  )
+  expect_false(renv_restore_cellar_satisfies(github, installed))
+  expect_false(renv_restore_cellar_satisfies(NULL, installed))
 
 })
