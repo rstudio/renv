@@ -454,7 +454,7 @@ renv_restore_strict_repository <- function(record) {
     return(NULL)
 
   record <- attr(record, "record", exact = TRUE) %||% record
-  repository <- record[["Repository"]]
+  repository <- renv_pak_repos_resolve(record[["Repository"]])
   if (is.character(repository) && grepl("://", repository, fixed = TRUE))
     renv_repos_baseurl(repository)
 
@@ -687,9 +687,6 @@ renv_restore_normalize_impl <- function(record) {
       record[["Repository"]] <- binurl
     }
   }
-
-  # use the repository of pak for this platform
-  record <- renv_pak_record_repository(record)
 
   # apply override if set
   override <- config$repos.override()

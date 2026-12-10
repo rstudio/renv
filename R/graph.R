@@ -1565,7 +1565,7 @@ renv_graph_url_repository <- function(desc) {
   # crandb are not that repository, so neither is asked
   # https://github.com/rstudio/renv/issues/2551
   pinned <- renv_restore_strict_repository(desc)
-  repository <- desc[["Repository"]]
+  repository <- renv_pak_repos_resolve(desc[["Repository"]])
   repos <- pinned %||% if (is.character(repository) && grepl("://", repository, fixed = TRUE)) {
     baseurl <- renv_repos_baseurl(repository)
     current <- getOption("repos")
