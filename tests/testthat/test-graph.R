@@ -401,6 +401,109 @@ test_that("renv_graph_install prepares a package once while it waits for a worke
 
 })
 
+test_that("renv_graph_install doesn't search the cache each time around for a waiting package", {
+
+  skip_on_cran()
+  skip_if(getRversion() < "4.0")
+  renv_tests_scope()
+  renv_scope_options(renv.config.install.jobs = 1L)
+
+  # use an empty cache, so that every package needs to be built
+  cache <- renv_scope_tempfile("renv-cache-")
+  renv_scope_envvars(RENV_PATHS_CACHE = cache)
+
+  # these packages don't depend on each other, so they're all ready to be
+  # built from the start, but only one of them can be built at a time
+  packages <- c("bread", "egg", "oatmeal")
+  descriptions <- renv_graph_init(packages)
+
+  lookups <- character()
+  find <- get("renv_graph_install_cache_find", envir = asNamespace("renv"))
+  renv_scope_binding(
+    envir       = asNamespace("renv"),
+    symbol      = "renv_graph_install_cache_find",
+    replacement = function(record, ...) {
+      lookups <<- c(lookups, record$Package)
+      find(record, ...)
+    }
+  )
+
+  renv_graph_install(descriptions)
+
+  # each package is looked up before anything is downloaded, and again when
+  # it's ready to be built; 'egg' and 'oatmeal' then wait for the worker, and
+  # are looked up once more when they get it (#2585)
+  counts <- table(lookups)
+  expect_equal(counts[["bread"]], 2L)
+  expect_equal(counts[["egg"]], 3L)
+  expect_equal(counts[["oatmeal"]], 3L)
+
+})
+
+test_that("renv_graph_install uses a cache entry that appeared while a package waited for a worker", {
+
+  skip_on_cran()
+  skip_if(getRversion() < "4.0")
+  renv_tests_scope()
+  renv_scope_options(renv.config.install.jobs = 1L)
+
+  # build 'oatmeal' once, so we have a cache entry to copy from later
+  oldcache <- renv_scope_tempfile("renv-cache-")
+  renv_scope_envvars(RENV_PATHS_CACHE = oldcache)
+
+  init()
+  install("oatmeal")
+  entry <- renv_cache_path(file.path(renv_paths_library(), "oatmeal"))
+  expect_true(renv_cache_package_validate(entry))
+  remove("oatmeal")
+
+  # now install into a fresh, empty cache ...
+  newcache <- renv_scope_tempfile("renv-cache-")
+  ensure_directory(newcache)
+  renv_scope_envvars(RENV_PATHS_CACHE = newcache)
+  target <- renv_cache_path(entry)
+  expect_false(file.exists(target))
+
+  # ... which another process populates once 'oatmeal' is waiting for the
+  # only worker slot, which 'bread' occupies: 'oatmeal' is then installed
+  # from the cache when that slot frees up, rather than built
+  events <- character()
+  launch <- get("renv_graph_install_launch_socket", envir = asNamespace("renv"))
+  renv_scope_binding(
+    envir       = asNamespace("renv"),
+    symbol      = "renv_graph_install_launch_socket",
+    replacement = function(prepared, ...) {
+      events <<- c(events, paste("launch", prepared$package))
+      launch(prepared, ...)
+    }
+  )
+
+  finalize <- get("renv_graph_install_finalize", envir = asNamespace("renv"))
+  renv_scope_binding(
+    envir       = asNamespace("renv"),
+    symbol      = "renv_graph_install_finalize",
+    replacement = function(record, ...) {
+      events <<- c(events, paste("finalize", record$Package))
+      renv_file_copy(entry, target)
+      finalize(record, ...)
+    }
+  )
+
+  cache <- get("renv_install_package_cache", envir = asNamespace("renv"))
+  renv_scope_binding(
+    envir       = asNamespace("renv"),
+    symbol      = "renv_install_package_cache",
+    replacement = function(record, ...) {
+      events <<- c(events, paste("cache", record$Package))
+      cache(record, ...)
+    }
+  )
+
+  install(c("bread", "oatmeal"))
+  expect_equal(events, c("launch bread", "finalize bread", "cache oatmeal"))
+
+})
+
 test_that("renv_graph_install removes its backups when packages wait for a worker", {
 
   skip_on_cran()
@@ -973,6 +1076,45 @@ test_that("strict restores don't take a version the recorded repository lacks fr
   info <- renv_graph_url_repository(desc)
   expect_match(info$url, "bread_1.0.0.tar.gz", fixed = TRUE)
   expect_false(startsWith(info$url, repourl))
+
+})
+
+# https://github.com/rstudio/renv/issues/2583
+test_that("the archive of a repository with a custom binary package type is found", {
+
+  skip_if(getRversion() < "4.6.0", "custom binary package types require R 4.6.0")
+  renv_tests_scope()
+
+  platform <- .Platform
+  platform$pkgType <- "linux.binary.ubuntu-jammy"
+  renv_scope_binding(baseenv(), ".Platform", platform)
+  renv_scope_options(pkgType = "binary")
+
+  # a repository with bread 1.0.0 as a binary, and bread 0.0.1 in its archive
+  repopath <- renv_scope_tempfile("renv-repos-")
+  fmt <- if (renv_platform_windows()) "file:///%s" else "file://%s"
+  repourl <- sprintf(fmt, renv_path_normalize(repopath))
+
+  source <- file.path(renv_tests_repopath(), "src/contrib")
+  contrib <- file.path(repopath, "src/contrib")
+  archive <- file.path(contrib, "Archive/bread")
+  ensure_directory(archive)
+  expect_true(file.copy(file.path(source, "bread_1.0.0.tar.gz"), to = contrib))
+  expect_true(file.copy(file.path(source, "bread_0.0.1.tar.gz"), to = archive))
+  tools::write_PACKAGES(contrib, type = "source")
+
+  binary <- paste0(repopath, contrib.url("", type = "binary"))
+  ensure_directory(binary)
+  indexes <- list.files(contrib, pattern = "^PACKAGES", full.names = TRUE)
+  expect_true(all(file.copy(indexes, to = binary)))
+
+  renv_scope_options(repos = c(CUSTOM = repourl))
+
+  desc <- list(Package = "bread", Version = "0.0.1", Source = "Repository")
+  info <- renv_graph_url_repository(desc)
+
+  expected <- file.path(repourl, "src/contrib/Archive/bread/bread_0.0.1.tar.gz")
+  expect_equal(info$url, expected)
 
 })
 
