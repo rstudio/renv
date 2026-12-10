@@ -373,7 +373,7 @@ update <- function(packages = NULL,
       renv_install_lock(
         packages = renv_pak_installed(result),
         libpaths = library,
-        exclude  = NULL,
+        exclude  = exclude,
         project  = project
       )
     }
