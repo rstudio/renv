@@ -678,6 +678,10 @@ renv_restore_normalize <- function(lockfile) {
 
 renv_restore_normalize_impl <- function(record) {
 
+  # the checks made before the packages are resolved read these records, and
+  # need to look for pak where it will be installed from
+  record <- renv_pak_record_repository(record)
+
   # transform binary repository URLs into source URLs
   if (config$ppm.enabled()) {
     repository <- record[["Repository"]] %||% ""

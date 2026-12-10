@@ -10,6 +10,19 @@
   request hangs until it times out, a restore could take hours. As with
   crandb, detecting an unreachable host relies on the `curl` program. (#2577)
 
+* Fixed an issue where `renv::restore()` could install a build of pak made
+  for another platform. When renv installs pak itself, it uses r-lib's
+  repository of pak for the current platform, and `renv::snapshot()`
+  recorded that repository in the lockfile; restoring the lockfile on
+  another operating system or architecture then installed a pak that could
+  not be loaded. The lockfile now names r-lib's repository without the
+  platform (for example, `https://r-lib.github.io/p/pak/stable`), and pak is
+  installed from the repository for the platform in use, including from
+  lockfiles written by earlier versions of renv. A pak for another platform
+  that was installed this way is not replaced: it needs to be removed from
+  the project library and from the package cache before the project is
+  restored again. (#2576)
+
 * On Windows, renv no longer uses an installation of Rtools 4.4 with R 4.5
   and newer, which require Rtools 4.5. Previously, renv placed Rtools 4.4 on
   the `PATH` when installing packages with those versions of R if Rtools 4.5
