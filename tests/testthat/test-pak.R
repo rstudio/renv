@@ -72,8 +72,8 @@ test_that("install() without packages asks pak for what the project needs", {
   local_mocked_bindings(renv_pak_init = function(...) invisible(NULL))
   local_mocked_bindings(
     .package = "pak",
-    local_install_dev_deps = function(...) {
-      called <<- list(fn = "local_install_dev_deps")
+    local_install_dev_deps = function(upgrade, ...) {
+      called <<- list(fn = "local_install_dev_deps", upgrade = upgrade)
       invisible(NULL)
     },
     pkg_install = function(pkg, upgrade, ...) {
@@ -103,18 +103,50 @@ test_that("install() without packages asks pak for what the project needs", {
   quietly(install(exclude = "bread"))
   expect_equal(unname(called$pkg), "oatmeal@1.0.0")
 
-  # pak reads the DESCRIPTION file of a package project itself
+  # pak reads the DESCRIPTION file of a package project itself, and is
+  # asked not to upgrade the dependencies which are installed (#2579)
   writeLines(
     c("Type: Package", "Package: example", "Imports: bread"),
     con = file.path(project, "DESCRIPTION")
   )
   quietly(install())
   expect_equal(called$fn, "local_install_dev_deps")
+  expect_false(called$upgrade)
 
   # unless some of its dependencies are to be left out
   quietly(install(exclude = "oatmeal"))
   expect_equal(called$fn, "pkg_install")
   expect_equal(unname(called$pkg), "bread")
+
+})
+
+test_that("install() with pak keeps a package project's installed dependencies (#2579)", {
+
+  skip_on_cran()
+  skip_on_windows()
+  skip_if_not_installed("pak")
+  pak <- renv_namespace_load("pak")
+  renv_scope_options(renv.config.pak.enabled = TRUE)
+  project <- renv_tests_scope()
+
+  quietly(install("bread@0.1.0"))
+  expect_equal(renv_package_version("bread"), "0.1.0")
+
+  writeLines(
+    c("Type: Package", "Package: example", "Version: 0.1.0", "Imports: bread, oatmeal"),
+    con = file.path(project, "DESCRIPTION")
+  )
+
+  # the missing dependency is installed, the installed one is left alone,
+  # and pak's result is not printed
+  result <- withVisible(quietly(install()))
+  expect_false(result$visible)
+  expect_true(renv_package_installed("oatmeal"))
+  expect_equal(renv_package_version("bread"), "0.1.0")
+
+  # update() is what upgrades the installed dependencies
+  quietly(update())
+  expect_equal(renv_package_version("bread"), "1.0.0")
 
 })
 
