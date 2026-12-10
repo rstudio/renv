@@ -8,10 +8,60 @@
   version recorded in the lockfile, installed from the package cellar, for a
   package recorded as coming from a repository. (#2596)
 
+* Fixed an issue where `renv::update(exclude = <...>)`, with pak integration
+  enabled (the `pak.enabled` configuration option), updated the excluded
+  packages when it was called without naming the packages to update.
+  Excluded packages are now left as they are, including when a package being
+  updated depends on them, unless the update requires a newer version of an
+  excluded package. (#2595)
+* Fixed an issue where `renv::restore()` and `renv::install()` reported a
+  failed download for a package recorded from r-universe when the
+  repositories no longer had its version. renv asked Posit Package Manager
+  and the repository's archive for the package, neither of which has
+  r-universe's builds, before retrieving it from the commit in its record.
+  Such a package is now retrieved from that commit directly, and is listed
+  among the packages to be compiled from source before installation
+  begins. (#2582)
+* Fixed an issue where a source package whose installation exceeded the
+  `install.timeout` limit could later remove the version of that package
+  which was installed before, when staged installs were disabled (the
+  `install.staged` configuration option). renv stopped waiting for the build
+  but left it running, and a build that failed afterwards removed the
+  package's directory, which by then held the previous version again. renv
+  now ends the build, and waits for it to finish, before putting the previous
+  version back. (#2581)
 * Fixed an issue where `renv::restore()` reported that the dependency tree
   was repaired, and suggested calling `renv::snapshot()`, after installing
   the version of a package recorded in the lockfile from the package cellar
   when the lockfile recorded that package as coming from a repository. (#2584)
+* Fixed an issue where `renv::update(check = TRUE)`, with pak integration
+  enabled (the `pak.enabled` configuration option), installed the available
+  updates rather than only reporting them, and where `renv::install()` and
+  `renv::update()` did not update the lockfile when called with `lock = TRUE`.
+  (#2586)
+
+* renv now downloads its database of the binary packages available from
+  Posit Public Package Manager at most once for each call to
+  `renv::restore()` or `renv::install()`, and stops trying for the rest of
+  the R session, with a warning, once the download fails because the host
+  could not be reached or the request timed out. Previously, on macOS and
+  Windows, renv could download the database again for each package whose
+  requested version was not the current one, and on networks where that
+  request hangs until it times out, a restore could take hours. As with
+  crandb, detecting an unreachable host relies on the `curl` program. (#2577)
+
+* Fixed an issue where `renv::restore()` could install a build of pak made
+  for another platform. When renv installs pak itself, it uses r-lib's
+  repository of pak for the current platform, and `renv::snapshot()`
+  recorded that repository in the lockfile; restoring the lockfile on
+  another operating system or architecture then installed a pak that could
+  not be loaded. The lockfile now names r-lib's repository without the
+  platform (for example, `https://r-lib.github.io/p/pak/stable`), and pak is
+  installed from the repository for the platform in use, including from
+  lockfiles written by earlier versions of renv. A pak for another platform
+  that was installed this way is not replaced: it needs to be removed from
+  the project library and from the package cache before the project is
+  restored again. (#2576)
 
 * On Windows, renv no longer uses an installation of Rtools 4.4 with R 4.5
   and newer, which require Rtools 4.5. Previously, renv placed Rtools 4.4 on
@@ -458,7 +508,9 @@
   only the packages that failed to install at the latest available version.
   Previously, packages that were never attempted because one of their
   dependencies failed were also retried at the latest available version,
-  rather than the version recorded in the lockfile. (#2452)
+  rather than the version recorded in the lockfile. If such a package then
+  fails to install at the version recorded in the lockfile, it is retried
+  at the latest available version in turn. (#2452, #2578)
 
 * `renv::dependencies()` is now stricter when extracting chunk options from
   R Markdown, Quarto and Sweave documents, and package names from

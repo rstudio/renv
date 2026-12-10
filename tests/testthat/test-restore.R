@@ -1086,6 +1086,92 @@ test_that("restore(retry = TRUE) retries blocked packages at their lockfile vers
   expect_equal(renv_package_version("toast"), "0.1.0")
 })
 
+test_that("restore(retry = TRUE) recovers a blocked package that fails at its lockfile version", {
+  skip_on_cran()
+
+  # older versions of R attempt every package, so nothing is ever blocked
+  skip_if(getRversion() < "4.0")
+
+  renv_tests_scope("toast")
+  init()
+
+  # build from source, so that an install can fail
+  renv_scope_options(renv.config.cache.enabled = FALSE)
+
+  # record older versions of bread and of toast, which depends on bread
+  install(c("bread@0.1.0", "toast@0.1.0"))
+  snapshot()
+  remove(c("bread", "toast"))
+
+  # make the recorded version of each package fail to install, whenever it
+  # is attempted; the latest versions install fine
+  install <- get("renv_graph_install", envir = asNamespace("renv"))
+  renv_scope_binding(
+    envir       = asNamespace("renv"),
+    symbol      = "renv_graph_install",
+    replacement = function(descriptions) {
+      recorded <- Filter(function(desc) identical(desc$Version, "0.1.0"), descriptions)
+      renv_scope_options(install.opts = lapply(recorded, function(desc) "--libs-only"))
+      install(descriptions)
+    }
+  )
+
+  # toast is never attempted in the first pass, as bread failed, so the
+  # retry attempts it at its lockfile version; that fails too, so toast
+  # needs the latest available version as well. a transactional restore
+  # discards bread along with it, so bread has to be installed at its
+  # latest version again; otherwise bread is already in the library
+  # https://github.com/rstudio/renv/issues/2578
+  for (transactional in c(TRUE, FALSE)) {
+    renv_scope_options(renv.config.install.transactional = transactional)
+    restore(retry = TRUE)
+    expect_equal(renv_package_version("bread"), "1.0.0")
+    expect_equal(renv_package_version("toast"), "1.0.0")
+    remove(c("bread", "toast"))
+  }
+})
+
+test_that("restore(retry = TRUE) gives up on a package that fails at its latest version", {
+  skip_on_cran()
+
+  # older versions of R attempt every package, so nothing is ever blocked
+  skip_if(getRversion() < "4.0")
+
+  renv_tests_scope("toast")
+  init()
+
+  # build from source, so that an install can fail
+  renv_scope_options(renv.config.cache.enabled = FALSE)
+
+  # record older versions of bread and of toast, which depends on bread
+  install(c("bread@0.1.0", "toast@0.1.0"))
+  snapshot()
+  remove(c("bread", "toast"))
+
+  # make the recorded version of bread fail to install, and every version
+  # of toast
+  passes <- 0L
+  install <- get("renv_graph_install", envir = asNamespace("renv"))
+  renv_scope_binding(
+    envir       = asNamespace("renv"),
+    symbol      = "renv_graph_install",
+    replacement = function(descriptions) {
+      passes <<- passes + 1L
+      opts <- list(toast = "--libs-only")
+      if (identical(descriptions$bread$Version, "0.1.0"))
+        opts$bread <- "--libs-only"
+      renv_scope_options(install.opts = opts)
+      install(descriptions)
+    }
+  )
+
+  # toast is attempted at its lockfile version once bread is installed, and
+  # then at its latest version; after that, there is nothing left to try
+  expect_error(restore(retry = TRUE), "failed to install .toast.")
+  expect_equal(passes, 3L)
+  expect_false(renv_package_installed("toast"))
+})
+
 test_that("restore installs lockfile versions despite project DESCRIPTION constraints", {
 
   renv_tests_scope("bread")

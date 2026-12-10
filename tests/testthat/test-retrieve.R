@@ -1572,6 +1572,54 @@ test_that("strict retrieval doesn't ask P3M for a record that names its reposito
 
 })
 
+test_that("a record pinned to a commit is retrieved from it, not from P3M", {
+
+  # no repository has the package, so that every method is tried
+  renv_tests_scope(isolated = TRUE)
+  renv_scope_options(pkgType = "both", repos = character())
+
+  asked <- character()
+  local_mocked_bindings(
+    renv_p3m_enabled = function(type = NULL) TRUE,
+    renv_retrieve_repos_p3m = function(record) {
+      asked <<- c(asked, "p3m")
+      FALSE
+    },
+    renv_retrieve_repos_archive = function(record) {
+      asked <<- c(asked, "archive")
+      FALSE
+    },
+    renv_retrieve_git = function(record) {
+      asked <<- c(asked, "git")
+      TRUE
+    }
+  )
+
+  # r-universe stamps the packages it builds with the commit they came from
+  # https://github.com/rstudio/renv/issues/2582
+  record <- list(
+    Package    = "bread",
+    Version    = "1.0.0",
+    Source     = "Repository",
+    Repository = "file:///nonexistent/universe",
+    RemoteUrl  = "https://github.com/example/bread",
+    RemoteSha  = "0123456789abcdef0123456789abcdef01234567"
+  )
+
+  capture.output(status <- renv_retrieve_repos(record))
+  expect_true(status)
+  expect_identical(asked, "git")
+
+  # the same version, recorded without a commit, is looked for by version
+  asked <- character()
+  record$RemoteUrl <- NULL
+  record$RemoteSha <- NULL
+  capture.output(status <- catch(renv_retrieve_repos(record)))
+  expect_s3_class(status, "error")
+  expect_identical(asked, c("p3m", "archive"))
+
+})
+
 test_that("archives are looked for in the recorded repository first", {
 
   record <- list(Package = "bread", Version = "1.0.0", Repository = "B")

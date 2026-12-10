@@ -186,13 +186,61 @@ renv_pak_available <- function(lib.loc = NULL) {
 
 renv_pak_repos <- function(stream) {
 
+  # 'stream' may be a call to renv_pak_stream(), which queries repositories.
+  # pass it on unevaluated, as it isn't needed where r-lib has no repository
+  renv_pak_repos_platform(renv_pak_repos_stream(stream)) %||% getOption("repos")
+
+}
+
+# r-lib publishes pak in one repository per stream and platform, under the
+# stream's URL. a lockfile records the stream's URL, which names the same
+# version of pak on every platform; the URL of the repository for one
+# platform would install pak built for that platform everywhere
+# https://github.com/rstudio/renv/issues/2576
+renv_pak_repos_stream <- function(stream) {
+  paste("https://r-lib.github.io/p/pak", stream, sep = "/")
+}
+
+# the repository of pak for this platform under a stream's URL, or NULL if
+# r-lib has no build of pak which renv can use here
+renv_pak_repos_platform <- function(url) {
+
   # on macOS, we can only use pak binaries with CRAN R
   if (renv_platform_macos() && .Platform$pkgType == "source")
-    return(getOption("repos"))
+    return(NULL)
 
-  # otherwise, use pre-built pak binaries
-  fmt <- "https://r-lib.github.io/p/pak/%s/%s/%s/%s"
-  sprintf(fmt, stream, .Platform$pkgType, version$os, version$arch)
+  paste(url, .Platform$pkgType, version$os, version$arch, sep = "/")
+
+}
+
+# the URL of the stream which 'url', one of r-lib's repositories of pak,
+# belongs to; NULL for any other repository
+renv_pak_repos_portable <- function(url) {
+
+  prefix <- renv_pak_repos_stream("")
+  matches <- is.character(url) && length(url) == 1L && startsWith(url, prefix)
+  if (!isTRUE(matches))
+    return(NULL)
+
+  path <- substring(url, nchar(prefix) + 1L)
+  stream <- strsplit(path, "/", fixed = TRUE)[[1L]][1L]
+  if (!is.na(stream) && nzchar(stream))
+    renv_pak_repos_stream(stream)
+
+}
+
+# 'record', as it is to be installed on this platform. a record for pak from
+# r-lib names its stream's URL or, if written by an older version of renv,
+# the repository for the platform it was written on. either way, it's
+# installed from the repository for this platform; without one, the record
+# names no repository, and pak comes from the repositories in use
+renv_pak_record_repository <- function(record) {
+
+  url <- renv_pak_repos_portable(record[["Repository"]])
+  if (!is.null(url))
+    record[["Repository"]] <- renv_pak_repos_platform(url)
+
+  record
 
 }
 
@@ -211,33 +259,37 @@ renv_pak_init_impl <- function(stream, project = NULL) {
 
 }
 
-renv_pak_update <- function(project, library, prompt) {
+renv_pak_update <- function(project, library, prompt, exclude = NULL) {
   
   pak <- renv_namespace_load("pak")
 
   # if this project is a package, use its DESCRIPTION file when determining
   # which packages to update. pak can't do that for other projects: it only
   # treats a directory as a package if its DESCRIPTION has a 'Package' field,
-  # and a DESCRIPTION used just to declare explicit dependencies needs none
+  # and a DESCRIPTION used just to declare explicit dependencies needs none.
+  # nor can pak be asked to leave some of a package's dependencies out
   # https://github.com/rstudio/renv/issues/1692
-  if (renv_project_type(project) == "package")
-    return(renv_pak_install_dev_deps(project, library, prompt))
+  if (renv_project_type(project) == "package" && empty(exclude))
+    return(renv_pak_install_dev_deps(project, library, prompt, upgrade = TRUE))
 
   # read description files for all installed packages
   # TODO: do we want to also update packages in other library paths,
   # or just packages installed in the project library?
   records <- renv_snapshot_libpaths(library[[1L]], project = project)
+  records <- records[setdiff(names(records), exclude)]
   remotes <- map_chr(records, renv_record_format_remote, versioned = FALSE, pak = TRUE)
   if (length(remotes) == 0L) {
     caution("- There are no packages to update.")
     return(invisible(NULL))
   }
   
-  # update those packages
+  # update those packages. pak installs the latest version of each package
+  # it is asked for, and with 'upgrade = TRUE' of their dependencies as well,
+  # which would update an excluded package that another package uses
   result <- pak$pkg_install(
     pkg = unname(remotes),
     lib = library[[1L]],
-    upgrade = TRUE,
+    upgrade = empty(exclude),
     ask = prompt
   )
 
@@ -275,18 +327,19 @@ renv_pak_remote <- function(spec) {
 
 }
 
-renv_pak_install_dev_deps <- function(project, library, prompt) {
+renv_pak_install_dev_deps <- function(project, library, prompt, upgrade) {
 
   pak <- renv_namespace_load("pak")
 
   result <- pak$local_install_dev_deps(
-    root = project,
-    lib  = library[[1L]],
-    ask  = prompt
+    root    = project,
+    lib     = library[[1L]],
+    upgrade = upgrade,
+    ask     = prompt
   )
 
   renv_pak_cache_synchronize(result, project = project)
-  result
+  invisible(result)
 
 }
 
@@ -364,13 +417,13 @@ renv_pak_install <- function(packages,
 
     # update() with no packages updates the packages which are installed
     if (update)
-      return(renv_pak_update(project, library, prompt))
+      return(renv_pak_update(project, library, prompt, exclude))
 
     # pak reads the version requirements and remotes of a package project
     # from its DESCRIPTION file itself, but can't be asked to leave some
     # of its dependencies out
     if (renv_project_type(project) == "package" && empty(exclude))
-      return(renv_pak_install_dev_deps(project, library, prompt))
+      return(renv_pak_install_dev_deps(project, library, prompt, upgrade = FALSE))
 
     packages <- renv_pak_install_dependencies(project, library, exclude)
 
@@ -621,16 +674,27 @@ renv_pak_restore_cache <- function(records, packages, prompt, project) {
 
     # pak isn't asked for a cached package, so it won't install the
     # dependencies which aren't among 'packages'. as pak would, install those
-    # which are missing, and leave those which are installed alone
-    deps <- renv_graph_deps(renv_description_read(cache))
+    # which are missing or don't meet the package's version requirements, and
+    # leave the other installed ones alone
+    # https://github.com/rstudio/renv/issues/2580
+    desc <- renv_description_read(cache)
+    deps <- renv_graph_deps(desc)
     deps <- setdiff(deps, c(packages, "renv", "pak"))
-    missing <- deps[!map_lgl(deps, renv_package_installed)]
-    queue <- c(queue, intersect(missing, names(records)))
+
+    requirements <- renv_graph_requirements(list(desc))
+    usable <- map_lgl(
+      deps,
+      renv_pak_dependency_usable,
+      requirements = requirements
+    )
+
+    needed <- deps[!usable]
+    queue <- c(queue, intersect(needed, names(records)))
 
     # only pak can find a dependency the lockfile doesn't record, and it needs
     # the package's own remotes and version requirements to do so; leave the
     # package to pak as well
-    if (!all(missing %in% names(records))) {
+    if (!all(needed %in% names(records))) {
       remaining <- c(remaining, package)
       next
     }
@@ -667,6 +731,26 @@ renv_pak_restore_cache <- function(records, packages, prompt, project) {
     renv_install_package_cache(records[[package]], caches[[package]], linker)
 
   restored
+
+}
+
+# the packages pak installed, as opposed to those it found in the library and
+# left alone ('installed'), and the '<package>-deps' entry it reports for a
+# package project ('deps'). 'result' is the value returned by pak, if any
+renv_pak_installed <- function(result) {
+  result$package[!result$type %in% c("installed", "deps")]
+}
+
+# is 'package' installed, at a version satisfying the 'requirements' (from
+# renv_graph_requirements()) of the package which depends on it?
+renv_pak_dependency_usable <- function(package, requirements) {
+
+  path <- renv_package_find(package, lib.loc = renv_libpaths_all())
+  if (!nzchar(path))
+    return(FALSE)
+
+  version <- renv_description_read(path)[["Version"]]
+  renv_graph_compatible(version, requirements[[package]])
 
 }
 

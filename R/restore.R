@@ -317,10 +317,7 @@ renv_restore_run_actions <- function(project, actions, current, lockfile, descri
   # download + install in parallel dependency waves
   records <- renv_graph_install(descriptions)
 
-  # check for failed packages; offer to retry with latest versions. packages
-  # discarded by a transactional rollback didn't fail themselves, but need
-  # to be re-installed at their lockfile versions alongside the retried
-  # packages (#2380)
+  # check for failed packages; offer to retry with latest versions
   failed <- renv_graph_install_failed(records, packages)
   if (length(failed)) {
 
@@ -329,22 +326,45 @@ renv_restore_run_actions <- function(project, actions, current, lockfile, descri
     fmt <- "- The lockfile was generated with R %s, but you're using R %s; this may be why packages failed to install."
     renv_restore_report_version(lockfile, fmt)
 
-    rolledback <- attr(records, "rolledback", exact = TRUE)
+  }
+
+  # a retry can fail in turn: a package blocked in one pass is attempted at
+  # its lockfile version in the next, and that version might not install
+  # either. so retry for as long as a pass finds packages that have yet to
+  # be tried at their latest versions (#2578)
+  result <- records
+  latest <- character()
+  while (length(failed)) {
+
+    # packages discarded by a transactional rollback didn't fail themselves,
+    # but need to be re-installed alongside the retried packages (#2380)
+    rolledback <- attr(result, "rolledback", exact = TRUE)
     retrying <- c(failed, rolledback)
 
     # dependencies outside the requested set that failed (e.g. an excluded
     # package) must also be retried at their latest versions, or the retry
-    # fails the same way the first pass did
-    latest <- union(failed, attr(records, "failed", exact = TRUE))
+    # fails the same way the last pass did
+    attempted <- union(failed, attr(result, "failed", exact = TRUE))
 
     # packages blocked by a failed dependency were never attempted at their
     # lockfile versions, so those versions are what the retry installs (#2452)
-    latest <- setdiff(latest, attr(records, "blocked", exact = TRUE))
+    attempted <- setdiff(attempted, attr(result, "blocked", exact = TRUE))
+
+    # each pass must move a package to its latest version, or it would
+    # only repeat the last one
+    if (all(attempted %in% latest))
+      break
+
+    # packages moved by an earlier pass stay at their latest versions
+    latest <- union(latest, attempted)
     recovered <- renv_restore_recover(latest, project, retry, retrying, lockrecords)
-    if (!is.null(recovered)) {
-      records <- c(records[setdiff(names(records), names(recovered))], recovered)
-      failed <- renv_graph_install_failed(recovered, retrying)
-    }
+    if (is.null(recovered))
+      break
+
+    records <- c(records[setdiff(names(records), names(recovered))], recovered)
+    failed <- renv_graph_install_failed(recovered, retrying)
+    result <- recovered
+
   }
 
   # error if any requested packages still failed to install
@@ -442,8 +462,8 @@ renv_restore_recover <- function(failed,
   # narrow state$packages to the packages being retried, so that
   # already-installed dependencies are not needlessly re-installed.
   # 'packages' also includes packages discarded by a transactional
-  # rollback of the first pass; these need to land together with the
-  # failed packages, and are cheap to re-install as the first pass
+  # rollback of the last pass; these need to land together with the
+  # failed packages, and are cheap to re-install as that pass
   # populated the cache
   # https://github.com/rstudio/renv/issues/2380
   state <- renv_restore_state()
@@ -725,6 +745,10 @@ renv_restore_normalize <- function(lockfile) {
 }
 
 renv_restore_normalize_impl <- function(record) {
+
+  # the checks made before the packages are resolved read these records, and
+  # need to look for pak where it will be installed from
+  record <- renv_pak_record_repository(record)
 
   # transform binary repository URLs into source URLs
   if (config$ppm.enabled()) {
