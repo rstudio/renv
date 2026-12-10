@@ -176,19 +176,30 @@ install <- function(packages = NULL,
 
   # if users have requested the use of pak, delegate there
   if (config$pak.enabled() && !recursing()) {
+
     renv_pak_init(project = project)
-    return(
-      renv_pak_install(
-        packages = packages,
-        include  = include,
+    result <- renv_pak_install(
+      packages = packages,
+      include  = include,
+      exclude  = exclude,
+      library  = libpaths,
+      type     = type,
+      rebuild  = rebuild,
+      prompt   = prompt,
+      project  = project
+    )
+
+    if (lock) {
+      renv_install_lock(
+        packages = renv_pak_installed(result),
+        libpaths = libpaths,
         exclude  = exclude,
-        library  = libpaths,
-        type     = type,
-        rebuild  = rebuild,
-        prompt   = prompt,
         project  = project
       )
-    )
+    }
+
+    return(invisible(result))
+
   }
 
   # share clones of git remotes across the steps of this install
@@ -337,31 +348,47 @@ install <- function(packages = NULL,
   renv_install_postamble(names(records))
 
   # update lockfile if requested
-  if (lock && length(records)) {
-
-    # avoid next automatic snapshot
-    renv_snapshot_auto_suppress_next()
-
-    # re-compute the records, to ensure they're normalized in the same
-    # way as they might be in snapshot()
-    # https://github.com/rstudio/renv/issues/1828
-    updates <- renv_lockfile_create(
-      project  = project,
-      libpaths = libpaths,
+  if (lock) {
+    renv_install_lock(
       packages = names(records),
+      libpaths = libpaths,
       exclude  = exclude,
-      prompt   = FALSE,
-      force    = TRUE
+      project  = project
     )
-
-    # overlay these records onto the existing lockfile
-    lockfile <- renv_lockfile_load(project = project)
-    lockfile <- renv_lockfile_modify(lockfile, renv_lockfile_records(updates))
-    renv_lockfile_save(lockfile, project = project)
-
   }
 
   invisible(records)
+}
+
+# update the project lockfile with the records of the given packages, which
+# were just installed, and of the packages they depend on
+renv_install_lock <- function(packages, libpaths, exclude, project) {
+
+  if (empty(packages))
+    return(invisible(NULL))
+
+  # avoid next automatic snapshot
+  renv_snapshot_auto_suppress_next()
+
+  # re-compute the records, to ensure they're normalized in the same
+  # way as they might be in snapshot()
+  # https://github.com/rstudio/renv/issues/1828
+  updates <- renv_lockfile_create(
+    project  = project,
+    libpaths = libpaths,
+    packages = packages,
+    exclude  = exclude,
+    prompt   = FALSE,
+    force    = TRUE
+  )
+
+  # overlay these records onto the existing lockfile
+  lockfile <- renv_lockfile_load(project = project)
+  lockfile <- renv_lockfile_modify(lockfile, renv_lockfile_records(updates))
+  renv_lockfile_save(lockfile, project = project)
+
+  invisible(NULL)
+
 }
 
 renv_install_impl <- function(records) {
