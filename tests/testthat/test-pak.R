@@ -1000,8 +1000,17 @@ test_that("a recorded pak is installed from r-lib's repository for this platform
   init()
 
   url <- renv_tests_pak_repos()
+  platform <- paste(url, "stable", .Platform$pkgType, R.version$os, R.version$arch, sep = "/")
+
+  # restore() checks whether the lockfile's records have binaries before it
+  # resolves them; keep the records it checks
+  checked <- NULL
   local_mocked_bindings(
-    renv_pak_repos_stream = function(stream) paste(url, stream, sep = "/")
+    renv_pak_repos_stream = function(stream) paste(url, stream, sep = "/"),
+    renv_install_preflight_binaries = function(records, project) {
+      checked <<- records
+      TRUE
+    }
   )
 
   # as recorded by this version of renv, and by an older version of renv on
@@ -1024,6 +1033,7 @@ test_that("a recorded pak is installed from r-lib's repository for this platform
 
     restore()
     expect_equal(renv_description_read(installed)$Title, "platform")
+    expect_equal(unname(checked[["pak"]][["Repository"]]), platform)
 
     # as when renv installs pak for its own use, and rebuilds or repairs it
     remove("pak")
