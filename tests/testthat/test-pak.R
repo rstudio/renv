@@ -521,6 +521,65 @@ test_that("update() with pak ignores a DESCRIPTION without a Package field (#169
 
 })
 
+test_that("update(exclude = ...) leaves excluded packages as they are with pak (#2595)", {
+
+  skip_on_cran()
+  skip_on_windows()
+  skip_if_not_installed("pak")
+  pak <- renv_namespace_load("pak")
+  project <- renv_tests_scope()
+
+  # 'toast' depends on 'bread'
+  quietly(install(c("bread@0.1.0", "oatmeal@0.1.0", "toast@0.1.0")))
+  renv_scope_options(renv.config.pak.enabled = TRUE)
+
+  # excluding the only package asked for leaves nothing to update
+  quietly(update("oatmeal", exclude = "oatmeal"))
+  expect_equal(renv_package_version("oatmeal"), "0.1.0")
+  expect_equal(renv_package_version("toast"), "0.1.0")
+
+  # an excluded package is not updated on behalf of a package that uses it
+  quietly(update(exclude = c("bread", "oatmeal")))
+  expect_equal(renv_package_version("toast"), "1.0.0")
+  expect_equal(renv_package_version("bread"), "0.1.0")
+  expect_equal(renv_package_version("oatmeal"), "0.1.0")
+
+  quietly(update())
+  expect_equal(renv_package_version("bread"), "1.0.0")
+  expect_equal(renv_package_version("oatmeal"), "1.0.0")
+
+})
+
+test_that("update(exclude = ...) updates the installed packages of a package project with pak (#2595)", {
+
+  skip_if_not_installed("pak")
+  project <- renv_tests_scope()
+  quietly(install(c("bread", "oatmeal")))
+  renv_scope_options(renv.config.pak.enabled = TRUE)
+
+  called <- list()
+  local_mocked_bindings(renv_pak_init = function(...) invisible(NULL))
+  local_mocked_bindings(
+    .package = "pak",
+    local_install_dev_deps = function(...) {
+      called <<- list(fn = "local_install_dev_deps")
+      invisible(NULL)
+    },
+    pkg_install = function(pkg, ...) {
+      called <<- list(fn = "pkg_install", pkg = pkg)
+      invisible(NULL)
+    }
+  )
+
+  # pak can't be asked to leave out some of a package's dependencies
+  desc <- c("Package: example", "Imports: bread, oatmeal")
+  writeLines(desc, con = file.path(project, "DESCRIPTION"))
+  quietly(update(exclude = "oatmeal"))
+  expect_equal(called$fn, "pkg_install")
+  expect_equal(unname(called$pkg), "bread")
+
+})
+
 # https://github.com/rstudio/renv/issues/2282
 test_that("renv::init() routes through pak when pak.enabled = TRUE", {
 

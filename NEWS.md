@@ -1,5 +1,11 @@
 # renv (development version)
 
+* Fixed an issue where `renv::update(exclude = <...>)`, with pak integration
+  enabled (the `pak.enabled` configuration option), updated the excluded
+  packages when it was called without naming the packages to update.
+  Excluded packages are now left as they are, including when a package being
+  updated depends on them. (#2595)
+
 * On Windows, renv no longer uses an installation of Rtools 4.4 with R 4.5
   and newer, which require Rtools 4.5. Previously, renv placed Rtools 4.4 on
   the `PATH` when installing packages with those versions of R if Rtools 4.5

@@ -211,33 +211,37 @@ renv_pak_init_impl <- function(stream, project = NULL) {
 
 }
 
-renv_pak_update <- function(project, library, prompt) {
+renv_pak_update <- function(project, library, prompt, exclude = NULL) {
   
   pak <- renv_namespace_load("pak")
 
   # if this project is a package, use its DESCRIPTION file when determining
   # which packages to update. pak can't do that for other projects: it only
   # treats a directory as a package if its DESCRIPTION has a 'Package' field,
-  # and a DESCRIPTION used just to declare explicit dependencies needs none
+  # and a DESCRIPTION used just to declare explicit dependencies needs none.
+  # nor can pak be asked to leave some of a package's dependencies out
   # https://github.com/rstudio/renv/issues/1692
-  if (renv_project_type(project) == "package")
+  if (renv_project_type(project) == "package" && empty(exclude))
     return(renv_pak_install_dev_deps(project, library, prompt))
 
   # read description files for all installed packages
   # TODO: do we want to also update packages in other library paths,
   # or just packages installed in the project library?
   records <- renv_snapshot_libpaths(library[[1L]], project = project)
+  records <- records[setdiff(names(records), exclude)]
   remotes <- map_chr(records, renv_record_format_remote, versioned = FALSE, pak = TRUE)
   if (length(remotes) == 0L) {
     caution("- There are no packages to update.")
     return(invisible(NULL))
   }
   
-  # update those packages
+  # update those packages. pak installs the latest version of each package
+  # it is asked for, and with 'upgrade = TRUE' of their dependencies as well,
+  # which would update an excluded package that another package uses
   result <- pak$pkg_install(
     pkg = unname(remotes),
     lib = library[[1L]],
-    upgrade = TRUE,
+    upgrade = empty(exclude),
     ask = prompt
   )
 
@@ -364,7 +368,7 @@ renv_pak_install <- function(packages,
 
     # update() with no packages updates the packages which are installed
     if (update)
-      return(renv_pak_update(project, library, prompt))
+      return(renv_pak_update(project, library, prompt, exclude))
 
     # pak reads the version requirements and remotes of a package project
     # from its DESCRIPTION file itself, but can't be asked to leave some
