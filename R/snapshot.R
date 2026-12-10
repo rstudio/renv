@@ -986,7 +986,9 @@ renv_snapshot_description_source_custom <- function(dcf) {
   if (declared)
     return(NULL)
 
-  list(Source = "Repository", Repository = remoterepos)
+  # pak from r-lib is recorded with a URL that's the same on every platform
+  repository <- renv_pak_repos_portable(remoterepos) %||% remoterepos
+  list(Source = "Repository", Repository = repository)
 
 }
 

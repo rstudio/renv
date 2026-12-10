@@ -156,6 +156,9 @@ renv_retrieve_impl_one <- function(package) {
     record <- state$records[[package]]
   }
 
+  # pak from r-lib is installed from the repository for this platform
+  record <- renv_pak_record_repository(record)
+
   # normalize the record source
   source <- renv_record_source(record, normalize = TRUE)
 
@@ -1103,6 +1106,15 @@ renv_retrieve_repos <- function(record) {
   # https://github.com/rstudio/renv/issues/2551
   strict <- renv_restore_strict_repository(record)
 
+  # r-universe stamps a package with the commit it was built from (currently
+  # inferred from the presence of these fields). once the repositories no
+  # longer have the recorded version, the package is retrieved from that
+  # commit. P3M and the archive have a package by its version only, which
+  # need not be the same code, and r-universe keeps no archive
+  # https://github.com/rstudio/renv/issues/2582
+  unifields <- c("RemoteUrl", "RemoteSha")
+  commit <- is.null(strict) && all(unifields %in% names(record))
+
   # collect list of 'methods' for retrieval
   methods <- stack(mode = "list")
 
@@ -1122,7 +1134,7 @@ renv_retrieve_repos <- function(record) {
     methods$push(renv_retrieve_repos_binary_fallback)
 
     # if p3m is enabled, check those binaries as well
-    if (renv_p3m_enabled() && is.null(strict))
+    if (renv_p3m_enabled() && is.null(strict) && !commit)
       methods$push(renv_retrieve_repos_p3m)
 
   }
@@ -1137,9 +1149,7 @@ renv_retrieve_repos <- function(record) {
     methods$push(renv_retrieve_repos_source_fallback)
 
     # if this is a package from r-universe, try restoring from github
-    # (currently inferred from presence for RemoteUrl field)
-    unifields <- c("RemoteUrl", "RemoteSha")
-    if (is.null(strict) && all(unifields %in% names(record)))
+    if (commit)
       methods$push(renv_retrieve_git)
     else
       methods$push(renv_retrieve_repos_archive)
