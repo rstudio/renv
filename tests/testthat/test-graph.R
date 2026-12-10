@@ -401,6 +401,109 @@ test_that("renv_graph_install prepares a package once while it waits for a worke
 
 })
 
+test_that("renv_graph_install doesn't search the cache each time around for a waiting package", {
+
+  skip_on_cran()
+  skip_if(getRversion() < "4.0")
+  renv_tests_scope()
+  renv_scope_options(renv.config.install.jobs = 1L)
+
+  # use an empty cache, so that every package needs to be built
+  cache <- renv_scope_tempfile("renv-cache-")
+  renv_scope_envvars(RENV_PATHS_CACHE = cache)
+
+  # these packages don't depend on each other, so they're all ready to be
+  # built from the start, but only one of them can be built at a time
+  packages <- c("bread", "egg", "oatmeal")
+  descriptions <- renv_graph_init(packages)
+
+  lookups <- character()
+  find <- get("renv_graph_install_cache_find", envir = asNamespace("renv"))
+  renv_scope_binding(
+    envir       = asNamespace("renv"),
+    symbol      = "renv_graph_install_cache_find",
+    replacement = function(record, ...) {
+      lookups <<- c(lookups, record$Package)
+      find(record, ...)
+    }
+  )
+
+  renv_graph_install(descriptions)
+
+  # each package is looked up before anything is downloaded, and again when
+  # it's ready to be built; 'egg' and 'oatmeal' then wait for the worker, and
+  # are looked up once more when they get it (#2585)
+  counts <- table(lookups)
+  expect_equal(counts[["bread"]], 2L)
+  expect_equal(counts[["egg"]], 3L)
+  expect_equal(counts[["oatmeal"]], 3L)
+
+})
+
+test_that("renv_graph_install uses a cache entry that appeared while a package waited for a worker", {
+
+  skip_on_cran()
+  skip_if(getRversion() < "4.0")
+  renv_tests_scope()
+  renv_scope_options(renv.config.install.jobs = 1L)
+
+  # build 'oatmeal' once, so we have a cache entry to copy from later
+  oldcache <- renv_scope_tempfile("renv-cache-")
+  renv_scope_envvars(RENV_PATHS_CACHE = oldcache)
+
+  init()
+  install("oatmeal")
+  entry <- renv_cache_path(file.path(renv_paths_library(), "oatmeal"))
+  expect_true(renv_cache_package_validate(entry))
+  remove("oatmeal")
+
+  # now install into a fresh, empty cache ...
+  newcache <- renv_scope_tempfile("renv-cache-")
+  ensure_directory(newcache)
+  renv_scope_envvars(RENV_PATHS_CACHE = newcache)
+  target <- renv_cache_path(entry)
+  expect_false(file.exists(target))
+
+  # ... which another process populates once 'oatmeal' is waiting for the
+  # only worker slot, which 'bread' occupies: 'oatmeal' is then installed
+  # from the cache when that slot frees up, rather than built
+  events <- character()
+  launch <- get("renv_graph_install_launch_socket", envir = asNamespace("renv"))
+  renv_scope_binding(
+    envir       = asNamespace("renv"),
+    symbol      = "renv_graph_install_launch_socket",
+    replacement = function(prepared, ...) {
+      events <<- c(events, paste("launch", prepared$package))
+      launch(prepared, ...)
+    }
+  )
+
+  finalize <- get("renv_graph_install_finalize", envir = asNamespace("renv"))
+  renv_scope_binding(
+    envir       = asNamespace("renv"),
+    symbol      = "renv_graph_install_finalize",
+    replacement = function(record, ...) {
+      events <<- c(events, paste("finalize", record$Package))
+      renv_file_copy(entry, target)
+      finalize(record, ...)
+    }
+  )
+
+  cache <- get("renv_install_package_cache", envir = asNamespace("renv"))
+  renv_scope_binding(
+    envir       = asNamespace("renv"),
+    symbol      = "renv_install_package_cache",
+    replacement = function(record, ...) {
+      events <<- c(events, paste("cache", record$Package))
+      cache(record, ...)
+    }
+  )
+
+  install(c("bread", "oatmeal"))
+  expect_equal(events, c("launch bread", "finalize bread", "cache oatmeal"))
+
+})
+
 test_that("renv_graph_install removes its backups when packages wait for a worker", {
 
   skip_on_cran()

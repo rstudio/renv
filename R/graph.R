@@ -2422,9 +2422,15 @@ renv_graph_install <- function(descriptions) {
         pkg <- ready[[i]]
         entry <- entries[[pkg]]
 
+        types <- map_chr(names(active), function(name) entries[[name]]$type)
+        free <- sum(types == entry$type) < jobs
+
         # install from the cache if the package was cached since we last
-        # looked; this needs no worker slot, so check before waiting for one
-        if (cached(pkg)) {
+        # looked. this needs no worker slot, so a package is looked up when
+        # it becomes ready; it's looked up once more when it gets a slot,
+        # just before it would be built, but not each time around while it
+        # waits, as the lookups for a long queue of packages add up (#2585)
+        if ((free || !isTRUE(entry$waiting)) && cached(pkg)) {
           ready <- ready[-i]
           if (showstatus) progress$tick()
           release(pkg)
@@ -2433,8 +2439,11 @@ renv_graph_install <- function(descriptions) {
 
         # wait for a slot before preparing this package, as that work would
         # otherwise be repeated each time we came back to it
-        types <- map_chr(names(active), function(name) entries[[name]]$type)
-        if (sum(types == entry$type) >= jobs) {
+        if (!free) {
+          if (!isTRUE(entry$waiting)) {
+            entry$waiting <- TRUE
+            entries[[pkg]] <- entry
+          }
           i <- i + 1L
           next
         }
