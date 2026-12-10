@@ -1,5 +1,14 @@
 # renv (development version)
 
+* Fixed an issue where a source package whose installation exceeded the
+  `install.timeout` limit could later remove the version of that package
+  which was installed before, when staged installs were disabled (the
+  `install.staged` configuration option). renv stopped waiting for the build
+  but left it running, and a build that failed afterwards removed the
+  package's directory, which by then held the previous version again. renv
+  now ends the build, and waits for it to finish, before putting the previous
+  version back. (#2581)
+
 * On Windows, renv no longer uses an installation of Rtools 4.4 with R 4.5
   and newer, which require Rtools 4.5. Previously, renv placed Rtools 4.4 on
   the `PATH` when installing packages with those versions of R if Rtools 4.5

@@ -2895,3 +2895,64 @@ test_that("renv_graph_install applies the install timeout per package", {
   expect_true(file.exists(file.path(library, "oatmeal")))
 
 })
+
+# https://github.com/rstudio/renv/issues/2581
+test_that("renv_graph_install ends a build that has timed out", {
+
+  skip_on_cran()
+  skip_on_os("windows")
+  skip_if(getRversion() < "4.0")
+  renv_tests_scope()
+
+  # the limit covers starting the install worker as well as the build, so it
+  # must leave the worker room to start on a slow CI runner; it must also
+  # stay well below the time the newer 'bread' stalls for, below
+  renv_scope_options(
+    renv.config.install.staged  = FALSE,
+    renv.config.install.timeout = 10
+  )
+
+  # use an empty cache, so that every package needs to be built
+  cache <- renv_scope_tempfile("renv-cache-")
+  renv_scope_envvars(RENV_PATHS_CACHE = cache)
+
+  # make the newer 'bread' stall before its build starts, leaving the id of
+  # the process that would go on to run the build
+  pidfile <- renv_scope_tempfile("renv-pid-")
+  prepare <- get("renv_graph_install_unpack_and_prepare", envir = asNamespace("renv"))
+  renv_scope_binding(
+    envir       = asNamespace("renv"),
+    symbol      = "renv_graph_install_unpack_and_prepare",
+    replacement = function(record, ...) {
+      prepared <- prepare(record, ...)
+      if (identical(record$Version, "1.0.0")) {
+        stall <- sprintf("echo $$ > %s && sleep 30 &&", renv_shell_path(pidfile))
+        prepared$command <- paste(stall, prepared$command)
+      }
+      prepared
+    }
+  )
+
+  init()
+  install("bread@0.1.0")
+
+  renv_scope_options(renv.verbose = TRUE)
+  output <- capture.output(
+    status <- tryCatch(install("bread"), error = identity)
+  )
+
+  expect_s3_class(status, "error")
+  expect_match(
+    paste(output, collapse = "\n"),
+    "installation timed out after .* 'install.timeout'"
+  )
+
+  # nothing is left to change the library once install() has returned
+  expect_true(file.exists(pidfile))
+  pid <- as.integer(readLines(pidfile))
+  expect_false(renv_process_exists(pid))
+
+  # the previous version is back in place
+  expect_equal(renv_package_version("bread"), "0.1.0")
+
+})
