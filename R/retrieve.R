@@ -156,6 +156,9 @@ renv_retrieve_impl_one <- function(package) {
     record <- state$records[[package]]
   }
 
+  # pak from r-lib is installed from the repository for this platform
+  record <- renv_pak_record_repository(record)
+
   # normalize the record source
   source <- renv_record_source(record, normalize = TRUE)
 

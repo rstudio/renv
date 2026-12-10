@@ -231,6 +231,9 @@ renv_graph_resolve <- function(remote,
   if (is.function(record))
     record <- record()
 
+  # pak from r-lib is installed from the repository for this platform
+  record <- renv_pak_record_repository(record)
+
   # skip base packages (utils, methods, etc.) -- they can't be installed
   package <- record$Package
   if (package %in% renv_packages_base())

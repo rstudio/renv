@@ -353,21 +353,33 @@ update <- function(packages = NULL,
   # resolve exclusions
   exclude <- c(exclude, settings$ignored.packages(project = project))
 
-  # if users have requested the use of pak, delegate there
-  if (config$pak.enabled() && !recursing()) {
+  # if users have requested the use of pak, delegate there. checking for
+  # updates installs nothing, so that is left to the code below
+  if (config$pak.enabled() && !recursing() && !check) {
+
     packages <- setdiff(packages, exclude)
     renv_pak_init(project = project)
-    return(
-      renv_pak_install(
-        packages = packages,
-        update   = TRUE,
-        library  = library,
-        rebuild  = rebuild,
-        type     = type,
-        prompt   = prompt,
+    result <- renv_pak_install(
+      packages = packages,
+      update   = TRUE,
+      library  = library,
+      rebuild  = rebuild,
+      type     = type,
+      prompt   = prompt,
+      project  = project
+    )
+
+    if (lock) {
+      renv_install_lock(
+        packages = renv_pak_installed(result),
+        libpaths = library,
+        exclude  = NULL,
         project  = project
       )
-    )
+    }
+
+    return(invisible(result))
+
   }
 
   # get package records
