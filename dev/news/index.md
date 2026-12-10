@@ -259,6 +259,20 @@
   coming from a repository.
   ([\#2584](https://github.com/rstudio/renv/issues/2584))
 
+- Fixed an issue where
+  [`renv::restore()`](https://rstudio.github.io/renv/dev/reference/restore.md)
+  installed a package again on every call, and
+  [`renv::status()`](https://rstudio.github.io/renv/dev/reference/status.md)
+  reported it as out of sync, when the lockfile recorded the package as
+  coming from a repository and it was installed from an archive in the
+  package cellar whose `DESCRIPTION` file had no `Repository` field.
+  [`renv::restore()`](https://rstudio.github.io/renv/dev/reference/restore.md)
+  and
+  [`renv::status()`](https://rstudio.github.io/renv/dev/reference/status.md)
+  now accept the version recorded in the lockfile, installed from the
+  package cellar, for a package recorded as coming from a repository.
+  ([\#2596](https://github.com/rstudio/renv/issues/2596))
+
 - [`renv::update()`](https://rstudio.github.io/renv/dev/reference/update.md)
   now finds newer versions of packages that were installed from the
   package cellar, and chooses between the binary and source packages
