@@ -175,6 +175,14 @@
   when the lockfile recorded that package as coming from a repository.
   (#2584)
 
+* Fixed an issue where `renv::restore()` installed a package again on every
+  call, and `renv::status()` reported it as out of sync, when the lockfile
+  recorded the package as coming from a repository and it was installed from
+  an archive in the package cellar whose `DESCRIPTION` file had no
+  `Repository` field. `renv::restore()` and `renv::status()` now accept the
+  version recorded in the lockfile, installed from the package cellar, for a
+  package recorded as coming from a repository. (#2596)
+
 * `renv::update()` now finds newer versions of packages that were installed
   from the package cellar, and chooses between the binary and source
   packages there as `renv::install()` does. With `type = "binary"`, both
