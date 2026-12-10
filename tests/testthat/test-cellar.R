@@ -602,3 +602,77 @@ test_that("restoring a repository record from the cellar is not reported as a re
   expect_false(renv_restore_cellar_satisfies(NULL, installed))
 
 })
+
+# https://github.com/rstudio/renv/issues/2596
+test_that("a repository record restored from the cellar is restored only once", {
+
+  skip_on_cran()
+  renv_tests_scope()
+
+  # this archive doesn't say which repository it's from, as with any
+  # archive that 'R CMD build' produces
+  cellar <- renv_scope_tempfile("renv-cellar-2596-")
+  ensure_directory(cellar)
+  renv_scope_envvars(RENV_PATHS_CELLAR = cellar)
+
+  archive <- renv_tests_path("local/skeleton/skeleton_1.0.0.tar.gz")
+  expect_null(renv_description_read(archive)$Repository)
+  file.copy(archive, cellar)
+
+  # the cache holds what is installed here, for this test alone
+  cache <- renv_scope_tempfile("renv-cache-2596-")
+  renv_scope_envvars(RENV_PATHS_CACHE = cache)
+  renv_scope_options(renv.config.cache.enabled = TRUE)
+
+  lockfile <- renv_lockfile_init(project = getwd())
+  renv_lockfile_records(lockfile) <- list(
+    skeleton = list(
+      Package    = "skeleton",
+      Version    = "1.0.0",
+      Source     = "Repository",
+      Repository = "CRAN"
+    )
+  )
+
+  records <- restore(lockfile = lockfile, prompt = FALSE)
+  expect_named(records, "skeleton")
+
+  # the installed copy is known only as a package from the cellar ...
+  library <- snapshot(lockfile = NULL, type = "all")
+  expect_equal(renv_lockfile_records(library)$skeleton$Source, "Cellar")
+
+  # ... which restore() and status() accept for the lockfile's record
+  records <- restore(lockfile = lockfile, prompt = FALSE)
+  expect_length(records, 0L)
+  expect_true(renv_status_check_synchronized(lockfile, library))
+
+  # the same holds for a copy that the cache already had
+  expect_length(renv_cache_list(packages = "skeleton"), 1L)
+  remove("skeleton")
+  records <- restore(lockfile = lockfile, prompt = FALSE)
+  expect_named(records, "skeleton")
+
+  records <- restore(lockfile = lockfile, prompt = FALSE)
+  expect_length(records, 0L)
+
+  # a lockfile that records the package from the cellar is unaffected
+  renv_lockfile_records(lockfile)$skeleton <- list(
+    Package = "skeleton",
+    Version = "1.0.0",
+    Source  = "Cellar"
+  )
+
+  records <- restore(lockfile = lockfile, prompt = FALSE)
+  expect_length(records, 0L)
+
+  # another version in the library is still out of sync
+  renv_lockfile_records(lockfile)$skeleton <- list(
+    Package    = "skeleton",
+    Version    = "1.0.1",
+    Source     = "Repository",
+    Repository = "CRAN"
+  )
+
+  expect_false(renv_status_check_synchronized(lockfile, library))
+
+})

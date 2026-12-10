@@ -290,9 +290,6 @@ renv_package_augment_standard <- function(path, record) {
     return(desc)
 
   source <- renv_record_source(record, normalize = TRUE)
-  if (identical(source, "cellar"))
-    return(renv_package_augment_cellar(desc, record))
-
   if (!identical(source, "repository"))
     return(desc)
 
@@ -316,30 +313,6 @@ renv_package_augment_standard <- function(path, record) {
   # if the repository value and name are identical, then exclude the name
   if (identical(repos, name))
     remotes$RemoteReposName <- NULL
-
-  overlay(desc, remotes)
-
-}
-
-# a package installed from the cellar stands in for the copy that the
-# repository named by its record would have provided. an archive built
-# locally doesn't name that repository, and without it snapshot() describes
-# the installed package as a cellar package, which restore() then takes to
-# differ from the lockfile on every call
-# https://github.com/rstudio/renv/issues/2596
-renv_package_augment_cellar <- function(desc, record) {
-
-  repository <- record[["Repository"]]
-  if (is.null(repository) || !is.null(desc[["Repository"]]))
-    return(desc)
-
-  remotes <- list(
-    RemoteType      = "standard",
-    RemoteRef       = desc$Package,
-    RemotePkgRef    = desc$Package,
-    RemoteReposName = unname(repository),
-    RemoteSha       = desc$Version
-  )
 
   overlay(desc, remotes)
 

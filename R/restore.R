@@ -201,6 +201,12 @@ restore <- function(project = NULL,
   # compare lockfile vs. currently-installed packages
   diff <- renv_lockfile_diff_packages(current, lockfile)
 
+  # an installed package that the cellar provided in place of the repository
+  # its lockfile record names is the package to restore. it's described from
+  # what's installed, and so is not known to be from that repository
+  # https://github.com/rstudio/renv/issues/2596
+  diff <- renv_restore_cellar_accept(diff, lockfile, current)
+
   # don't remove packages unless 'clean = TRUE'
   diff <- renv_vector_diff(diff, if (!clean) "remove")
 
@@ -356,10 +362,7 @@ renv_restore_run_actions <- function(project, actions, current, lockfile, descri
   # a package installed from the cellar in place of the repository its
   # lockfile record names is not a repair
   # https://github.com/rstudio/renv/issues/2584
-  cellar <- map_lgl(names(diff), function(package) {
-    renv_restore_cellar_satisfies(lockrecords[[package]], records[[package]])
-  })
-  diff <- diff[!cellar]
+  diff <- renv_restore_cellar_accept(diff, lockrecords, records)
 
   if (!empty(diff)) {
     renv_pretty_print_records(
@@ -393,6 +396,23 @@ renv_restore_cellar_satisfies <- function(lockrecord, record) {
     return(FALSE)
 
   identical(record$Version, lockrecord$RemoteSha %||% lockrecord$Version)
+
+}
+
+# leave out of 'diff', the differences between a lockfile's records and the
+# records of what is installed, the packages whose lockfile record the cellar
+# satisfied. used wherever the two are compared to decide whether a package
+# needs to be restored
+renv_restore_cellar_accept <- function(diff, lockfile, records) {
+
+  lockrecords <- renv_lockfile_records(lockfile)
+  records <- renv_lockfile_records(records)
+
+  satisfied <- map_lgl(names(diff), function(package) {
+    renv_restore_cellar_satisfies(lockrecords[[package]], records[[package]])
+  })
+
+  diff[!satisfied]
 
 }
 

@@ -383,6 +383,11 @@ renv_status_check_synchronized <- function(lockfile, library) {
   library <- renv_lockfile_records(library)
 
   actions <- renv_lockfile_diff_packages(lockfile, library)
+
+  # restore() takes such a package to be the one in the lockfile as well
+  # https://github.com/rstudio/renv/issues/2596
+  actions <- renv_restore_cellar_accept(actions, lockfile, library)
+
   rest <- c("upgrade", "downgrade", "crossgrade")
 
   if (all(!rest %in% actions))
