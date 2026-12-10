@@ -670,6 +670,13 @@ renv_pak_restore_cache <- function(records, packages, prompt, project) {
 
 }
 
+# the packages pak installed, as opposed to those it found in the library and
+# left alone ('installed'), and the '<package>-deps' entry it reports for a
+# package project ('deps'). 'result' is the value returned by pak, if any
+renv_pak_installed <- function(result) {
+  result$package[!result$type %in% c("installed", "deps")]
+}
+
 # move the packages pak has just installed into the cache, as renv does
 # for the packages it installs itself. 'result' is the value returned by pak;
 # 'records' has the lockfile records pak was asked to install, if any
