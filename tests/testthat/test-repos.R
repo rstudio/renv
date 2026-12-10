@@ -82,6 +82,28 @@ test_that("renv_repos_baseurl keeps a repository's own 'bin' components", {
 
 })
 
+# https://github.com/rstudio/renv/issues/2583
+test_that("renv_repos_baseurl strips the suffixes of custom binary package types", {
+
+  repo <- "https://example.org/repo"
+
+  suffixes <- c(
+    "bin/linux/ubuntu-jammy/contrib/4.6",
+    "bin/linux/contrib/4.6",
+    "bin/macos/arm64/contrib/4.6",
+    "bin/windows/aarch64/contrib/4.6"
+  )
+
+  for (suffix in suffixes)
+    expect_equal(renv_repos_baseurl(file.path(repo, suffix)), repo)
+
+  # a repository root which itself looks like part of such a suffix is kept
+  binurl <- "https://packagemanager.posit.co/cran/latest/bin/linux/noble-x86_64/4.5"
+  url <- file.path(binurl, "bin/linux/ubuntu-noble/contrib/4.5")
+  expect_equal(renv_repos_baseurl(url), binurl)
+
+})
+
 test_that("repository names are always set", {
 
   skip_on_cran()
