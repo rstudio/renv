@@ -1,44 +1,5 @@
 # renv (development version)
 
-* Fixed an issue where `renv::restore()` installed a package again on every
-  call, and `renv::status()` reported it as out of sync, when the lockfile
-  recorded the package as coming from a repository and it was installed from
-  an archive in the package cellar whose `DESCRIPTION` file had no
-  `Repository` field. `renv::restore()` and `renv::status()` now accept the
-  version recorded in the lockfile, installed from the package cellar, for a
-  package recorded as coming from a repository. (#2596)
-
-* Fixed an issue where `renv::update(exclude = <...>)`, with pak integration
-  enabled (the `pak.enabled` configuration option), updated the excluded
-  packages when it was called without naming the packages to update.
-  Excluded packages are now left as they are, including when a package being
-  updated depends on them, unless the update requires a newer version of an
-  excluded package. (#2595)
-* Fixed an issue where `renv::restore()` and `renv::install()` reported a
-  failed download for a package recorded from r-universe when the
-  repositories no longer had its version. renv asked Posit Package Manager
-  and the repository's archive for the package, neither of which has
-  r-universe's builds, before retrieving it from the commit in its record.
-  Such a package is now retrieved from that commit directly, and is listed
-  among the packages to be compiled from source before installation
-  begins. (#2582)
-* Fixed an issue where a source package whose installation exceeded the
-  `install.timeout` limit could later remove the version of that package
-  which was installed before, when staged installs were disabled (the
-  `install.staged` configuration option). renv stopped waiting for the build
-  but left it running, and a build that failed afterwards removed the
-  package's directory, which by then held the previous version again. renv
-  now ends the build, and waits for it to finish, before putting the previous
-  version back. (#2581)
-* Fixed an issue where `renv::restore()` reported that the dependency tree
-  was repaired, and suggested calling `renv::snapshot()`, after installing
-  the version of a package recorded in the lockfile from the package cellar
-  when the lockfile recorded that package as coming from a repository. (#2584)
-* Fixed an issue where `renv::update(check = TRUE)`, with pak integration
-  enabled (the `pak.enabled` configuration option), installed the available
-  updates rather than only reporting them, and where `renv::install()` and
-  `renv::update()` did not update the lockfile when called with `lock = TRUE`.
-  (#2586)
 ## New features
 
 * `renv::install()` and `renv::restore()` now unpack and install binary
@@ -213,6 +174,14 @@
   the version of a package recorded in the lockfile from the package cellar,
   when the lockfile recorded that package as coming from a repository.
   (#2584)
+
+* Fixed an issue where `renv::restore()` installed a package again on every
+  call, and `renv::status()` reported it as out of sync, when the lockfile
+  recorded the package as coming from a repository and it was installed from
+  an archive in the package cellar whose `DESCRIPTION` file had no
+  `Repository` field. `renv::restore()` and `renv::status()` now accept the
+  version recorded in the lockfile, installed from the package cellar, for a
+  package recorded as coming from a repository. (#2596)
 
 * `renv::update()` now finds newer versions of packages that were installed
   from the package cellar, and chooses between the binary and source
