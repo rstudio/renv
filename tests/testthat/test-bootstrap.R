@@ -185,6 +185,8 @@ test_that("bootstrapping gives informative output when download fails", {
 
 test_that("bootstrapping gives informative output when install fails", {
 
+  skip_on_cran()
+
   local_mocked_bindings(
     renv_bootstrap_download_impl = function(url, destfile) {
       file.create(destfile)

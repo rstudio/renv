@@ -48,6 +48,8 @@ test_that("load() installs packages if needed", {
 
 test_that("load() reports on problems", {
 
+  skip_on_cran()
+
   renv_scope_libpaths()
   renv_tests_scope()
   renv_scope_envvars(RENV_CONFIG_STARTUP_QUIET = "FALSE")

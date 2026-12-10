@@ -91,6 +91,8 @@ test_that("we can decompress an archive with a tilde path", {
 
 test_that("tarballs using other compressions are recognized and handled", {
 
+  skip_if_tar_lacks(c("bzip2", "xz"))
+
   renv_scope_tempdir()
   for (letter in letters)
     writeLines(letter, con = letter)
@@ -153,6 +155,8 @@ test_that("corrupt tarballs are rejected with either tar", {
 })
 
 test_that("archive type is detected from contents, not just extension", {
+
+  skip_if_tar_lacks(c("bzip2", "xz"))
 
   renv_scope_tempdir()
   dir.create("pkg")

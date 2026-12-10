@@ -15,6 +15,8 @@ test_that("snapshot is idempotent", {
 
 test_that("snapshot failures are reported", {
 
+  skip_on_cran()
+
   # 'oatmeal' is linked into the library from the cache, so removing its
   # DESCRIPTION file breaks the cache entry; use a cache of our own, so
   # that later tests don't find the broken entry
@@ -29,6 +31,8 @@ test_that("snapshot failures are reported", {
 })
 
 test_that("broken symlinks are reported", {
+
+  skip_on_cran()
   skip_on_os("windows")
 
   renv_scope_envvars(RENV_PATHS_ROOT = renv_scope_tempfile())
@@ -224,6 +228,8 @@ test_that("snapshot ignores own package in golem projects", {
 
 test_that("snapshot warns about unsatisfied dependencies", {
 
+  skip_on_cran()
+
   renv_tests_scope("toast")
   init(settings = list(use.cache = FALSE))
 
@@ -237,6 +243,8 @@ test_that("snapshot warns about unsatisfied dependencies", {
 })
 
 test_that("snapshot warns about unsatisfied project DESCRIPTION constraints", {
+
+  skip_on_cran()
 
   renv_tests_scope("bread")
   init(settings = list(use.cache = FALSE))
@@ -693,6 +701,8 @@ test_that("a project using explicit snapshots is marked in sync appropriately", 
 
 test_that("snapshot() warns when required package is not installed", {
 
+  skip_on_cran()
+
   renv_tests_scope("breakfast")
   init()
 
@@ -753,6 +763,8 @@ test_that("snapshot always reports on R version changes", {
 })
 
 test_that("user can choose to install missing packages", {
+
+  skip_on_cran()
 
   # use a temporary cache to guarantee packages are fully installed
   # regardless of order other tests are run in
@@ -952,6 +964,8 @@ test_that("a package's hash can be re-generated from lockfile", {
 
 test_that("lockfiles are stable (v1)", {
 
+  skip_on_cran()
+
   renv_scope_options(renv.lockfile.version = 1L)
   renv_scope_envvars(RENV_PATHS_ROOT = tempfile())
 
@@ -963,6 +977,8 @@ test_that("lockfiles are stable (v1)", {
 })
 
 test_that("lockfiles are stable (v2)", {
+
+  skip_on_cran()
 
   renv_scope_options(renv.lockfile.version = 2L)
   renv_scope_envvars(RENV_PATHS_ROOT = tempfile())
