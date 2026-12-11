@@ -57,11 +57,11 @@ renv_lockfile_init_r_repos_locked <- function(project) {
     return(NULL)
 
   # a lockfile that cannot be read is no reason not to write a new one
-  lockfile <- catch(renv_lockfile_read(path))
-  if (inherits(lockfile, "error"))
+  repos <- catch(renv_lockfile_read(path)$R$Repositories)
+  if (inherits(repos, "error"))
     return(NULL)
 
-  lockfile$R$Repositories
+  repos
 
 }
 
