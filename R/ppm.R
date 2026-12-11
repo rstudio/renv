@@ -34,7 +34,7 @@ renv_ppm_normalize <- function(url) {
   sub("/bin/linux/[^/]+/[^/]+/?$", "", url)
 }
 
-# the source repository to use in place of a binary repository, where
+# the source repository to record in place of a binary repository, where
 # renv_ppm_transform() could turn it back into a binary repository; nothing
 # else would. r-universe serves Linux binaries from
 # '<host>/bin/linux/<platform>/<R version>', which is left as it is (#2605)
@@ -56,7 +56,7 @@ renv_ppm_source <- function(url) {
 renv_ppm_retarget <- function(repos) {
 
   repos <- convert(repos, "character")
-  srcurls <- renv_ppm_source(repos)
+  srcurls <- renv_ppm_normalize(repos)
   binurls <- renv_ppm_transform(srcurls)
 
   # on Linux, the source repository is of no use in place of a binary

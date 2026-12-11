@@ -728,7 +728,7 @@ test_that("bin/linux repository URLs in a lockfile are loaded for this platform"
 })
 
 # https://github.com/rstudio/renv/issues/2605
-test_that("bin/linux repository URLs outside of a repository and snapshot are kept", {
+test_that("bin/linux repository URLs that cannot be recreated are recorded, and used on Linux", {
   skip_on_cran()
   skip_on_os("windows")
 
@@ -744,19 +744,25 @@ test_that("bin/linux repository URLs outside of a repository and snapshot are ke
   lockfile <- snapshot(lockfile = NULL)
   expect_identical(convert(lockfile$R$Repositories, "character"), repos)
 
-  for (os in c("__linux__", "__macos__")) {
+  renv_scope_envvars(RENV_PPM_OS = "__linux__", RENV_PPM_PLATFORM = "noble")
 
-    renv_scope_envvars(RENV_PPM_OS = os, RENV_PPM_PLATFORM = "noble")
+  renv_scope_options(repos = NULL)
+  renv_load_r_repos(as.list(repos))
+  expect_equal(getOption("repos"), repos)
 
-    renv_scope_options(repos = NULL)
-    renv_load_r_repos(as.list(repos))
-    expect_equal(getOption("repos"), repos, info = os)
+  record <- list(Package = "skeleton", Version = "1.0.0", Repository = url)
+  actual <- renv_restore_normalize_impl(record)
+  expect_equal(unname(actual$Repository), url)
 
-    record <- list(Package = "skeleton", Version = "1.0.0", Repository = url)
-    actual <- renv_restore_normalize_impl(record)
-    expect_equal(unname(actual$Repository), url, info = os)
+  # its Linux binaries are of no use elsewhere
+  renv_scope_envvars(RENV_PPM_OS = "__macos__")
+  repos[["linux"]] <- "https://ropensci.r-universe.dev"
 
-  }
+  renv_load_r_repos(list(linux = url, CRAN = "https://cloud.r-project.org"))
+  expect_equal(getOption("repos"), repos)
+
+  actual <- renv_restore_normalize_impl(record)
+  expect_equal(unname(actual$Repository), repos[["linux"]])
 
 })
 
