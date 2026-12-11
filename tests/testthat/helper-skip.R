@@ -32,6 +32,18 @@ github_rate_limits <- function() {
 
 }
 
+# a test of what an external service provides says nothing about renv while
+# that service cannot be reached
+skip_if_unavailable <- function(url) {
+
+  destfile <- renv_scope_tempfile("renv-available-")
+  status <- catch(download(url, destfile = destfile, quiet = TRUE))
+
+  if (inherits(status, "error"))
+    skip(paste(url, "is not available:", conditionMessage(status)))
+
+}
+
 skip_if_no_bioconductor <- function() {
   skip_if_not_installed("BiocManager")
   skip_if_not(
