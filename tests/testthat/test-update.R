@@ -335,6 +335,86 @@ test_that("update() waits for binaries of the types a project names", {
 
 })
 
+# https://github.com/rstudio/renv/issues/2631
+test_that("update() says how to install the updates it holds back", {
+
+  skip_on_cran()
+  renv_tests_scope()
+  renv_scope_envvars(RENV_PATHS_CACHE = renv_scope_tempfile("renv-cache-"))
+  renv_scope_options(renv.index.enabled = FALSE)
+  init(bare = TRUE)
+
+  type <- if (renv_platform_windows()) "mac.binary.big-sur-arm64" else "win.binary"
+
+  descriptions <- list(
+    heredoc("
+      Package: pita
+      Version: 1.0.0
+      NeedsCompilation: yes
+    "),
+    heredoc("
+      Package: pita
+      Version: 2.0.0
+      NeedsCompilation: yes
+    "),
+    heredoc("
+      Package: dolma
+      Version: 1.0.0
+      Imports: pita
+      NeedsCompilation: no
+    "),
+    heredoc("
+      Package: dolma
+      Version: 2.0.0
+      Imports: pita (>= 2.0.0)
+      NeedsCompilation: no
+    ")
+  )
+
+  renv_tests_scope_repos_custom(descriptions)
+
+  install(c("pita@1.0.0", "dolma@1.0.0"))
+  settings$update.filter(type)
+
+  index <- heredoc("
+    Package: pita
+    Version: 1.0.0
+  ")
+
+  renv_tests_update_binary_index(type, index)
+
+  # the report ends with the code to run, which is run here as it is given
+  output <- local({
+    renv_scope_options(renv.verbose = TRUE, renv.caution.verbose = TRUE)
+    capture.output(update(check = TRUE))
+  })
+
+  pattern <- "^Use `(.*)` to install them anyway[.]$"
+  advice <- grep(pattern, output, value = TRUE)
+  expect_length(advice, 1L)
+
+  code <- sub(pattern, "\\1", advice)
+  eval(parse(text = code))
+  expect_equal(renv_package_version("pita"), "2.0.0")
+  expect_equal(renv_package_version("dolma"), "2.0.0")
+
+})
+
+test_that("the call that installs held-back updates names their sources", {
+
+  records <- list(
+    pita    = list(Package = "pita", Version = "2.0.0", Source = "Repository"),
+    Biobase = list(Package = "Biobase", Version = "2.70.0", Source = "Bioconductor")
+  )
+
+  code <- renv_update_binaries_install(records)
+  expect_identical(code, 'renv::install(c("pita", "bioc::Biobase"))')
+
+  code <- renv_update_binaries_install(records["pita"])
+  expect_identical(code, 'renv::install("pita")')
+
+})
+
 test_that("the 'binary' filter waits for the binaries that CRAN builds", {
 
   skip_on_cran()

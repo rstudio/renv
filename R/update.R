@@ -735,14 +735,31 @@ renv_update_binaries_report <- function(held, old, new) {
     sprintf(fmt, package, lhs, rhs, paste(reasons, collapse = ", "))
   })
 
+  code <- renv_update_binaries_install(new[names(held)])
+
   bulletin(
     "The following package(s) have updates that are waiting for binaries:",
     values,
     c(
       "These updates are held back by the 'update.filter' project setting.",
-      "Use `renv::install()` to install them anyway."
+      sprintf("Use `%s` to install them anyway.", code)
     )
   )
+
+}
+
+# the call that installs the latest versions of these packages. they have to
+# be named, as install() otherwise only installs what the project is missing,
+# and it only looks to Bioconductor for a package said to come from there
+renv_update_binaries_install <- function(records) {
+
+  remotes <- map_chr(records, function(record) {
+    source <- renv_record_source(record, normalize = TRUE)
+    prefix <- if (source == "bioconductor") "bioc::" else ""
+    paste0(prefix, record$Package)
+  })
+
+  sprintf("renv::install(%s)", stringify(unname(remotes)))
 
 }
 
