@@ -272,9 +272,14 @@ renv_pak_scope_library <- function(library, scope = parent.frame()) {
   paths <- list.files(library, full.names = TRUE)
   hidden <- paths[!file.exists(paths)]
   broken <- basename(hidden[renv_file_broken(hidden)])
-  callbacks <- lapply(broken, renv_graph_install_backup, installdir = library)
 
+  # registered first, so that the links already set aside are put back
+  # if setting one aside fails
+  callbacks <- list()
   defer(for (callback in callbacks) callback(), scope = scope)
+
+  for (package in broken)
+    callbacks[[package]] <- renv_graph_install_backup(library, package)
 
 }
 

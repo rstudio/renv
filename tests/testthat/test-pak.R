@@ -1898,6 +1898,33 @@ test_that("links to missing cache entries which pak doesn't replace are kept (#2
 
 })
 
+test_that("links set aside for pak are put back if one can't be set aside (#2607)", {
+
+  skip_on_windows()
+
+  library <- renv_scope_tempfile("renv-library-")
+  ensure_directory(library)
+
+  links <- file.path(library, c("aaa", "bbb"))
+  targets <- file.path(library, c("_aaa", "_bbb"))
+  file.symlink(targets, links)
+  expect_true(all(renv_file_broken(links)))
+
+  backup <- renv_graph_install_backup
+  local_mocked_bindings(
+    renv_graph_install_backup = function(installdir, pkg) {
+      if (pkg == "bbb")
+        stop("couldn't set aside 'bbb'")
+      backup(installdir, pkg)
+    }
+  )
+
+  expect_error(local(renv_pak_scope_library(library)), "bbb")
+  expect_equal(list.files(library, all.files = TRUE, no.. = TRUE), c("aaa", "bbb"))
+  expect_equal(Sys.readlink(links), targets)
+
+})
+
 # an installed copy of pak, as far as snapshot() and status() can tell
 renv_tests_pak_stub <- function(library = renv_libpaths_active()) {
 
