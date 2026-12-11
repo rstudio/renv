@@ -228,3 +228,40 @@ test_that("a default given as code is left to the option's description", {
   expect_identical(renv_roxygen_config_default(entry), "NULL")
 
 })
+
+# https://github.com/rstudio/renv/issues/2628
+test_that("a NULL value for a configuration option gives the default", {
+
+  local({
+    renv_scope_envvars(RENV_CONFIG_TEST = "NULL")
+    expect_silent(value <- renv_config_get("test", type = "numeric[1]", default = 42))
+    expect_identical(value, 42)
+    expect_null(renv_config_get("test", type = "numeric[1]"))
+    expect_identical(renv_config_get("test", type = "logical[1]", default = TRUE), TRUE)
+    expect_identical(renv_config_get("test", type = "character[*]", default = "*"), "*")
+    expect_identical(renv_config_get("test", type = "*", default = "auto"), "auto")
+  })
+
+  local({
+    renv_scope_options(renv.config.test = function() NULL)
+    expect_silent(
+      value <- renv_config_get(
+        name    = "test",
+        type    = "integer[1]",
+        default = 4L,
+        args    = list()
+      )
+    )
+    expect_identical(value, 4L)
+  })
+
+})
+
+# https://github.com/rstudio/renv/issues/2628
+test_that("the install timeout can be set to NULL in the environment", {
+
+  renv_scope_envvars(RENV_CONFIG_INSTALL_TIMEOUT = "NULL")
+  expect_silent(timeout <- renv_graph_install_timeout())
+  expect_identical(timeout, Inf)
+
+})
