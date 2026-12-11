@@ -28,22 +28,22 @@
   packages are also now installed correctly with R for Windows on ARM64.
   (#2418, #2423, #2424)
 
-* `renv::update()` can now wait for the new version of a package to become
-  available as a binary on other platforms. With the new `update.filter`
-  project setting set to `"binary"`, `renv::update()` reports, and does not
-  install, the updates that the project's repositories do not yet provide as
-  binaries for Windows and macOS. The setting also accepts binary package
-  types (for example, `c("win.binary", "mac.binary.big-sur-arm64")`), to wait
-  for those binaries instead. (#1188)
+* `renv::update()` can now wait for a new package version to become available
+  as a binary on other platforms. Set the new `update.filter` project setting
+  to `"binary"` to report, rather than install, updates for which the
+  project's repositories do not yet provide Windows and macOS binaries.
+  The setting also accepts binary package types (for example,
+  `c("win.binary", "mac.binary.big-sur-arm64")`) to wait for those binaries
+  instead. (#1188)
 
 * `renv::dependencies()` gains a `follow` argument. With `follow = TRUE`,
-  renv also scans the files that the scanned files read with `source()` or
-  import as modules with `box::use()`, and the files that those read in
-  turn. This is useful when scanning only some of a project's files; for
-  example, to find the packages needed to render a single document. (#2320)
+  renv also scans files referenced with `source()` or imported as modules
+  with `box::use()`, following those references recursively. This is useful
+  when scanning only some of a project's files; for example, to find the
+  packages needed to render a single document. (#2320)
 
 * The `requirements.txt` file that renv uses to record the Python packages
-  installed in a virtual environment can now be placed elsewhere, by setting
+  installed in a virtual environment can now be placed elsewhere by setting
   the `RENV_PATHS_PIP_REQUIREMENTS` environment variable. The existing
   `RENV_PATHS_CONDA_EXPORT` environment variable, which does the same for
   the `environment.yml` file of a Conda environment, now accepts the same
@@ -119,15 +119,14 @@
   at the versions recorded in the lockfile, and at their latest available
   versions only if that fails in turn. (#2452, #2578)
 
-* Fixed an issue where `renv::install()` did not install the packages
-  required by the packages it was asked to install (those in their `Depends`,
-  `Imports` and `LinkingTo`) when `dependencies` left any of those fields
-  out; for example, with `dependencies = "Config/Needs/website"`. (#2519)
+* Fixed an issue where `renv::install()` did not install required dependencies
+  (`Depends`, `Imports` and `LinkingTo`) when `dependencies` omitted any of
+  those fields; for example, with `dependencies = "Config/Needs/website"`.
+  (#2519)
 
-* Fixed an issue where `renv::install()` and `renv::restore()` could fail
-  when a package was upgraded to satisfy another package's version
-  requirement, and the newer version had dependencies that the older version
-  did not. (#2520)
+* Fixed an issue where `renv::install()` and `renv::restore()` could fail when
+  a package was upgraded to satisfy another package's version requirement
+  and the newer version had additional dependencies. (#2520)
 
 * Fixed an issue where a package could be installed before all of the
   dependencies of a package it depends on, when that package was linked from
@@ -141,10 +140,9 @@
   renv 1.2.0.
 
 * Fixed an issue where `renv::restore()` and `renv::install()` reported a
-  failed download for a package recorded from r-universe, when the
-  repositories no longer had its version, before retrieving it from the
-  commit in its record. Such a package is now retrieved from that commit
-  directly. (#2582)
+  failed download for a package recorded from r-universe when its recorded
+  version was no longer available from the repositories. renv now retrieves
+  the recorded commit directly. (#2582)
 
 * `renv::install()` now installs the dependencies of a package given as the
   URL of a package archive, and `renv::restore()` installs such a package
@@ -170,10 +168,10 @@
   there, and find packages that the cellar holds only as binaries. (#2513)
 
 * Fixed an issue where `renv::restore()` reported that the dependency tree
-  was repaired, and suggested calling `renv::snapshot()`, after installing
-  the version of a package recorded in the lockfile from the package cellar,
-  when the lockfile recorded that package as coming from a repository.
-  (#2584)
+  was repaired and suggested calling `renv::snapshot()` after installing a
+  package from the cellar, even though its version matched the lockfile.
+  This occurred when the lockfile recorded the package as coming from a
+  repository. (#2584)
 
 * Fixed an issue where `renv::restore()` installed a package again on every
   call, and `renv::status()` reported it as out of sync, when the lockfile
@@ -196,14 +194,13 @@
   waited for that timeout once for each package it looked up, and could
   appear to freeze. (#2450, #2455)
 
-* renv now downloads its database of the binary packages available from
-  Posit Public Package Manager at most once for each call to
-  `renv::restore()` or `renv::install()`, and stops trying for the rest of
-  the R session, with a warning, once its host cannot be reached.
-  Previously, on macOS and Windows, renv could download the database again
-  for each package whose requested version was not the current one, and on
-  networks where that request hangs until it times out, a restore could take
-  hours. (#2577)
+* renv now downloads its database of binaries available from Posit Public
+  Package Manager at most once per call to `renv::restore()` or
+  `renv::install()`. If the host cannot be reached, renv warns and stops
+  trying for the rest of the R session. Previously, on macOS and Windows,
+  renv could download the database again for each package whose requested
+  version was not current. On networks where requests hang until they time
+  out, a restore could take hours. (#2577)
 
 * `renv::restore()` and `renv::install()` now make fewer requests when
   looking up the dependencies of a package version that is no longer the
@@ -302,10 +299,10 @@ configuration option).
   requires a newer version of one of them. Previously, the excluded packages
   were updated. (#2595)
 
-* Fixed issues where `renv::update(check = TRUE)` installed the available
-  updates rather than only reporting them, and where `renv::install()` and
-  `renv::update()` did not update the lockfile when called with
-  `lock = TRUE`. (#2586)
+* Fixed an issue where `renv::update(check = TRUE)` installed available
+  updates rather than only reporting them. Also fixed an issue where
+  `renv::install()` and `renv::update()` did not update the lockfile when
+  called with `lock = TRUE`. (#2586)
 
 * Fixed an issue where `renv::restore()` could install the latest commit of
   a package from GitHub or GitLab rather than the commit recorded in the
@@ -337,9 +334,9 @@ configuration option).
   explaining why. (#2430)
 
 * `renv::dependencies()` now reports an unexpected error encountered while
-  scanning a file together with the other problems it finds, alongside the
-  name of that file, and following the `errors` argument. Previously, such
-  an error was emitted as a warning that did not name the file. (#2472)
+  scanning a file alongside the file name and other problems it finds,
+  respecting the `errors` argument. Previously, such an error was emitted as
+  a warning that did not name the file. (#2472)
 
 * `renv::dependencies()` is now more careful when looking for inline R code
   in R Markdown, Quarto and Sweave documents. Inline code is no longer
