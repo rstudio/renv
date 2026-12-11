@@ -265,6 +265,9 @@ renv_pak_init_impl <- function(stream, project = NULL) {
 # set such links aside while pak runs, as renv does when it installs a package
 # itself; the ones pak didn't replace are put back afterwards
 # https://github.com/rstudio/renv/issues/2607
+#
+# this can go once the oldest version of pak renv supports has a fix for
+# https://github.com/r-lib/pkgdepends/issues/493
 renv_pak_scope_library <- function(library, scope = parent.frame()) {
 
   # only the entries file.exists() can't see are in pak's way. on Windows,
