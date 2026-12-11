@@ -26,14 +26,7 @@ test_that("Rtools installations are discovered and matched to R", {
   # installation locations can be populated
   drive <- renv_scope_tempfile("renv-drive-")
   ensure_directory(file.path(drive, c("rtools45", "rtools46")))
-  renv_scope_envvars(
-    SYSTEMDRIVE   = drive,
-    RTOOLS45_HOME = NULL,
-    RTOOLS44_HOME = NULL,
-    RTOOLS43_HOME = NULL,
-    RTOOLS42_HOME = NULL,
-    RTOOLS40_HOME = NULL
-  )
+  renv_scope_envvars(SYSTEMDRIVE = drive)
 
   renv_scope_binding(
     envir       = asNamespace("renv"),
@@ -41,7 +34,7 @@ test_that("Rtools installations are discovered and matched to R", {
     replacement = function() NULL
   )
 
-  # both installations are found, even though only one has a dedicated entry
+  # every series in a default location is found
   specs <- renv_rtools_list()
   specs <- filter(specs, function(spec) startsWith(spec$root, drive))
   expect_setequal(map_chr(specs, `[[`, "version"), c("4.5", "4.6"))
@@ -54,9 +47,132 @@ test_that("Rtools installations are discovered and matched to R", {
   )
 
   # the newest compatible series is preferred
-  expect_equal(renv_rtools_find(rversion = "4.5.1")$version, "4.5")
-  expect_equal(renv_rtools_find(rversion = "4.6.0")$version, "4.6")
-  expect_null(renv_rtools_find(rversion = "4.2.1"))
+  expect_equal(renv_rtools_find(rversion = "4.5.1", arch = "x86_64")$version, "4.5")
+  expect_equal(renv_rtools_find(rversion = "4.6.0", arch = "x86_64")$version, "4.6")
+  expect_null(renv_rtools_find(rversion = "4.2.1", arch = "x86_64"))
+
+})
+
+test_that("the Rtools for Windows on ARM is discovered and matched to R", {
+
+  # the toolchain for Windows on ARM is installed beside the one for x86_64,
+  # in a directory of its own
+  drive <- renv_scope_tempfile("renv-drive-")
+  x86_64 <- file.path(drive, "rtools45")
+  aarch64 <- file.path(drive, "rtools45-aarch64")
+  ensure_directory(file.path(x86_64, "x86_64-w64-mingw32.static.posix"))
+  ensure_directory(file.path(aarch64, "aarch64-w64-mingw32.static.posix"))
+
+  renv_scope_envvars(SYSTEMDRIVE = drive)
+
+  renv_scope_binding(
+    envir       = asNamespace("renv"),
+    symbol      = "renv_rtools_registry",
+    replacement = function() NULL
+  )
+
+  specs <- renv_rtools_list()
+  specs <- filter(specs, function(spec) startsWith(spec$root, drive))
+  expect_setequal(map_chr(specs, `[[`, "root"), c(x86_64, aarch64))
+  expect_equal(unique(map_chr(specs, `[[`, "version")), "4.5")
+
+  # ignore any Rtools installations actually present on this machine
+  renv_scope_binding(
+    envir       = asNamespace("renv"),
+    symbol      = "renv_rtools_list",
+    replacement = function() specs
+  )
+
+  # each build of R uses only the toolchain made for it
+  expect_equal(renv_rtools_find(rversion = "4.5.1", arch = "aarch64")$root, aarch64)
+  expect_equal(renv_rtools_find(rversion = "4.5.1", arch = "x86_64")$root, x86_64)
+
+  specs <- filter(specs, function(spec) spec$root == x86_64)
+  expect_null(renv_rtools_find(rversion = "4.5.1", arch = "aarch64"))
+
+})
+
+test_that("Rtools is discovered from the installer's environment variables", {
+
+  # nothing is in the default locations
+  drive <- renv_scope_tempfile("renv-drive-")
+  ensure_directory(drive)
+
+  x86_64 <- file.path(drive, "tools", "rtools46")
+  aarch64 <- file.path(drive, "tools", "rtools45-aarch64")
+  ensure_directory(file.path(x86_64, "x86_64-w64-mingw32.static.posix"))
+  ensure_directory(file.path(aarch64, "aarch64-w64-mingw32.static.posix"))
+
+  renv_scope_envvars(
+    SYSTEMDRIVE           = drive,
+    RTOOLS46_HOME         = x86_64,
+    RTOOLS45_AARCH64_HOME = aarch64
+  )
+
+  renv_scope_binding(
+    envir       = asNamespace("renv"),
+    symbol      = "renv_rtools_registry",
+    replacement = function() NULL
+  )
+
+  specs <- renv_rtools_list()
+  specs <- filter(specs, function(spec) startsWith(spec$root, drive))
+  expect_setequal(map_chr(specs, `[[`, "root"), c(x86_64, aarch64))
+
+})
+
+test_that("the registry gives the version of an Rtools in a directory of another name", {
+
+  drive <- renv_scope_tempfile("renv-drive-")
+  root <- file.path(drive, "toolchain")
+  ensure_directory(root)
+
+  renv_scope_envvars(SYSTEMDRIVE = drive)
+
+  renv_scope_binding(
+    envir       = asNamespace("renv"),
+    symbol      = "renv_rtools_registry",
+    replacement = function() list(root = root, version = "4.5.6768")
+  )
+
+  expect_equal(renv_rtools_version(root), "4.5.6768")
+  expect_null(renv_rtools_version(file.path(drive, "elsewhere")))
+
+  specs <- renv_rtools_list()
+  specs <- filter(specs, function(spec) startsWith(spec$root, drive))
+  expect_equal(map_chr(specs, `[[`, "root"), root)
+  expect_true(renv_rtools_compatible(specs[[1L]], rversion = "4.5.1"))
+
+})
+
+test_that("an Rtools of unknown version can still be put on the PATH", {
+
+  root <- renv_scope_tempfile("renv-toolchain-")
+  ensure_directory(file.path(root, "usr/bin"))
+
+  renv_scope_binding(
+    envir       = asNamespace("renv"),
+    symbol      = "renv_rtools_registry",
+    replacement = function() NULL
+  )
+
+  expect_null(renv_rtools_version(root))
+
+  vars <- renv_rtools_envvars(root)
+  bin <- normalizePath(file.path(root, "usr/bin"), mustWork = FALSE)
+  expect_true(startsWith(vars$PATH, bin))
+
+})
+
+test_that("the Rtools installed on a Windows CI runner is found", {
+
+  skip_on_cran()
+  skip_if(!renv_platform_windows())
+  skip_if_local()
+
+  spec <- renv_rtools_find()
+  expect_false(is.null(spec))
+  expect_true(file.exists(file.path(spec$root, "usr/bin/make.exe")))
 
 })
 

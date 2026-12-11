@@ -3,16 +3,30 @@ renv_rtools_list <- function() {
 
   drive <- Sys.getenv("SYSTEMDRIVE", unset = "C:")
 
+  # the installer for each series records where it was installed in a
+  # variable of its own (e.g. RTOOLS45_HOME), and the toolchain for Windows
+  # on ARM is a separate installation (RTOOLS45_AARCH64_HOME), by default
+  # in a directory of its own (e.g. C:/rtools45-aarch64)
+  envvars <- Sys.getenv()
+  homes <- grep(
+    "^RTOOLS\\d\\d(?:_AARCH64)?_HOME$",
+    names(envvars),
+    perl = TRUE,
+    ignore.case = TRUE
+  )
+
+  defaults <- list.files(
+    paste0(drive, "/"),
+    pattern = "^rtools\\d\\d(?:-aarch64)?$",
+    ignore.case = TRUE
+  )
+
   roots <- c(
 
-    renv_rtools_registry(),
+    renv_rtools_registry()$root,
 
-    Sys.getenv("RTOOLS45_HOME", unset = file.path(drive, "rtools45")),
-    Sys.getenv("RTOOLS44_HOME", unset = file.path(drive, "rtools44")),
-    Sys.getenv("RTOOLS43_HOME", unset = file.path(drive, "rtools43")),
-    Sys.getenv("RTOOLS42_HOME", unset = file.path(drive, "rtools42")),
-    Sys.getenv("RTOOLS40_HOME", unset = file.path(drive, "rtools40")),
-    file.path(drive, list.files(paste0(drive, "/"), pattern = "^rtools\\d\\d$")),
+    as.character(envvars[homes]),
+    file.path(drive, defaults),
     file.path(drive, "Rtools"),
     list.files(file.path(drive, "RBuildTools"), full.names = TRUE),
 
@@ -26,9 +40,15 @@ renv_rtools_list <- function() {
 
 }
 
-renv_rtools_find <- function(rversion = getRversion()) {
+renv_rtools_find <- function(rversion = getRversion(), arch = R.version$arch) {
 
-  specs <- filter(renv_rtools_list(), renv_rtools_compatible, rversion = rversion)
+  # R for Windows on ARM builds packages with a toolchain of its own, which
+  # is of no use to other builds of R; nor can it use theirs
+  specs <- renv_rtools_list()
+  aarch64 <- map_lgl(specs, function(spec) spec$arch == "aarch64")
+  specs <- specs[aarch64 == (arch == "aarch64")]
+
+  specs <- filter(specs, renv_rtools_compatible, rversion = rversion)
   if (empty(specs))
     return(NULL)
 
@@ -43,8 +63,21 @@ renv_rtools_read <- function(root) {
 
   list(
     root    = root,
-    version = renv_rtools_version(root)
+    version = renv_rtools_version(root),
+    arch    = renv_rtools_arch(root)
   )
+
+}
+
+# the architecture an Rtools installation builds for; each installation
+# holds its compilers and libraries in a directory named for their target
+renv_rtools_arch <- function(root) {
+
+  target <- file.path(root, "aarch64-w64-mingw32.static.posix")
+  if (file.exists(target))
+    "aarch64"
+  else
+    "x86_64"
 
 }
 
@@ -53,8 +86,8 @@ renv_rtools_version <- function(root) {
   name <- basename(root)
 
   # check for 'rtools<xyz>' folder
-  # e.g. C:/rtools42
-  pattern <- "^rtools(\\d)(\\d)$"
+  # e.g. C:/rtools42, or C:/rtools45-aarch64 for Windows on ARM
+  pattern <- "^rtools(\\d)(\\d)(?:-aarch64)?$"
   if (grepl(pattern, name, perl = TRUE, ignore.case = TRUE))
     return(gsub(pattern, "\\1.\\2", name, perl = TRUE, ignore.case = TRUE))
 
@@ -66,12 +99,20 @@ renv_rtools_version <- function(root) {
 
   # detect older Rtools installations
   path <- file.path(root, "VERSION.txt")
-  if (!file.exists(path))
-    return(NULL)
+  if (file.exists(path)) {
+    contents <- readLines(path, warn = FALSE)
+    version <- gsub("[^[:digit:].]", "", contents)
+    return(numeric_version(version))
+  }
 
-  contents <- readLines(path, warn = FALSE)
-  version <- gsub("[^[:digit:].]", "", contents)
-  numeric_version(version)
+  # an installation in a directory of some other name says nothing about
+  # its version, but the registry records the version of the installation
+  # made most recently
+  registry <- renv_rtools_registry()
+  if (!is.null(registry) && renv_path_same(registry$root, root))
+    return(registry$version)
+
+  NULL
 
 }
 
@@ -119,14 +160,21 @@ renv_rtools_registry <- function() {
   )
 
   path <- status$InstallPath %||% ""
-  if (file.exists(path))
-    return(renv_path_normalize(path))
+  if (!file.exists(path))
+    return(NULL)
+
+  list(
+    root    = renv_path_normalize(path),
+    version = status[["Current Version"]]
+  )
 
 }
 
 renv_rtools_envvars <- function(root) {
 
-  version <- renv_rtools_version(root)
+  # an installation named via RENV_PATHS_RTOOLS needn't reveal its version;
+  # it was chosen for this version of R, so treat it as the series R needs
+  version <- renv_rtools_version(root) %||% renv_rtools_required()
 
   if (version < "4.0")
     renv_rtools_envvars_default(root)
