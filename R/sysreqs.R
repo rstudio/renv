@@ -236,7 +236,7 @@ renv_sysreqs_report <- function(sysdeps, distro, collapse) {
 
   # include pre-install commands as well, if any
   preinstall <- unique(unlist(map(sysdeps, `[[`, "pre_install")))
-  preinstall <- renv_sysreqs_sudo(preinstall)
+  preinstall <- renv_sysreqs_sudo_shell(preinstall)
   if (length(preinstall)) {
     if (interactive()) {
       preamble <- "System pre-requisites can be installed with:"
@@ -265,23 +265,41 @@ renv_sysreqs_root <- function() {
 }
 
 # Prefix commands with 'sudo', unless we're already running as root (as in
-# many containers, where 'sudo' is often not installed). Commands which chain
-# or redirect are wrapped, so the whole command is elevated rather than just
-# its first part.
+# many containers, where 'sudo' is often not installed). This is for commands
+# renv puts together itself, which run a single program; the snippets from the
+# system requirements database go through renv_sysreqs_sudo_shell() instead.
 renv_sysreqs_sudo <- function(commands) {
 
   if (empty(commands) || renv_sysreqs_root())
     return(commands)
 
+  paste("sudo", commands)
+
+}
+
+# As renv_sysreqs_sudo(), but for the shell snippets in the system requirements
+# database. Snippets which chain or redirect are wrapped, so the whole snippet
+# is elevated rather than just its first part.
+renv_sysreqs_sudo_shell <- function(commands) {
+
+  if (empty(commands) || renv_sysreqs_root())
+    return(commands)
+
+  # rustup installs into the home directory of the user running it, so with
+  # 'sudo' it would install Rust for root rather than for the user building
+  # packages; the test of the database's pre-install commands lists the rest
+  user <- grepl("https://sh.rustup.rs", commands, fixed = TRUE)
+
   # these commands are for a POSIX shell, even when they're reported on
   # Windows (e.g. for another distro), where shQuote() quotes for cmd.exe
-  compound <- grepl("[|&;<>]", commands)
+  compound <- !user & grepl("[|&;<>]", commands)
   if (any(compound)) {
     quoted <- map_chr(commands[compound], shQuote, type = "sh")
     commands[compound] <- paste("sh -c", quoted)
   }
 
-  paste("sudo", commands)
+  commands[!user] <- paste("sudo", commands[!user])
+  commands
 
 }
 

@@ -525,7 +525,9 @@ configuration option).
   package install command with `sudo`, unless R is running as root, in which
   case neither is. Previously, only the install command was prefixed. The
   same applies to the install command suggested when system packages are
-  missing. (#2124)
+  missing. The command that installs Rust with rustup is still printed
+  without `sudo`, as rustup installs Rust for the user who runs it.
+  (#2124, #2632)
 
 * Fixed issues where R failed to start with "evaluation nested too deeply"
   when the renv autoloader was disabled: for a project in the user's home
