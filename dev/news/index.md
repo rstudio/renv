@@ -811,6 +811,12 @@ configuration option).
   options default to `NULL`.
   ([\#2630](https://github.com/rstudio/renv/issues/2630))
 
+- Setting a configuration option to `NULL` through its environment
+  variable (for example, `RENV_CONFIG_DEPENDENCIES_LIMIT=NULL`) now
+  leaves the option at its default, as setting the R option to `NULL`
+  does. Previously, renv used an empty value and warned that it was
+  invalid. ([\#2628](https://github.com/rstudio/renv/issues/2628))
+
 ## renv 1.3.1
 
 CRAN release: 2026-10-06
