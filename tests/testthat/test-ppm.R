@@ -857,8 +857,8 @@ test_that("a package from an r-universe is installed as a binary on Linux", {
   skip_if_not(renv_platform_linux(), "Linux binaries are only used on Linux")
   skip_if(is.null(renv_ppm_platform()), "unknown Linux distribution")
 
-  # the sources, which have had the same address since r-universe began, say
-  # whether the universe is there; only its Linux binaries are under test
+  # ask for the universe's sources to learn whether it can be reached, so
+  # that a change in where it keeps its Linux binaries fails, not skips
   universe <- c(RSTUDIO = "https://rstudio.r-universe.dev")
   skip_if_unavailable(file.path(universe, "src/contrib/PACKAGES"))
 
