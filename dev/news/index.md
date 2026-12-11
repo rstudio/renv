@@ -420,6 +420,16 @@
   not removed. ([\#2636](https://github.com/rstudio/renv/issues/2636))
 
 - Fixed an issue where
+  [`renv::load()`](https://rstudio.github.io/renv/dev/reference/load.md)
+  and
+  [`renv::status()`](https://rstudio.github.io/renv/dev/reference/status.md)
+  failed with “invalid version specification” when the R version
+  recorded in the lockfile was not a version number; for example, after
+  setting the `r.version` project setting to `"devel"`. The R version
+  check is now skipped for such lockfiles.
+  ([\#2629](https://github.com/rstudio/renv/issues/2629))
+
+- Fixed an issue where
   [`renv::install()`](https://rstudio.github.io/renv/dev/reference/install.md)
   and
   [`renv::restore()`](https://rstudio.github.io/renv/dev/reference/restore.md)
