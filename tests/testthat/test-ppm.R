@@ -973,6 +973,25 @@ test_that("bin/linux repository URLs that cannot be recreated are written back o
   lockfile <- snapshot(project = project, lockfile = NULL)
   expect_identical(convert(lockfile$R$Repositories, "character"), changed)
 
+  # a repository the session no longer uses isn't asked which binaries it has
+  requests <- 0L
+  renv_scope_binding(
+    envir       = asNamespace("renv"),
+    symbol      = "renv_ppm_status",
+    replacement = function(base) {
+      requests <<- requests + 1L
+      simpleError("no response")
+    }
+  )
+
+  renv_scope_envvars(RENV_PPM_OS = "__linux__")
+  options(repos = c(CRAN = "https://old.example.org/cran/latest"))
+  snapshot()
+
+  options(repos = c(CRAN = "https://new.example.org/cran/latest"))
+  snapshot()
+  expect_equal(requests, 0L)
+
 })
 
 test_that("binary repository URLs are kept on Linux when no other can be found", {

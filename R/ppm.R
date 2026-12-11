@@ -90,8 +90,13 @@ renv_ppm_retarget <- function(repos) {
 # of a binary repository doesn't say which binary repository that was (#2627)
 renv_ppm_unretarget <- function(repos, locked) {
 
+  # on Linux, a repository is only replaced by one that renv_ppm_source()
+  # gives the same source repository for, and working out which one can mean
+  # asking the repository's host
+  if (identical(renv_ppm_os(), "__linux__"))
+    return(repos)
+
   locked <- convert(locked, "character")
-  locked <- locked[names(locked) %in% names(repos)]
   retargeted <- renv_ppm_retarget(locked)
 
   index <- match(names(repos), names(locked))
