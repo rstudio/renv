@@ -1706,6 +1706,225 @@ test_that("a rebuilt package replaces its cache entry with pak (#1846)", {
 
 })
 
+test_that("install() replaces a link to a missing cache entry with pak (#2607)", {
+
+  skip_on_cran()
+  skip_on_windows()
+  skip_if_not_installed("pak")
+  pak <- renv_namespace_load("pak")
+
+  tempcache <- renv_scope_tempfile("renv-tempcache-")
+  ensure_directory(tempcache)
+  renv_scope_envvars(RENV_PATHS_CACHE = tempcache)
+
+  renv_scope_options(renv.config.pak.enabled = TRUE)
+  renv_tests_scope()
+  init()
+
+  # 'toast' depends on 'bread'
+  quietly(install("toast"))
+  bread <- file.path(renv_paths_library(), "bread")
+  unlink(renv_cache_list(packages = "bread"), recursive = TRUE)
+  expect_true(renv_file_broken(bread))
+
+  # asked for by name
+  quietly(install("bread"))
+  expect_true(renv_package_installed("bread"))
+  expect_equal(renv_file_type(bread), "symlink")
+
+  # as the dependency of the package asked for
+  unlink(renv_cache_list(packages = "bread"), recursive = TRUE)
+  expect_true(renv_file_broken(bread))
+  quietly(install("toast"))
+  expect_true(renv_package_installed("bread"))
+
+})
+
+test_that("restore() replaces a link to a missing cache entry with pak (#2607)", {
+
+  skip_on_cran()
+  skip_on_windows()
+  skip_if_not_installed("pak")
+  pak <- renv_namespace_load("pak")
+
+  tempcache <- renv_scope_tempfile("renv-tempcache-")
+  ensure_directory(tempcache)
+  renv_scope_envvars(RENV_PATHS_CACHE = tempcache)
+
+  renv_scope_options(renv.config.pak.enabled = TRUE)
+  renv_tests_scope("toast")
+  init()
+
+  # the cache has gone away, and every package in the library with it
+  library <- renv_paths_library()
+  packages <- file.path(library, c("bread", "toast"))
+  unlink(renv_cache_list(), recursive = TRUE)
+  expect_true(all(renv_file_broken(packages)))
+
+  quietly(restore())
+  expect_true(renv_package_installed("bread"))
+  expect_true(renv_package_installed("toast"))
+
+})
+
+test_that("repair() replaces a link to a missing cache entry with pak (#2607)", {
+
+  skip_on_cran()
+  skip_on_windows()
+  skip_if_not_installed("pak")
+  pak <- renv_namespace_load("pak")
+
+  tempcache <- renv_scope_tempfile("renv-tempcache-")
+  ensure_directory(tempcache)
+  renv_scope_envvars(RENV_PATHS_CACHE = tempcache)
+
+  renv_scope_options(renv.config.pak.enabled = TRUE)
+  renv_tests_scope("toast")
+  init()
+
+  unlink(renv_cache_list(packages = "bread"), recursive = TRUE)
+  expect_false(renv_package_installed("bread"))
+
+  quietly(repair())
+  expect_true(renv_package_installed("bread"))
+
+})
+
+test_that("update() replaces a link to a missing cache entry with pak (#2607)", {
+
+  skip_on_cran()
+  skip_on_windows()
+  skip_if_not_installed("pak")
+  pak <- renv_namespace_load("pak")
+
+  tempcache <- renv_scope_tempfile("renv-tempcache-")
+  ensure_directory(tempcache)
+  renv_scope_envvars(RENV_PATHS_CACHE = tempcache)
+
+  renv_scope_options(renv.config.pak.enabled = TRUE)
+  renv_tests_scope("toast")
+  init()
+
+  # 'toast' is installed, and needs 'bread'
+  unlink(renv_cache_list(packages = "bread"), recursive = TRUE)
+  expect_false(renv_package_installed("bread"))
+
+  quietly(update())
+  expect_true(renv_package_installed("bread"))
+
+})
+
+test_that("install() replaces a link to a missing cache entry in a package project with pak (#2607)", {
+
+  skip_on_cran()
+  skip_on_windows()
+  skip_if_not_installed("pak")
+  pak <- renv_namespace_load("pak")
+
+  tempcache <- renv_scope_tempfile("renv-tempcache-")
+  ensure_directory(tempcache)
+  renv_scope_envvars(RENV_PATHS_CACHE = tempcache)
+
+  renv_scope_options(renv.config.pak.enabled = TRUE)
+  project <- renv_tests_scope()
+
+  # 'toast' depends on 'bread'
+  desc <- heredoc('
+    Type: Package
+    Package: example
+    Version: 1.0.0
+    Imports: toast
+  ')
+
+  writeLines(desc, con = file.path(project, "DESCRIPTION"))
+  init()
+
+  quietly(install())
+  bread <- file.path(renv_paths_library(), "bread")
+  expect_equal(renv_file_type(bread), "symlink")
+
+  unlink(renv_cache_list(packages = "bread"), recursive = TRUE)
+  expect_true(renv_file_broken(bread))
+
+  quietly(install())
+  expect_true(renv_package_installed("bread"))
+
+})
+
+test_that("links to missing cache entries which pak doesn't replace are kept (#2607)", {
+
+  skip_on_cran()
+  skip_on_windows()
+  skip_if_not_installed("pak")
+  pak <- renv_namespace_load("pak")
+
+  tempcache <- renv_scope_tempfile("renv-tempcache-")
+  ensure_directory(tempcache)
+  renv_scope_envvars(RENV_PATHS_CACHE = tempcache)
+
+  renv_scope_options(renv.config.pak.enabled = TRUE)
+  renv_tests_scope(c("bread", "oatmeal"))
+  init()
+
+  library <- renv_paths_library()
+  packages <- file.path(library, c("bread", "oatmeal"))
+  targets <- Sys.readlink(packages)
+  unlink(renv_cache_list(), recursive = TRUE)
+  expect_true(all(renv_file_broken(packages)))
+
+  # pak fails before it installs anything
+  local({
+
+    local_mocked_bindings(
+      .package = "pak",
+      pkg_install = function(...) stop("pak failed")
+    )
+
+    expect_error(quietly(install("bread")), "pak failed")
+
+  })
+
+  expect_equal(Sys.readlink(packages), targets)
+  backups <- list.files(library, pattern = "^[.]renv-backup-", all.files = TRUE)
+  expect_length(backups, 0L)
+
+  # pak installs 'bread', and has no reason to install 'oatmeal'
+  quietly(install("bread"))
+  expect_true(renv_package_installed("bread"))
+  expect_equal(Sys.readlink(packages[[2L]]), targets[[2L]])
+
+  backups <- list.files(library, pattern = "^[.]renv-backup-", all.files = TRUE)
+  expect_length(backups, 0L)
+
+})
+
+test_that("links set aside for pak are put back if one can't be set aside (#2607)", {
+
+  skip_on_windows()
+
+  library <- renv_scope_tempfile("renv-library-")
+  ensure_directory(library)
+
+  links <- file.path(library, c("aaa", "bbb"))
+  targets <- file.path(library, c("_aaa", "_bbb"))
+  file.symlink(targets, links)
+  expect_true(all(renv_file_broken(links)))
+
+  backup <- renv_graph_install_backup
+  local_mocked_bindings(
+    renv_graph_install_backup = function(installdir, pkg) {
+      if (pkg == "bbb")
+        stop("couldn't set aside 'bbb'")
+      backup(installdir, pkg)
+    }
+  )
+
+  expect_error(local(renv_pak_scope_library(library)), "bbb")
+  expect_equal(list.files(library, all.files = TRUE, no.. = TRUE), c("aaa", "bbb"))
+  expect_equal(Sys.readlink(links), targets)
+
+})
+
 # an installed copy of pak, as far as snapshot() and status() can tell
 renv_tests_pak_stub <- function(library = renv_libpaths_active()) {
 

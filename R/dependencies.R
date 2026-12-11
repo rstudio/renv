@@ -691,6 +691,11 @@ renv_dependencies_discover_cached <- function(path, callback) {
   if (!is.null(state))
     renv_scope_binding(state, "references", references)
 
+  # record the file being scanned, so that a problem found in any part of
+  # it, and not only in a piece of R code parsed from it, names the file
+  if (!is.null(state))
+    renv_scope_binding(state, "path", path)
+
   dependencies <- callback(path)
 
   # move the newly-recorded problems out of the state and into the cached
@@ -1426,11 +1431,6 @@ renv_dependencies_discover_r <- function(path  = NULL,
 
   # resolve dev
   dev <- dev %||% path == the$paths$r_profile_user
-
-  # update current path
-  state <- renv_dependencies_state()
-  if (!is.null(state))
-    renv_scope_binding(state, "path", path)
 
   envir <- envir %||% new.env(parent = emptyenv())
   dispatch <- renv_dependencies_discover_r_dispatch()
@@ -2602,7 +2602,8 @@ renv_dependencies_error_push <- function(path = NULL, error = NULL) {
   if (is.null(state))
     return()
 
-  path <- path %||% state$path
+  # renv_dependencies_report() groups problems by file
+  path <- path %||% state$path %||% "<unknown>"
   problem <- list(file = path, error = error)
   state$problems$push(problem)
 

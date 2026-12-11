@@ -414,8 +414,14 @@ renv_graph_description_repository <- function(record, cache = FALSE) {
     )
   )
 
-  if (!inherits(entry, "error"))
+  if (!inherits(entry, "error")) {
+
+    if (is.null(version))
+      entry <- renv_graph_description_repository_latest(entry, repos)
+
     return(as.list(entry))
+
+  }
 
   # ask the cellar for the requested version. the lookup of the latest
   # version, below, only knows the newest source archive in the cellar.
@@ -504,6 +510,62 @@ renv_graph_description_repository <- function(record, cache = FALSE) {
     repos  = repos,
     cache  = cache
   )
+
+}
+
+# 'entry' describes the latest version of a package, for a request without a
+# version. renv_graph_url_repository() chooses what is downloaded for such a
+# request, and can choose a binary older than the source described here: when
+# only binaries are wanted, or when the source cannot be built. the version
+# described is still the one downloaded when there is a binary of it. when
+# there is none, the binary that will be downloaded is described instead; it
+# need not depend on the same packages
+# https://github.com/rstudio/renv/issues/2608
+renv_graph_description_repository_latest <- function(entry, repos) {
+
+  package <- entry$Package
+
+  latest <- catch(
+    renv_available_packages_latest_repos(
+      package = package,
+      type    = the$install_pkg_type,
+      repos   = repos
+    )
+  )
+
+  if (inherits(latest, "error") || is.null(latest))
+    return(entry)
+
+  if (identical(latest$Version, entry$Version))
+    return(entry)
+
+  type <- attr(latest, "type", exact = TRUE)
+
+  described <- catch(
+    renv_available_packages_entry(
+      package = package,
+      type    = type,
+      repos   = repos,
+      filter  = entry$Version
+    )
+  )
+
+  if (!inherits(described, "error"))
+    return(entry)
+
+  selected <- catch(
+    renv_available_packages_entry(
+      package = package,
+      type    = type,
+      repos   = repos,
+      filter  = latest$Version
+    )
+  )
+
+  if (inherits(selected, "error"))
+    return(entry)
+
+  selected
 
 }
 
@@ -1894,6 +1956,11 @@ renv_graph_scope_setup <- function(scope = parent.frame()) {
 
   renv_scope_options(repos = repos, HTTPUserAgent = agent, scope = scope)
 
+  # whether a package is built from source, or an older binary of it is
+  # installed, depends on whether there is a toolchain. on Windows, have
+  # resolution see the one that the installation will use
+  renv_scope_rtools(scope = scope)
+
 }
 
 
@@ -1920,7 +1987,6 @@ renv_graph_install <- function(descriptions) {
   # prepare install environment (inherited by subprocesses)
   rlibs <- paste(renv_libpaths_all(), collapse = .Platform$path.sep)
   renv_scope_envvars(R_LIBS = rlibs, R_LIBS_USER = "NULL", R_LIBS_SITE = "NULL")
-  renv_scope_rtools()
 
   tar <- Sys.getenv("R_INSTALL_TAR", unset = renv_tar_exe(default = "internal"))
   renv_scope_envvars(R_INSTALL_TAR = tar)
