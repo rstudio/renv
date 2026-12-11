@@ -272,7 +272,12 @@ the box search path (the <code>R_BOX_PATH</code> environment variable, or the
 then in the project root; a module whose name starts with <code>./</code> or <code>../</code> is
 only looked for relative to the file that imports it. A file that can't be
 found is reported as a problem; see <strong>Errors</strong> below.</p>
-<p>A file found this way is scanned even if it would otherwise be ignored.</p>
+<p>A file found this way is scanned even if a <code>.renvignore</code> file would
+otherwise exclude it. The exception is a file in one of the directories
+that renv never scans (<code>packrat</code>, <code>renv</code>, <code>revdep</code> and <code>vendor</code>), such as
+the <code>renv/activate.R</code> script that a project's <code>.Rprofile</code> reads: those
+files aren't your project's code, and the packages they use aren't
+dependencies of your project.</p>
     </div>
     <div class="section level2">
     <h2 id="errors">Errors<a class="anchor" aria-label="anchor" href="#errors"></a></h2>

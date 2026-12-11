@@ -225,7 +225,12 @@ whose name starts with `./` or `../` is only looked for relative to the
 file that imports it. A file that can't be found is reported as a
 problem; see **Errors** below.
 
-A file found this way is scanned even if it would otherwise be ignored.
+A file found this way is scanned even if a `.renvignore` file would
+otherwise exclude it. The exception is a file in one of the directories
+that renv never scans (`packrat`, `renv`, `revdep` and `vendor`), such
+as the `renv/activate.R` script that a project's `.Rprofile` reads:
+those files aren't your project's code, and the packages they use aren't
+dependencies of your project.
 
 ## Errors
 
