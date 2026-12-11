@@ -101,6 +101,26 @@ test_that("restore(clean = TRUE) uses the project library once the user activate
 
 })
 
+test_that("restore(clean = TRUE) leaves recommended packages in the system library", {
+
+  renv_tests_scope()
+
+  system <- renv_libpaths_system()
+  skip_if_not(renv_package_installed("MASS", lib.loc = system))
+
+  removable <- renv_restore_removable("MASS", system, system)
+  expect_equal(removable, character())
+
+  # in any other library, a recommended package is removed like any other
+  other <- renv_scope_tempfile("renv-library-")
+  ensure_directory(file.path(other, "MASS"))
+  file.copy(file.path(system, "MASS/DESCRIPTION"), file.path(other, "MASS"))
+
+  removable <- renv_restore_removable("MASS", c(other, system), other)
+  expect_equal(removable, "MASS")
+
+})
+
 test_that("renv.records can be used to override records during restore", {
 
   renv_tests_scope("bread")

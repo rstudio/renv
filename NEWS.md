@@ -278,7 +278,9 @@
   that library, and removed packages of the same name from the project
   library instead. `renv::restore()` also now restores into the project
   library when you choose, at its prompt, to activate a project that is not
-  loaded; it used to keep using the library paths of the session. (#2636)
+  loaded; it used to keep using the library paths of the session. When the
+  library restored into is R's system library, the recommended packages
+  installed there are not removed. (#2636)
 
 ## pak integration
 

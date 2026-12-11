@@ -215,11 +215,8 @@ restore <- function(project = NULL,
   diff <- renv_vector_diff(diff, if (!clean) "remove")
 
   # only remove packages from the target library
-  ispkg <- map_lgl(names(diff), function(package) {
-    path <- find.package(package, lib.loc = libpaths, quiet = TRUE)
-    identical(dirname(path), library)
-  })
-  diff <- diff[!(diff == "remove" & !ispkg)]
+  removable <- renv_restore_removable(names(diff), libpaths, library)
+  diff <- diff[!(diff == "remove" & !names(diff) %in% removable)]
 
   # don't take any actions with ignored packages
   ignored <- renv_project_ignored_packages(project = project)
@@ -654,6 +651,27 @@ renv_restore_report_actions <- function(actions, current, lockfile) {
 }
 
 # nocov end
+
+# the packages, of those given, that restore(clean = TRUE) may remove: the
+# ones installed in the library being restored into
+renv_restore_removable <- function(packages, libpaths, library) {
+
+  installed <- map_lgl(packages, function(package) {
+    path <- find.package(package, lib.loc = libpaths, quiet = TRUE)
+    identical(dirname(path), library)
+  })
+  packages <- packages[installed]
+
+  # in a project that isn't loaded, the library being restored into can be
+  # R's system library. lockfiles rarely record the recommended packages
+  # installed there, so removing them would leave R without them (#2636)
+  if (!renv_file_same(library, renv_libpaths_system()))
+    return(packages)
+
+  db <- installed_packages(lib.loc = library, priority = "NA")
+  intersect(packages, db$Package)
+
+}
 
 renv_restore_remove <- function(library, package, lockfile) {
   records <- renv_lockfile_records(lockfile)
