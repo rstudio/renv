@@ -87,15 +87,8 @@ renv_roxygen_config_section <- function() {
 
     # extract fields
     name <- entry$name
-    type <- entry$type
-    default <- entry$default
+    default <- renv_roxygen_config_default(entry)
     description <- entry$description
-
-    # deparse default value
-    default <- case(
-      identical(default, list()) ~ "NULL",
-      TRUE                       ~ deparse(default)
-    )
 
     # generate table row
     fmt <- "\\subsection{renv.config.%s}{%s Defaults to \\code{%s}.}"
@@ -111,5 +104,22 @@ renv_roxygen_config_section <- function() {
     items,
     ""
   )
+
+}
+
+renv_roxygen_config_default <- function(entry) {
+
+  # an entry whose default is computed when the option is read has
+  # no 'default' field; its 'code' is what the accessor uses instead
+  # (see renv_zzz_bootstrap_config())
+  code <- entry$code
+  if (length(code))
+    return(trimws(code))
+
+  default <- entry$default
+  if (identical(default, list()))
+    return("NULL")
+
+  deparse(default)
 
 }

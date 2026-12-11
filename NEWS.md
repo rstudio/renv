@@ -551,6 +551,9 @@ configuration option).
 * Fixed a memory leak that slowed garbage collection in long-running R
   sessions.
 
+* `?renv::config` now gives the defaults of the `cache.symlinks` and
+  `synchronized.check` options, where it said they default to `NULL`. (#2630)
+
 # renv 1.3.1
 
 * `renv::hydrate()` no longer reports packages that are already installed in
