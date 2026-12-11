@@ -110,8 +110,11 @@ restore <- function(project = NULL,
   transactional <- transactional %||% config$install.transactional()
   renv_scope_options(renv.config.install.transactional = transactional)
 
-  # check and ask user if they need to activate first
-  renv_activate_prompt("restore", library, prompt, project)
+  # check and ask user if they need to activate first. an activated project
+  # is loaded only once the session restarts, so the library the user chose
+  # by activating it is not yet on the library paths
+  if (renv_activate_prompt("restore", library, prompt, project))
+    libpaths <- renv_libpaths_resolve(renv_paths_library(project = project))
 
   # activate the requested library (place at front of library paths)
   library <- nth(libpaths, 1L)

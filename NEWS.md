@@ -276,7 +276,9 @@
   library other than the project library (with the `library` argument, or in
   a project that is not loaded), left the packages it reported removing in
   that library, and removed packages of the same name from the project
-  library instead. (#2636)
+  library instead. `renv::restore()` also now restores into the project
+  library when you choose, at its prompt, to activate a project that is not
+  loaded; it used to keep using the library paths of the session. (#2636)
 
 ## pak integration
 

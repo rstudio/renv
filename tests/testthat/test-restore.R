@@ -76,6 +76,31 @@ test_that("restore(library = <lib>, clean = TRUE) removes packages from that lib
 
 })
 
+test_that("restore(clean = TRUE) uses the project library once the user activates the project", {
+
+  renv_tests_scope("egg")
+  init()
+
+  renv_scope_options(renv.config.auto.snapshot = FALSE)
+  install("phone")
+
+  # a second project, which is not loaded
+  project <- renv_scope_tempfile("renv-project-")
+  ensure_directory(project)
+  file.copy("renv.lock", project)
+
+  library <- renv_paths_library(project = project)
+  ensure_directory(library)
+  install("phone", library = library)
+
+  local_mocked_bindings(renv_activate_prompt = function(...) TRUE)
+  restore(project = project, clean = TRUE)
+  expect_true(renv_package_installed("egg", lib.loc = library))
+  expect_false(renv_package_installed("phone", lib.loc = library))
+  expect_true(renv_package_installed("phone", lib.loc = renv_libpaths_active()))
+
+})
+
 test_that("renv.records can be used to override records during restore", {
 
   renv_tests_scope("bread")
