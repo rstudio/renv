@@ -492,6 +492,17 @@ configuration option).
   that did not name the file.
   ([\#2472](https://github.com/rstudio/renv/issues/2472))
 
+- Fixed an issue where
+  [`renv::dependencies()`](https://rstudio.github.io/renv/dev/reference/dependencies.md)
+  and
+  [`renv::snapshot()`](https://rstudio.github.io/renv/dev/reference/snapshot.md)
+  failed with the error “group length is 0 but data length \> 0” when an
+  `!r` parameter in the YAML header of an R Markdown document could not
+  be parsed. The parse error is now reported as a problem in that
+  document, as are problems found in a chunk’s options, which were
+  previously reported under `<unknown>`.
+  ([\#2606](https://github.com/rstudio/renv/issues/2606))
+
 - [`renv::dependencies()`](https://rstudio.github.io/renv/dev/reference/dependencies.md)
   is now more careful when looking for inline R code in R Markdown,
   Quarto and Sweave documents. Inline code is no longer looked for
