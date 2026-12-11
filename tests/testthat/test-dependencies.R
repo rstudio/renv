@@ -1441,16 +1441,43 @@ test_that("recursion visits default arguments and calls returned by the callback
       quote(replaced(inner()))
   }
 
+  # the empty argument in 'x[, after()]' cannot be bound to a variable
   code <- quote({
     f <- function(x = pkg::fn(), y) NULL
     rewrite()
+    x[, after()]
   })
 
-  renv_dependencies_recurse(code, callback)
+  # the compiled recursion, where the extensions are loaded, and the R one
+  for (impl in list(renv_dependencies_recurse, renv_dependencies_recurse_impl)) {
 
-  seen <- function(call) any(map_lgl(visited, identical, call))
-  expect_true(seen(quote(pkg::fn())))
-  expect_true(seen(quote(inner())))
+    visited <- list()
+    impl(code, callback)
+
+    seen <- function(call) any(map_lgl(visited, identical, call))
+    expect_true(seen(quote(pkg::fn())))
+    expect_true(seen(quote(inner())))
+    expect_true(seen(quote(after())))
+
+  }
+
+})
+
+test_that("the R recursion scans a call in time linear in its arguments", {
+
+  # `[[` on a call walks its arguments from the first, so indexing each
+  # argument of this call in turn takes tens of seconds
+  n <- 50000L
+  code <- as.call(c(as.symbol("c"), as.list(seq_len(n))))
+
+  count <- 0L
+  callback <- function(node) {
+    count <<- count + 1L
+  }
+
+  time <- system.time(renv_dependencies_recurse_impl(code, callback))
+  expect_equal(count, 1L)
+  expect_lt(time[["elapsed"]], 5)
 
 })
 

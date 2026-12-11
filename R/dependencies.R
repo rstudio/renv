@@ -2766,6 +2766,12 @@ renv_dependencies_eval_unqualify <- function(expr, syms) {
 # used when the compiled extensions are unavailable; as with those, if the
 # callback returns a call, that call is recursed into in place of the original
 renv_dependencies_recurse <- function(object, callback) {
+  renv_dependencies_recurse_impl(object, callback)
+}
+
+# kept apart from renv_dependencies_recurse(), which the compiled extensions
+# replace when loaded, so that tests can reach this on every platform
+renv_dependencies_recurse_impl <- function(object, callback) {
 
   if (is.call(object)) {
     result <- callback(object)
@@ -2773,11 +2779,18 @@ renv_dependencies_recurse <- function(object, callback) {
       object <- result
   }
 
+  if (!is.recursive(object))
+    return(invisible(NULL))
+
+  # `[[` on a call walks its arguments from the first, so indexing the call
+  # itself takes time quadratic in the number of arguments. 'for (child in
+  # object)' is not an option either: it fails on an empty argument ('x[1, ]')
+  children <- as.list(object)
+
   # pairlists hold function formals, whose defaults can use packages
-  if (is.recursive(object))
-    for (i in seq_along(object))
-      if (is.call(object[[i]]) || is.pairlist(object[[i]]))
-        renv_dependencies_recurse(object[[i]], callback)
+  for (i in seq_along(children))
+    if (is.call(children[[i]]) || is.pairlist(children[[i]]))
+      renv_dependencies_recurse_impl(children[[i]], callback)
 
 }
 

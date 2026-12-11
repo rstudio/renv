@@ -437,6 +437,11 @@ configuration option).
   arguments, as in `function(open = rlang::is_interactive())`, were missed
   on Windows, and wherever renv's compiled extensions are unavailable.
 
+* `renv::dependencies()` is now much faster on files containing a very long
+  call, such as the `dput()` output of a large data frame, on Windows, and
+  wherever renv's compiled extensions are unavailable. Previously, the time
+  taken grew with the square of the number of arguments in the call. (#2626)
+
 * Setting `renv.config.dependencies.limit` (or
   `RENV_CONFIG_DEPENDENCIES_LIMIT`) to `Inf` now works as documented.
   (#1657)
