@@ -304,6 +304,14 @@ renv_pak_update <- function(project, library, prompt, exclude = NULL) {
   # or just packages installed in the project library?
   records <- renv_snapshot_libpaths(library[[1L]], project = project)
   records <- records[setdiff(names(records), exclude)]
+
+  # pak can't update a package from the cellar, or one whose source isn't
+  # known: there is no remote to ask it for, and asking for the package by
+  # name fails the whole update when the repositories don't have it
+  # https://github.com/rstudio/renv/issues/2635
+  sources <- map_chr(records, renv_record_source, normalize = TRUE)
+  records <- records[!sources %in% c("cellar", "unknown")]
+
   remotes <- map_chr(records, renv_record_format_remote, versioned = FALSE, pak = TRUE)
   if (length(remotes) == 0L) {
     caution("- There are no packages to update.")
@@ -587,6 +595,18 @@ renv_pak_restore <- function(lockfile,
   records <- records[setdiff(names(records), ignored)]
   packages <- setdiff(packages %||% names(records), c(exclude, ignored))
 
+  # without a record, there is nothing to ask pak for
+  # https://github.com/rstudio/renv/issues/2635
+  unknown <- setdiff(packages, names(records))
+  if (length(unknown)) {
+    fmt <- "%s %s not recorded in the lockfile"
+    stopf(
+      fmt,
+      paste(shQuote(unknown), collapse = ", "),
+      if (length(unknown) == 1L) "is" else "are"
+    )
+  }
+
   # a package which is to be rebuilt isn't installed from the cache, and
   # replaces its cache entry once pak has installed it
   renv_scope_restore(
@@ -646,6 +666,10 @@ renv_pak_matches <- function(record, installed) {
 # was just restored from, and a later update would stay on that commit.
 # 'result' is the value returned by pak
 # https://github.com/rstudio/renv/issues/2566
+#
+# likewise, pak describes a package from the cellar by the path of its
+# archive, which the package's record doesn't have
+# https://github.com/rstudio/renv/issues/2635
 renv_pak_augment <- function(result, records) {
 
   library <- renv_libpaths_active()
@@ -653,11 +677,13 @@ renv_pak_augment <- function(result, records) {
   # skip the packages pak found in the library and left alone; those may be
   # links into the cache, whose entries are shared with other projects
   packages <- result$package[!result$type %in% "installed"]
+  cellar <- renv_pak_cellar(result, records)
 
   for (package in intersect(packages, names(records))) {
 
     record <- records[[package]]
-    if (is.null(record$RemoteSha) || renv_record_cranlike(record))
+    pinned <- !is.null(record$RemoteSha) && !renv_record_cranlike(record)
+    if (!pinned && !package %in% cellar)
       next
 
     # read the DESCRIPTION file itself: a snapshot of the package would leave
@@ -766,6 +792,23 @@ renv_pak_restore_cache <- function(records, packages, prompt, project) {
 
 }
 
+# the packages pak installed from the cellar: those it installed from a local
+# archive, for a record which names none (see
+# renv_record_format_remote_pak_cellar()). 'result' is the value returned by
+# pak, if any; 'records' has the records pak was asked to install
+renv_pak_cellar <- function(result, records) {
+
+  packages <- result$package[result$type %in% "local"]
+  packages <- intersect(packages, names(records))
+
+  remotes <- map_lgl(records[packages], function(record) {
+    any(startsWith(names(record), "Remote"))
+  })
+
+  packages[!remotes]
+
+}
+
 # the packages pak installed, as opposed to those it found in the library and
 # left alone ('installed'), and the '<package>-deps' entry it reports for a
 # package project ('deps'). 'result' is the value returned by pak, if any
@@ -800,10 +843,12 @@ renv_pak_cache_synchronize <- function(result, records = NULL, project = NULL) {
   # skip the packages pak found in the library and left alone ('installed'),
   # and the '<package>-deps' entry it reports for a package project ('deps').
   # as with renv's own installer, packages installed from a local directory
-  # or archive ('local') aren't cached: their sources can change without
-  # their version changing
+  # or archive ('local') aren't cached, as their sources can change without
+  # their version changing -- other than those a record asks for from the
+  # cellar, which pak would otherwise install again on each restore
   skip <- c("installed", "deps", "local")
-  packages <- result$package[!result$type %in% skip]
+  cellar <- renv_pak_cellar(result, records)
+  packages <- result$package[!result$type %in% skip | result$package %in% cellar]
 
   for (package in packages) {
 

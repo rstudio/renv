@@ -464,6 +464,76 @@ test_that("restore() describes a package pak installed as the lockfile does (#25
 
 })
 
+test_that("restore() installs a package from the cellar with pak (#2635)", {
+
+  skip_on_cran()
+  skip_on_windows()
+  skip_if_not_installed("pak")
+  renv_scope_options(renv.config.pak.enabled = TRUE)
+  project <- renv_tests_scope()
+
+  # 'skeleton' is not in the test repositories
+  cellar <- renv_scope_tempfile("renv-cellar-")
+  ensure_directory(cellar)
+  renv_scope_envvars(RENV_PATHS_CELLAR = cellar)
+  file.copy(renv_tests_path("local/skeleton/skeleton_1.0.0.tar.gz"), cellar)
+
+  record <- list(Package = "skeleton", Version = "1.0.0", Source = "Cellar")
+  lockfile <- renv_lockfile_init(project = project)
+  lockfile$Packages <- list(
+    skeleton = record,
+    bread    = list(Package = "bread", Version = "1.0.0", Source = "Repository")
+  )
+
+  quietly(restore(lockfile = lockfile))
+  expect_equal(renv_package_version("skeleton"), "1.0.0")
+  expect_equal(renv_package_version("bread"), "1.0.0")
+
+  # pak describes the package by the path of its archive, which the lockfile
+  # doesn't record
+  path <- file.path(renv_libpaths_active(), "skeleton")
+  installed <- renv_snapshot_description(path = path)
+  expect_null(renv_lockfile_diff_record(installed, record))
+
+  # as when renv installs it, the package is then restored from the cache
+  local_mocked_bindings(
+    .package = "pak",
+    pkg_install = function(...) stop("pak was asked to install a package")
+  )
+
+  remove("skeleton")
+  quietly(restore(lockfile = lockfile))
+  expect_equal(renv_package_version("skeleton"), "1.0.0")
+
+})
+
+test_that("restore() with pak reports packages which aren't in the lockfile (#2635)", {
+
+  skip_if_not_installed("pak")
+  pak <- renv_namespace_load("pak")
+  renv_scope_options(renv.config.pak.enabled = TRUE)
+  project <- renv_tests_scope()
+
+  local_mocked_bindings(renv_pak_init = function(...) invisible(NULL))
+  local_mocked_bindings(
+    .package = "pak",
+    pkg_install = function(...) stop("pak was asked to install a package")
+  )
+
+  lockfile <- renv_lockfile_init(project = project)
+  lockfile$Packages <- list(
+    bread = list(Package = "bread", Version = "1.0.0", Source = "Repository")
+  )
+
+  expect_error(
+    restore(lockfile = lockfile, packages = c("bread", "braed")),
+    "'braed' is not recorded in the lockfile"
+  )
+
+  expect_false(renv_package_installed("bread"))
+
+})
+
 test_that("install() does not upgrade transitively-pulled recommended packages (#2329)", {
 
   skip_on_cran()
@@ -609,6 +679,37 @@ test_that("update(exclude = ...) updates the installed packages of a package pro
   quietly(update(exclude = "oatmeal"))
   expect_equal(called$fn, "pkg_install")
   expect_equal(unname(called$pkg), "bread")
+
+})
+
+test_that("update() with pak leaves packages from the cellar as they are (#2635)", {
+
+  skip_on_cran()
+  skip_if_not_installed("pak")
+  pak <- renv_namespace_load("pak")
+  project <- renv_tests_scope()
+
+  cellar <- renv_scope_tempfile("renv-cellar-")
+  ensure_directory(cellar)
+  renv_scope_envvars(RENV_PATHS_CELLAR = cellar)
+  file.copy(renv_tests_path("local/skeleton/skeleton_1.0.0.tar.gz"), cellar)
+
+  quietly(install(c("bread@0.1.0", "skeleton@1.0.0")))
+  renv_scope_options(renv.config.pak.enabled = TRUE)
+
+  args <- NULL
+  local_mocked_bindings(renv_pak_init = function(...) invisible(NULL))
+  local_mocked_bindings(
+    .package = "pak",
+    pkg_install = function(pkg, ...) {
+      args <<- pkg
+      invisible(NULL)
+    }
+  )
+
+  # pak has no remote to update such a package from
+  quietly(update())
+  expect_equal(unname(args), "bread")
 
 })
 
