@@ -1764,7 +1764,7 @@ test_that("files that can't be followed are reported as problems", {
 })
 
 # https://github.com/rstudio/renv/issues/2633
-test_that("files in a renv directory aren't followed", {
+test_that("files in directories that are never scanned aren't followed", {
 
   renv_tests_scope()
   dir.create("nested/renv", recursive = TRUE)
@@ -1778,11 +1778,23 @@ test_that("files in a renv directory aren't followed", {
   script <- heredoc('
     library(C)
     source("R/utils.R")
+    source("packrat/init.R")
+    source("revdep/check.R")
+    source("vendor/library.R")
   ')
   writeLines(script, con = "script.R")
 
   dir.create("R")
   writeLines("library(D)", con = "R/utils.R")
+
+  dir.create("packrat")
+  writeLines("library(F)", con = "packrat/init.R")
+
+  dir.create("revdep")
+  writeLines("library(G)", con = "revdep/check.R")
+
+  dir.create("vendor")
+  writeLines("library(H)", con = "vendor/library.R")
 
   expect_setequal(dependencies()$Package, c("C", "D"))
 
@@ -1795,7 +1807,7 @@ test_that("files in a renv directory aren't followed", {
   expect_setequal(deps$Package, c("C", "D"))
   expect_null(problems)
 
-  # only a renv directory within the root counts, not one that holds it
+  # only a directory within the root counts, not one that holds it
   dir.create("renv/project")
   writeLines('source("utils.R")', con = "renv/project/script.R")
   writeLines("library(E)", con = "renv/project/utils.R")

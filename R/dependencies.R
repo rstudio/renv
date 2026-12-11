@@ -142,10 +142,12 @@
 #' only looked for relative to the file that imports it. A file that can't be
 #' found is reported as a problem; see **Errors** below.
 #'
-#' A file found this way is scanned even if it would otherwise be ignored. The
-#' exception is a file in a `renv` directory, such as the `renv/activate.R`
-#' script that a project's `.Rprofile` reads: those files belong to renv, and
-#' the packages they use aren't dependencies of your project.
+#' A file found this way is scanned even if a `.renvignore` file would
+#' otherwise exclude it. The exception is a file in one of the directories
+#' that renv never scans (`packrat`, `renv`, `revdep` and `vendor`), such as
+#' the `renv/activate.R` script that a project's `.Rprofile` reads: those
+#' files aren't your project's code, and the packages they use aren't
+#' dependencies of your project.
 #'
 #'
 #' # Errors
@@ -490,6 +492,14 @@ renv_dependencies_find_dir <- function(path, root, depth) {
 
 }
 
+# the directories that are never scanned, wherever they are below the root.
+# they hold the files of renv and of other tools, like the autoloader that a
+# project's .Rprofile reads, and not the project's code: the packages those
+# files use aren't the project's dependencies
+renv_dependencies_ignored <- function() {
+  c("packrat", "renv", "revdep", "vendor")
+}
+
 # return the set of files / subdirectories within a directory that should be
 # crawled for dependencies
 renv_dependencies_find_dir_children <- function(path, root, depth) {
@@ -510,7 +520,7 @@ renv_dependencies_find_dir_children <- function(path, root, depth) {
 
   # remove hard-coded ignores
   # (only keep DESCRIPTION files at the top level)
-  ignored <- c("packrat", "renv", "revdep", "vendor", if (depth) c("DESCRIPTION", "NAMESPACE"))
+  ignored <- c(renv_dependencies_ignored(), if (depth) c("DESCRIPTION", "NAMESPACE"))
   children <- children[!basename(children) %in% ignored]
 
   # compute exclusions
@@ -635,10 +645,8 @@ renv_dependencies_reference_resolve <- function(reference) {
 
 }
 
-# a renv directory holds renv's own files, like the autoloader that a project's
-# .Rprofile reads, and not the project's code: the packages those files use
-# aren't the project's dependencies. renv_dependencies_find_dir_children()
-# skips these directories for the same reason
+# a file in a directory that is never scanned isn't scanned because another
+# file reads it, either; see renv_dependencies_ignored()
 #
 # https://github.com/rstudio/renv/issues/2633
 renv_dependencies_reference_ignored <- function(path, root) {
@@ -646,14 +654,15 @@ renv_dependencies_reference_ignored <- function(path, root) {
   if (is.null(root))
     return(FALSE)
 
-  # a directory named 'renv' above the root says nothing about the file
+  # a directory above the root says nothing about the file: a project can
+  # live in a directory named 'renv'
   root <- renv_path_normalize(root)
   if (!renv_path_within(path, root))
     return(FALSE)
 
   relative <- renv_path_relative(path, root)
   parts <- strsplit(dirname(relative), "/", fixed = TRUE)[[1L]]
-  "renv" %in% parts
+  any(parts %in% renv_dependencies_ignored())
 
 }
 
