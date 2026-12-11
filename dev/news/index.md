@@ -42,29 +42,26 @@
   [\#2424](https://github.com/rstudio/renv/issues/2424))
 
 - [`renv::update()`](https://rstudio.github.io/renv/dev/reference/update.md)
-  can now wait for the new version of a package to become available as a
-  binary on other platforms. With the new `update.filter` project
-  setting set to `"binary"`,
-  [`renv::update()`](https://rstudio.github.io/renv/dev/reference/update.md)
-  reports, and does not install, the updates that the project’s
-  repositories do not yet provide as binaries for Windows and macOS. The
-  setting also accepts binary package types (for example,
-  `c("win.binary", "mac.binary.big-sur-arm64")`), to wait for those
+  can now wait for a new package version to become available as a binary
+  on other platforms. Set the new `update.filter` project setting to
+  `"binary"` to report, rather than install, updates for which the
+  project’s repositories do not yet provide Windows and macOS binaries.
+  The setting also accepts binary package types (for example,
+  `c("win.binary", "mac.binary.big-sur-arm64")`) to wait for those
   binaries instead.
   ([\#1188](https://github.com/rstudio/renv/issues/1188))
 
 - [`renv::dependencies()`](https://rstudio.github.io/renv/dev/reference/dependencies.md)
-  gains a `follow` argument. With `follow = TRUE`, renv also scans the
-  files that the scanned files read with
-  [`source()`](https://rdrr.io/r/base/source.html) or import as modules
-  with `box::use()`, and the files that those read in turn. This is
-  useful when scanning only some of a project’s files; for example, to
-  find the packages needed to render a single document.
-  ([\#2320](https://github.com/rstudio/renv/issues/2320))
+  gains a `follow` argument. With `follow = TRUE`, renv also scans files
+  referenced with [`source()`](https://rdrr.io/r/base/source.html) or
+  imported as modules with `box::use()`, following those references
+  recursively. This is useful when scanning only some of a project’s
+  files; for example, to find the packages needed to render a single
+  document. ([\#2320](https://github.com/rstudio/renv/issues/2320))
 
 - The `requirements.txt` file that renv uses to record the Python
   packages installed in a virtual environment can now be placed
-  elsewhere, by setting the `RENV_PATHS_PIP_REQUIREMENTS` environment
+  elsewhere by setting the `RENV_PATHS_PIP_REQUIREMENTS` environment
   variable. The existing `RENV_PATHS_CONDA_EXPORT` environment variable,
   which does the same for the `environment.yml` file of a Conda
   environment, now accepts the same kinds of paths. See
@@ -175,10 +172,9 @@
 
 - Fixed an issue where
   [`renv::install()`](https://rstudio.github.io/renv/dev/reference/install.md)
-  did not install the packages required by the packages it was asked to
-  install (those in their `Depends`, `Imports` and `LinkingTo`) when
-  `dependencies` left any of those fields out; for example, with
-  `dependencies = "Config/Needs/website"`.
+  did not install required dependencies (`Depends`, `Imports` and
+  `LinkingTo`) when `dependencies` omitted any of those fields; for
+  example, with `dependencies = "Config/Needs/website"`.
   ([\#2519](https://github.com/rstudio/renv/issues/2519))
 
 - Fixed an issue where
@@ -186,8 +182,7 @@
   and
   [`renv::restore()`](https://rstudio.github.io/renv/dev/reference/restore.md)
   could fail when a package was upgraded to satisfy another package’s
-  version requirement, and the newer version had dependencies that the
-  older version did not.
+  version requirement and the newer version had additional dependencies.
   ([\#2520](https://github.com/rstudio/renv/issues/2520))
 
 - Fixed an issue where a package could be installed before all of the
@@ -208,10 +203,9 @@
   [`renv::restore()`](https://rstudio.github.io/renv/dev/reference/restore.md)
   and
   [`renv::install()`](https://rstudio.github.io/renv/dev/reference/install.md)
-  reported a failed download for a package recorded from r-universe,
-  when the repositories no longer had its version, before retrieving it
-  from the commit in its record. Such a package is now retrieved from
-  that commit directly.
+  reported a failed download for a package recorded from r-universe when
+  its recorded version was no longer available from the repositories.
+  renv now retrieves the recorded commit directly.
   ([\#2582](https://github.com/rstudio/renv/issues/2582))
 
 - [`renv::install()`](https://rstudio.github.io/renv/dev/reference/install.md)
@@ -252,11 +246,11 @@
 
 - Fixed an issue where
   [`renv::restore()`](https://rstudio.github.io/renv/dev/reference/restore.md)
-  reported that the dependency tree was repaired, and suggested calling
-  [`renv::snapshot()`](https://rstudio.github.io/renv/dev/reference/snapshot.md),
-  after installing the version of a package recorded in the lockfile
-  from the package cellar, when the lockfile recorded that package as
-  coming from a repository.
+  reported that the dependency tree was repaired and suggested calling
+  [`renv::snapshot()`](https://rstudio.github.io/renv/dev/reference/snapshot.md)
+  after installing a package from the cellar, even though its version
+  matched the lockfile. This occurred when the lockfile recorded the
+  package as coming from a repository.
   ([\#2584](https://github.com/rstudio/renv/issues/2584))
 
 - Fixed an issue where
@@ -293,16 +287,16 @@
   ([\#2450](https://github.com/rstudio/renv/issues/2450),
   [\#2455](https://github.com/rstudio/renv/issues/2455))
 
-- renv now downloads its database of the binary packages available from
-  Posit Public Package Manager at most once for each call to
+- renv now downloads its database of binaries available from Posit
+  Public Package Manager at most once per call to
   [`renv::restore()`](https://rstudio.github.io/renv/dev/reference/restore.md)
   or
-  [`renv::install()`](https://rstudio.github.io/renv/dev/reference/install.md),
-  and stops trying for the rest of the R session, with a warning, once
-  its host cannot be reached. Previously, on macOS and Windows, renv
-  could download the database again for each package whose requested
-  version was not the current one, and on networks where that request
-  hangs until it times out, a restore could take hours.
+  [`renv::install()`](https://rstudio.github.io/renv/dev/reference/install.md).
+  If the host cannot be reached, renv warns and stops trying for the
+  rest of the R session. Previously, on macOS and Windows, renv could
+  download the database again for each package whose requested version
+  was not current. On networks where requests hang until they time out,
+  a restore could take hours.
   ([\#2577](https://github.com/rstudio/renv/issues/2577))
 
 - [`renv::restore()`](https://rstudio.github.io/renv/dev/reference/restore.md)
@@ -440,8 +434,8 @@ configuration option).
   excluded packages were updated.
   ([\#2595](https://github.com/rstudio/renv/issues/2595))
 
-- Fixed issues where `renv::update(check = TRUE)` installed the
-  available updates rather than only reporting them, and where
+- Fixed an issue where `renv::update(check = TRUE)` installed available
+  updates rather than only reporting them. Also fixed an issue where
   [`renv::install()`](https://rstudio.github.io/renv/dev/reference/install.md)
   and
   [`renv::update()`](https://rstudio.github.io/renv/dev/reference/update.md)
@@ -493,9 +487,9 @@ configuration option).
 
 - [`renv::dependencies()`](https://rstudio.github.io/renv/dev/reference/dependencies.md)
   now reports an unexpected error encountered while scanning a file
-  together with the other problems it finds, alongside the name of that
-  file, and following the `errors` argument. Previously, such an error
-  was emitted as a warning that did not name the file.
+  alongside the file name and other problems it finds, respecting the
+  `errors` argument. Previously, such an error was emitted as a warning
+  that did not name the file.
   ([\#2472](https://github.com/rstudio/renv/issues/2472))
 
 - [`renv::dependencies()`](https://rstudio.github.io/renv/dev/reference/dependencies.md)
