@@ -338,6 +338,13 @@ configuration option).
   respecting the `errors` argument. Previously, such an error was emitted as
   a warning that did not name the file. (#2472)
 
+* Fixed an issue where `renv::dependencies()` and `renv::snapshot()` failed
+  with the error "group length is 0 but data length > 0" when an `!r`
+  parameter in the YAML header of an R Markdown document could not be
+  parsed. The parse error is now reported as a problem in that document, as
+  are problems found in a chunk's options, which were previously reported
+  under `<unknown>`. (#2606)
+
 * `renv::dependencies()` is now more careful when looking for inline R code
   in R Markdown, Quarto and Sweave documents. Inline code is no longer
   looked for within code chunks, or mistaken for the opening of a code

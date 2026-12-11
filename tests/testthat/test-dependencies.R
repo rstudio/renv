@@ -1553,6 +1553,87 @@ test_that("an error while scanning a file is reported as a problem", {
 
 })
 
+# https://github.com/rstudio/renv/issues/2606
+test_that("a problem in a document's YAML parameters names the document", {
+
+  skip_if_not_installed("yaml")
+
+  renv_tests_scope()
+  renv_scope_caution(FALSE)
+
+  unparseable <- heredoc('
+    ---
+    params:
+      value: !r A::a(
+    ---
+  ')
+
+  nested <- heredoc('
+    ---
+    params:
+      value: !r glue::glue("{A::a(}")
+    ---
+  ')
+
+  writeLines(unparseable, con = "unparseable.Rmd")
+  writeLines(nested, con = "nested.Rmd")
+
+  problems <- NULL
+  withCallingHandlers(
+    dependencies(progress = FALSE, errors = "reported"),
+    renv.dependencies.problems = function(cnd) problems <<- cnd$data
+  )
+
+  files <- basename(map_chr(problems, `[[`, "file"))
+  expect_setequal(files, c("unparseable.Rmd", "nested.Rmd"))
+
+})
+
+test_that("a problem in a chunk's options names the document", {
+
+  skip_if_not_installed("yaml")
+
+  renv_tests_scope()
+  renv_scope_caution(FALSE)
+
+  document <- heredoc('
+    ```{r}
+    #| eval: [
+    library(A)
+    ```
+  ')
+
+  writeLines(document, con = "document.Rmd")
+
+  problems <- NULL
+  withCallingHandlers(
+    dependencies(progress = FALSE, errors = "reported"),
+    renv.dependencies.problems = function(cnd) problems <<- cnd$data
+  )
+
+  expect_length(problems, 1L)
+  expect_equal(basename(problems[[1L]]$file), "document.Rmd")
+
+})
+
+test_that("a problem recorded without a file is still reported", {
+
+  renv_scope_caution(FALSE)
+  renv_dependencies_scope()
+
+  renv_dependencies_error_push(error = simpleError("scan failed"))
+
+  problems <- NULL
+  withCallingHandlers(
+    renv_dependencies_report("reported"),
+    renv.dependencies.problems = function(cnd) problems <<- cnd$data
+  )
+
+  expect_length(problems, 1L)
+  expect_equal(problems[[1L]]$file, "<unknown>")
+
+})
+
 # https://github.com/rstudio/renv/issues/2320
 test_that("dependencies(follow = TRUE) scans the files a document reads", {
 
