@@ -520,7 +520,7 @@ renv_graph_description_repository <- function(record, cache = FALSE) {
 # selects: update() compares against it, and renv_graph_url_repository()
 # downloads it. that package is described instead when its version differs:
 #
-# - another repository, or the cellar, has a newer version
+# - another repository has a newer version
 #   https://github.com/rstudio/renv/issues/2614
 #
 # - a binary older than the newest source is selected, as only binaries are
@@ -566,9 +566,6 @@ renv_graph_description_repository_latest <- function(entry, repos, prefer) {
 
   }
 
-  if (identical(renv_record_source(latest, normalize = TRUE), "cellar"))
-    return(renv_graph_description_cellar(latest))
-
   selected <- catch(
     renv_available_packages_entry(
       package = package,
@@ -578,6 +575,8 @@ renv_graph_description_repository_latest <- function(entry, repos, prefer) {
     )
   )
 
+  # the package selected can be one that only the cellar has, which no
+  # repository lists. 'entry' is kept then, and is what gets installed
   if (inherits(selected, "error"))
     return(entry)
 
