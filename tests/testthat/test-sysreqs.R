@@ -760,7 +760,9 @@ test_that("the pre-install commands in the rules database are elevated as expect
   dependencies <- unlist(map(renv_sysreqs_rules(), `[[`, "dependencies"), recursive = FALSE)
   commands <- unique(unlist(map(dependencies, `[[`, "pre_install")))
   commands <- sort(commands, method = "radix")
-  expect_snapshot(writeLines(renv_sysreqs_sudo_shell(commands)))
+
+  # the default transform turns the backslashes of quoted commands into slashes
+  expect_snapshot(writeLines(renv_sysreqs_sudo_shell(commands)), transform = identity)
 
 })
 
