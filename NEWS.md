@@ -551,8 +551,8 @@ configuration option).
 * Fixed a memory leak that slowed garbage collection in long-running R
   sessions.
 
-* `?renv::config` now gives the defaults of the `cache.symlinks` and
-  `synchronized.check` options, where it said they default to `NULL`. (#2630)
+* `?renv::config` no longer says that the `cache.symlinks` and
+  `synchronized.check` options default to `NULL`. (#2630)
 
 # renv 1.3.1
 

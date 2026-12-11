@@ -209,17 +209,17 @@ test_that("the documented default of each option is the default renv uses", {
   expect_true(length(entries) > 0L)
 
   for (entry in entries) {
-    documented <- parse(text = renv_roxygen_config_default(entry))[[1L]]
+    documented <- renv_roxygen_config_default(entry) %||% next
     used <- formals(config[[entry$name]])$default
-    expect_identical(documented, used, info = entry$name)
+    expect_identical(parse(text = documented)[[1L]], used, info = entry$name)
   }
 
 })
 
-test_that("a default given as code is documented as that code", {
+test_that("a default given as code is left to the option's description", {
 
   entry <- list(name = "example", code = "interactive()\n")
-  expect_identical(renv_roxygen_config_default(entry), "interactive()")
+  expect_null(renv_roxygen_config_default(entry))
 
   entry <- list(name = "example", default = 20L)
   expect_identical(renv_roxygen_config_default(entry), "20L")

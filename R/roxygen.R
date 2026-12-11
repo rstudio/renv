@@ -91,6 +91,11 @@ renv_roxygen_config_section <- function() {
     description <- entry$description
 
     # generate table row
+    if (is.null(default)) {
+      fmt <- "\\subsection{renv.config.%s}{%s}"
+      return(sprintf(fmt, name, trimws(description)))
+    }
+
     fmt <- "\\subsection{renv.config.%s}{%s Defaults to \\code{%s}.}"
     sprintf(fmt, name, description, default)
 
@@ -109,12 +114,12 @@ renv_roxygen_config_section <- function() {
 
 renv_roxygen_config_default <- function(entry) {
 
-  # an entry whose default is computed when the option is read has
-  # no 'default' field; its 'code' is what the accessor uses instead
-  # (see renv_zzz_bootstrap_config())
-  code <- entry$code
-  if (length(code))
-    return(trimws(code))
+  # a default given as code is computed when the option is read, and need
+  # not be the value renv acts on: renv_cache_config_symlinks() replaces the
+  # one for cache.symlinks. Such an entry states its default in its
+  # description, so no "Defaults to" sentence is generated for it.
+  if (length(entry$code))
+    return(NULL)
 
   default <- entry$default
   if (identical(default, list()))
