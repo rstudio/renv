@@ -50,10 +50,12 @@ renv_archive_type_sniff <- function(archive) {
   if (!is.raw(bytes))
     return(NULL)
 
-  # any ZIP archive starts with 'PK'; the next two bytes differ between
-  # local file headers (03 04), empty archives (05 06), and spanned
-  # archives (07 08)
-  if (length(bytes) >= 2L && identical(bytes[1:2], as.raw(c(0x50, 0x4b))))
+  # a ZIP archive starts with 'PK' and two bytes saying what follows: a
+  # local file header (03 04), the end of an empty archive (05 06), or
+  # the marker of a spanned archive (07 08). 'PK' alone isn't enough, as
+  # a tarball starts with the name of its first entry (#2604)
+  signatures <- c("504b0304", "504b0506", "504b0708")
+  if (length(bytes) >= 4L && paste(bytes[1:4], collapse = "") %in% signatures)
     return("zip")
 
   if (length(bytes) >= 262L && identical(bytes[258:262], charToRaw("ustar")))

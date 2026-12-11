@@ -209,6 +209,39 @@ test_that("archive type is detected from contents, not just extension", {
 
 })
 
+test_that("a tarball whose first entry starts with 'PK' is not taken for a zip", {
+
+  renv_scope_tempdir()
+  dir.create("PKtest")
+  writeLines(c("Package: PKtest", "Version: 1.0"), con = "PKtest/DESCRIPTION")
+
+  tar("PKtest_1.0.tar.gz", files = "PKtest", compression = "gzip", tar = "internal")
+  tar("PKtest_1.0.tar", files = "PKtest", compression = "none", tar = "internal")
+
+  for (archive in c("PKtest_1.0.tar.gz", "PKtest_1.0.tar")) {
+
+    expect_equal(renv_archive_type(archive), "tar")
+    expect_true("PKtest/DESCRIPTION" %in% renv_archive_list(archive))
+    expect_equal(renv_description_read(archive)$Package, "PKtest")
+
+    exdir <- renv_scope_tempfile()
+    renv_archive_decompress(archive, exdir = exdir)
+    expect_true(file.exists(file.path(exdir, "PKtest/DESCRIPTION")))
+
+  }
+
+  # 'PK' without the rest of a zip signature falls back to the extension
+  writeLines("PKtest is not an archive", con = "text.tar.gz")
+  expect_equal(renv_archive_type("text.tar.gz"), "tar")
+  writeLines("PKtest is not an archive", con = "text.txt")
+  expect_equal(renv_archive_type("text.txt"), "unknown")
+
+  # an empty zip archive holds only its end of central directory record
+  writeBin(c(charToRaw("PK"), as.raw(c(0x05, 0x06)), raw(18L)), con = "empty.bin")
+  expect_equal(renv_archive_type("empty.bin"), "zip")
+
+})
+
 test_that("compressed files which aren't tarballs aren't treated as archives", {
 
   renv_scope_tempdir()
