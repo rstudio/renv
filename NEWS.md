@@ -331,12 +331,11 @@ configuration option).
   (#2535)
 
 * Fixed an issue where `renv::install()` replaced every `:` in a package
-  with `/` before asking pak for it, and so could not install a package from
-  a URL or a git or GitLab host with a port (for example,
-  `url::https://example.org:8443/pkg_1.0.tar.gz`), from a URL with
-  credentials, or from a Windows path with a drive letter. Only the `:`
-  before a sub-directory of a GitHub repository, as in `user/repo:subdir`,
-  is now replaced. (#2638)
+  specification with `/` before asking pak for the package. This broke URLs
+  with a port or credentials (for example,
+  `url::https://example.org:8443/pkg_1.0.tar.gz`) and Windows paths with a
+  drive letter. Only the `:` before a sub-directory of a GitHub repository,
+  as in `user/repo:subdir`, is now replaced. (#2638)
 
 * Fixed an issue where loading a project that uses Bioconductor failed with
   "Subprocess is busy or cannot start" when BiocManager was not yet
