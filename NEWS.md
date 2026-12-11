@@ -440,6 +440,9 @@ configuration option).
 
 ## Other improvements and fixes
 
+* On Unix-like systems, renv now drops broken links to removed system packages
+  from the default library sandbox when loading a project. (#1800)
+
 * `renv::status()` now says how to install the packages a project uses but
   does not have installed: with `renv::restore()` for packages recorded in
   the lockfile, and with `renv::install()` followed by `renv::snapshot()`
