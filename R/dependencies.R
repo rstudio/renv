@@ -45,9 +45,11 @@
 #' with databases. These rules are defined by the `renv.dependencies.implied`
 #' \R option; set it to an empty list (`options(renv.dependencies.implied =
 #' list())`) to disable this inference entirely.
-#' Dependencies inferred by these rules have `NA` in the `Source` column.
-#' Inference uses the packages detected across the project. A file that
-#' explicitly calls `library(dbplyr)` is recorded as that dependency's source.
+#'
+#' A package inferred this way doesn't come from any one file, so it has `NA`
+#' in the `Source` column. If one of your files uses the package directly
+#' (for example, with `library(dbplyr)`), it's reported with that file as its
+#' `Source` instead, like any other dependency.
 #'
 #' If you find that renv's dependency discovery misses one or more packages
 #' that you actually use in your project, one escape hatch is to include a file
@@ -218,8 +220,8 @@
 #'   `source()` or import with `box::use()`? See **Following files** for more
 #'   details.
 #'
-#' @return An \R `data.frame` of discovered dependencies, mapping inferred
-#'   package names to the files in which they were discovered. Note that the
+#' @return An \R `data.frame` of discovered dependencies, mapping package
+#'   names to the files in which they were discovered. Note that the
 #'   `Package` field might name a package remote, rather than just a plain
 #'   package name.
 #'

@@ -59,8 +59,8 @@ used in \verb{~/.Rprofile} if \code{config$user.profile()} is \code{TRUE}.}
 details.}
 }
 \value{
-An \R \code{data.frame} of discovered dependencies, mapping inferred
-package names to the files in which they were discovered. Note that the
+An \R \code{data.frame} of discovered dependencies, mapping package
+names to the files in which they were discovered. Note that the
 \code{Package} field might name a package remote, rather than just a plain
 package name.
 }
@@ -105,9 +105,11 @@ from the combination of packages in use. For example, a project that uses
 assumed to also require \code{dbplyr}, which \code{dplyr} loads at runtime when working
 with databases. These rules are defined by the \code{renv.dependencies.implied}
 \R option; set it to an empty list (\code{options(renv.dependencies.implied = list())}) to disable this inference entirely.
-Dependencies inferred by these rules have \code{NA} in the \code{Source} column.
-Inference uses the packages detected across the project. A file that
-explicitly calls \code{library(dbplyr)} is recorded as that dependency's source.
+
+A package inferred this way doesn't come from any one file, so it has \code{NA}
+in the \code{Source} column. If one of your files uses the package directly
+(for example, with \code{library(dbplyr)}), it's reported with that file as its
+\code{Source} instead, like any other dependency.
 
 If you find that renv's dependency discovery misses one or more packages
 that you actually use in your project, one escape hatch is to include a file
