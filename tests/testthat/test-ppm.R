@@ -727,11 +727,89 @@ test_that("bin/linux repository URLs in a lockfile are loaded for this platform"
 
 })
 
+# https://github.com/rstudio/renv/issues/2605
+test_that("bin/linux repository URLs outside of a repository and snapshot are kept", {
+  skip_on_cran()
+  skip_on_os("windows")
+
+  # r-universe serves Linux binaries from the root of each universe, and
+  # nothing gives this URL back once it has been cut down to its host
+  url <- "https://ropensci.r-universe.dev/bin/linux/noble-x86_64/4.5"
+  expect_equal(renv_ppm_source(url), url)
+
+  repos <- c(linux = url, CRAN = "https://cloud.r-project.org")
+
+  renv_tests_scope()
+  renv_scope_options(repos = repos)
+  lockfile <- snapshot(lockfile = NULL)
+  expect_identical(convert(lockfile$R$Repositories, "character"), repos)
+
+  for (os in c("__linux__", "__macos__")) {
+
+    renv_scope_envvars(RENV_PPM_OS = os, RENV_PPM_PLATFORM = "noble")
+
+    renv_scope_options(repos = NULL)
+    renv_load_r_repos(as.list(repos))
+    expect_equal(getOption("repos"), repos, info = os)
+
+    record <- list(Package = "skeleton", Version = "1.0.0", Repository = url)
+    actual <- renv_restore_normalize_impl(record)
+    expect_equal(unname(actual$Repository), url, info = os)
+
+  }
+
+})
+
+test_that("binary repository URLs are kept on Linux when no other can be found", {
+  skip_on_cran()
+  skip_on_os("windows")
+
+  renv_scope_envvars(
+    RENV_PPM_OS = "__linux__",
+    RENV_PPM_PLATFORM = "noble"
+  )
+
+  # the host is not a known Package Manager instance, and doesn't answer
+  # when asked which binaries it has
+  renv_scope_binding(
+    envir       = asNamespace("renv"),
+    symbol      = "renv_ppm_status",
+    replacement = function(base) simpleError("no response")
+  )
+
+  repos <- c(
+    A = "https://ppm.example.org/cran/__linux__/noble/latest",
+    B = "https://ppm.example.org/cran/latest/bin/linux/noble-x86_64/4.5",
+    C = "https://ppm.example.org/cran/latest"
+  )
+
+  renv_scope_options(repos = NULL)
+  renv_load_r_repos(as.list(repos))
+  expect_equal(getOption("repos"), repos)
+
+  # a host known to be a Package Manager instance is still asked for the
+  # binaries of this platform, whichever platform the lockfile names
+  renv_scope_options(renv.ppm.repos = "https://ppm.example.org")
+
+  expected <- c(
+    A = "https://ppm.example.org/cran/__linux__/noble/latest",
+    B = "https://ppm.example.org/cran/__linux__/noble/latest",
+    C = "https://ppm.example.org/cran/__linux__/noble/latest"
+  )
+
+  renv_load_r_repos(as.list(repos))
+  expect_equal(getOption("repos"), expected)
+
+})
+
 test_that("restore() uses the source repository for a lockfile's bin/linux URL", {
   skip_on_cran()
 
   renv_tests_scope("bread")
   init()
+
+  # on Linux, the binary repository would be used as it is (#2605)
+  renv_scope_envvars(RENV_PPM_OS = "__macos__")
 
   # the lockfile names a binary repository that isn't available here;
   # the test repository plays the part of its source repository

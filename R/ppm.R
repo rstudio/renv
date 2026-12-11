@@ -34,6 +34,42 @@ renv_ppm_normalize <- function(url) {
   sub("/bin/linux/[^/]+/[^/]+/?$", "", url)
 }
 
+# the source repository to use in place of a binary repository, where
+# renv_ppm_transform() could turn it back into a binary repository; nothing
+# else would. r-universe serves Linux binaries from
+# '<host>/bin/linux/<platform>/<R version>', which is left as it is (#2605)
+renv_ppm_source <- function(url) {
+
+  srcurl <- renv_ppm_normalize(url)
+
+  # renv_ppm_transform_impl() accepts only '<repository>/<snapshot>'
+  path <- sub("^[^:]+://[^/]*", "", srcurl)
+  rejected <- !grepl("^/[^/]+/[^/]+", path)
+  srcurl[rejected] <- url[rejected]
+
+  srcurl
+
+}
+
+# the repositories to use on this platform in place of those in a lockfile,
+# which can name binary repositories for the platform it was written on
+renv_ppm_retarget <- function(repos) {
+
+  repos <- convert(repos, "character")
+  srcurls <- renv_ppm_source(repos)
+  binurls <- renv_ppm_transform(srcurls)
+
+  # on Linux, the source repository is of no use in place of a binary
+  # repository unless its host turns out to be a Package Manager instance
+  if (identical(renv_ppm_os(), "__linux__")) {
+    unchanged <- binurls == srcurls
+    binurls[unchanged] <- repos[unchanged]
+  }
+
+  binurls
+
+}
+
 renv_ppm_is_manylinux <- function(url) {
   grepl("/__linux__/manylinux_\\d+_\\d+/", url)
 }
