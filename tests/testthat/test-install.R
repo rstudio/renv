@@ -1917,6 +1917,33 @@ test_that("a binary older than the repository's source is installed as its own v
   expect_equal(renv_graph_description_repository(record)$Version, "1.0.0")
 
   renv_scope_options(pkgType = "binary")
+  expect_equal(renv_graph_description_repository(record)$Version, "1.0.0")
+
+  # a binary of the newer version in another repository is used when there
+  # is one; only the index of that repository is needed to see this
+  local({
+
+    other <- renv_scope_tempfile("renv-repos-")
+    index <- heredoc("
+      Package: waffle
+      Version: 2.0.0
+      Imports: syrup
+    ")
+
+    for (type in c("source", "binary")) {
+      contrib <- paste0(other, contrib.url("", type = type))
+      ensure_directory(contrib)
+      writeLines(index, con = file.path(contrib, "PACKAGES"))
+    }
+
+    fmt <- if (renv_platform_windows()) "file:///%s" else "file://%s"
+    repos <- c(getOption("repos"), OTHER = sprintf(fmt, renv_path_normalize(other)))
+    renv_scope_options(repos = repos)
+
+    expect_equal(renv_graph_description_repository(record)$Version, "2.0.0")
+
+  })
+
   records <- install("waffle")
 
   expect_equal(renv_package_version("waffle"), "1.0.0")
