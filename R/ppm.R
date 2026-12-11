@@ -34,6 +34,56 @@ renv_ppm_normalize <- function(url) {
   sub("/bin/linux/[^/]+/[^/]+/?$", "", url)
 }
 
+# the source repository to record in place of a binary repository, where
+# renv_ppm_transform() could turn it back into a binary repository; nothing
+# else would, so any other binary repository is left as it is (#2605)
+renv_ppm_source <- function(url) {
+
+  srcurl <- renv_ppm_normalize(url)
+
+  # renv_ppm_transform_impl() accepts only '<repository>/<snapshot>', and
+  # the root of an r-universe
+  path <- sub("^[^:]+://[^/]*", "", srcurl)
+  accepted <- grepl("^/[^/]+/[^/]+", path) | renv_ppm_runiverse(srcurl)
+  srcurl[!accepted] <- url[!accepted]
+
+  srcurl
+
+}
+
+# is this the repository of an r-universe? each universe serves its Linux
+# binaries from '<universe>/bin/linux/<distribution>-<architecture>/<R version>',
+# along with the sources of the packages it has no binaries of for that
+# platform. see https://docs.r-universe.dev/install/binaries.html
+renv_ppm_runiverse <- function(url) {
+  grepl("^https?://[^/]+[.]r-universe[.]dev/*$", url)
+}
+
+renv_ppm_runiverse_binurl <- function(url, platform) {
+  version <- renv_version_maj_min(getRversion())
+  subdir <- sprintf("bin/linux/%s-%s/%s", platform, R.version$arch, version)
+  paste(sub("/+$", "", url), subdir, sep = "/")
+}
+
+# the repositories to use on this platform in place of those in a lockfile,
+# which can name binary repositories for the platform it was written on
+renv_ppm_retarget <- function(repos) {
+
+  repos <- convert(repos, "character")
+  srcurls <- renv_ppm_normalize(repos)
+  binurls <- renv_ppm_transform(srcurls)
+
+  # on Linux, the source repository is of no use in place of a binary
+  # repository unless its host turns out to be a Package Manager instance
+  if (identical(renv_ppm_os(), "__linux__")) {
+    unchanged <- binurls == srcurls
+    binurls[unchanged] <- repos[unchanged]
+  }
+
+  binurls
+
+}
+
 renv_ppm_is_manylinux <- function(url) {
   grepl("/__linux__/manylinux_\\d+_\\d+/", url)
 }
@@ -86,16 +136,6 @@ renv_ppm_transform_impl <- function(url) {
   if (inherits(parts, "error"))
     return(url)
 
-  # only attempt to transform URLs that are formatted like PPM urls:
-  #
-  #   https://ppm.company.org/cran/checkpoint/id
-  #
-  # in particular, there should be at least two trailing
-  # alphanumeric path components
-  pattern <- "/[^/]+/[^/]+"
-  if (!grepl(pattern, parts$path))
-    return(url)
-
   # check if this is an 'ignored' URL; that is, a repository which we
   # know is not a PPM URL
   mirrors <- renv_cran_mirrors()
@@ -106,6 +146,21 @@ renv_ppm_transform_impl <- function(url) {
   )
 
   if (sub("/+$", "", url) %in% sub("/+$", "", ignored))
+    return(url)
+
+  # an r-universe answers for any platform, with sources where it has no
+  # binaries, so there is nothing to ask it first
+  if (renv_ppm_runiverse(url))
+    return(renv_ppm_runiverse_binurl(url, platform))
+
+  # only attempt to transform URLs that are formatted like PPM urls:
+  #
+  #   https://ppm.company.org/cran/checkpoint/id
+  #
+  # in particular, there should be at least two trailing
+  # alphanumeric path components
+  pattern <- "/[^/]+/[^/]+"
+  if (!grepl(pattern, parts$path))
     return(url)
 
   # if this is a 'known' PPM instance, then skip the query step

@@ -141,18 +141,19 @@ restore <- function(project = NULL,
     renv_sysreqs_check(sysreqs, prompt = prompt)
   }
 
-  # a lockfile written by an older version of renv can name a binary
-  # repository for the platform it was created on; use its source repository
-  lockrepos <- lockfile$R$Repositories
-  if (renv_ppm_enabled())
-    lockrepos <- map(lockrepos, renv_ppm_normalize)
-
   # override repositories if requested
-  repos <- repos %||% config$repos.override() %||% lockrepos
+  override <- repos %||% config$repos.override()
+  repos <- override %||% lockfile$R$Repositories
 
-  # transform PPM repositories if appropriate
-  if (renv_ppm_enabled())
-    repos <- renv_ppm_transform(repos)
+  # transform PPM repositories if appropriate. a lockfile written by an older
+  # version of renv can name a binary repository for the platform it was
+  # created on, whereas the repositories given for this call are used as given
+  if (renv_ppm_enabled()) {
+    if (is.null(override))
+      repos <- renv_ppm_retarget(repos)
+    else
+      repos <- renv_ppm_transform(repos)
+  }
 
   if (length(repos))
     renv_scope_options(repos = convert(repos, "character"))
@@ -750,14 +751,11 @@ renv_restore_normalize_impl <- function(record) {
   # need to look for pak where it will be installed from
   record <- renv_pak_record_repository(record)
 
-  # transform binary repository URLs into source URLs
+  # use the repository for this platform in place of a binary repository
   if (config$ppm.enabled()) {
     repository <- record[["Repository"]] %||% ""
-    if (nzchar(repository)) {
-      srcurl <- renv_ppm_normalize(repository)
-      binurl <- renv_ppm_transform(srcurl)
-      record[["Repository"]] <- binurl
-    }
+    if (nzchar(repository))
+      record[["Repository"]] <- renv_ppm_retarget(repository)
   }
 
   # apply override if set

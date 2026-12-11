@@ -39,7 +39,7 @@ renv_lockfile_init_r_repos <- function(project, repos = getOption("repos")) {
 
   # remove PPM bits from URL
   if (renv_ppm_enabled())
-    repos <- renv_ppm_normalize(repos)
+    repos <- renv_ppm_source(repos)
 
   # all done; return as list
   convert(repos, "list")
