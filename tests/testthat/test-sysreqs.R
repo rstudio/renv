@@ -629,7 +629,7 @@ test_that("system commands are elevated with sudo unless running as root", {
     # command substitution is expanded by the calling shell, so it is left alone;
     # commands that chain or pipe are wrapped so that all of them are elevated
     expect_equal(
-      renv_sysreqs_sudo(commands),
+      renv_sysreqs_sudo_shell(commands),
       c(
         "sudo dnf install -y epel-release",
         "sudo subscription-manager repos --enable codeready-builder-for-rhel-8-$(arch)-rpms",
@@ -638,6 +638,8 @@ test_that("system commands are elevated with sudo unless running as root", {
       )
     )
 
+    expect_equal(renv_sysreqs_sudo_shell(character()), character())
+    expect_equal(renv_sysreqs_sudo("dnf install -y zlib-devel"), "sudo dnf install -y zlib-devel")
     expect_equal(renv_sysreqs_sudo(character()), character())
 
   })
@@ -650,10 +652,117 @@ test_that("system commands are elevated with sudo unless running as root", {
       replacement = function() TRUE
     )
 
-    expect_equal(renv_sysreqs_sudo(commands), commands)
+    expect_equal(renv_sysreqs_sudo_shell(commands), commands)
+    expect_equal(renv_sysreqs_sudo_shell(character()), character())
+    expect_equal(renv_sysreqs_sudo("dnf install -y zlib-devel"), "dnf install -y zlib-devel")
     expect_equal(renv_sysreqs_sudo(character()), character())
 
   })
+
+})
+
+# https://github.com/rstudio/renv/issues/2632
+test_that("the rustup installer is not elevated with sudo", {
+
+  renv_scope_binding(the, "os", "linux")
+  renv_scope_binding(the, "distro", "ubuntu")
+  renv_scope_binding(the, "platform", list(VERSION_ID = "24.04"))
+
+  renv_scope_binding(
+    envir       = asNamespace("renv"),
+    symbol      = "renv_sysreqs_root",
+    replacement = function() FALSE
+  )
+
+  sysreqs <- list(gifski = "Cargo (Rust's package manager), rustc", zlib = "zlib")
+  sysdeps <- map(sysreqs, renv_sysreqs_resolve)
+
+  output <- capture.output(renv_sysreqs_report(sysdeps, "ubuntu", TRUE))
+  expect_equal(unname(output), c(
+    "curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- --no-modify-path -y",
+    "sudo apt install -y zlib1g-dev"
+  ))
+
+})
+
+# https://github.com/rstudio/renv/issues/2632
+test_that("the install command for an unknown distribution is not wrapped", {
+
+  renv_scope_options(renv.sysreqs.installer = NULL)
+
+  renv_scope_binding(
+    envir       = asNamespace("renv"),
+    symbol      = "renv_sysreqs_root",
+    replacement = function() FALSE
+  )
+
+  sysdeps <- list(list(packages = c("libxml2-devel", "libcurl-devel")))
+
+  output <- capture.output(renv_sysreqs_report(sysdeps, "gentoo", TRUE))
+  expect_equal(unname(output), "sudo <install> -y libcurl-devel libxml2-devel")
+
+})
+
+test_that("pre-install commands are reported when no system packages are required", {
+
+  renv_scope_binding(the, "os", "linux")
+  renv_scope_binding(the, "distro", "ubuntu")
+  renv_scope_binding(the, "platform", list(VERSION_ID = "24.04"))
+
+  renv_scope_binding(
+    envir       = asNamespace("renv"),
+    symbol      = "renv_sysreqs_root",
+    replacement = function() FALSE
+  )
+
+  # the rule for Rust has a pre-install command, and no system packages
+  sysreqs <- list(gifski = "Cargo (Rust's package manager), rustc")
+  sysdeps <- map(sysreqs, renv_sysreqs_resolve)
+  expect_length(unlist(map(sysdeps, `[[`, "packages")), 0L)
+
+  output <- capture.output(renv_sysreqs_report(sysdeps, "ubuntu", TRUE))
+  expect_equal(
+    unname(output),
+    "curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- --no-modify-path -y"
+  )
+
+  # nothing is reported when there is nothing to run
+  sysdeps <- list(R6 = NULL)
+  expect_equal(capture.output(renv_sysreqs_report(sysdeps, "ubuntu", TRUE)), character())
+
+})
+
+test_that("every distribution in the rules database has an installer", {
+
+  renv_scope_options(renv.sysreqs.installer = NULL)
+
+  dependencies <- unlist(map(renv_sysreqs_rules(), `[[`, "dependencies"), recursive = FALSE)
+  constraints <- unlist(map(dependencies, `[[`, "constraints"), recursive = FALSE)
+  distros <- unique(unlist(map(constraints, `[[`, "distribution")))
+  expect_true("centos" %in% distros)
+
+  installers <- map_chr(distros, renv_sysreqs_installer)
+  expect_equal(distros[installers == "<install>"], character())
+  expect_equal(renv_sysreqs_installer("centos"), "yum install")
+
+})
+
+# a new kind of pre-install command in an updated rules database shows up here,
+# so that whether it should run as root gets decided rather than assumed
+test_that("the pre-install commands in the rules database are elevated as expected", {
+
+  renv_scope_binding(
+    envir       = asNamespace("renv"),
+    symbol      = "renv_sysreqs_root",
+    replacement = function() FALSE
+  )
+
+  dependencies <- unlist(map(renv_sysreqs_rules(), `[[`, "dependencies"), recursive = FALSE)
+  commands <- unique(unlist(map(dependencies, `[[`, "pre_install")))
+  commands <- sort(commands, method = "radix")
+
+  # the default transform turns the backslashes of quoted commands into slashes
+  expect_snapshot(writeLines(renv_sysreqs_sudo_shell(commands)), transform = identity)
 
 })
 
