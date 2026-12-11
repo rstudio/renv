@@ -5,6 +5,10 @@ on:
     branches: [main, master]
   pull_request:
     branches: [main, master]
+  # the slow tests use external services; a weekly run shows a change in one
+  # of them on its own, not on whichever pull request is open at the time
+  schedule:
+    - cron: "23 7 * * 1"
 
 name: slow-tests
 

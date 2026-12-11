@@ -78,6 +78,10 @@ test_that("bootstrapping functions standalone", {
 
   renv_tests_scope()
 
+  # the test repository has both versions; without this, CRAN is asked for
+  # the one that the test repository has only in its archive
+  renv_scope_options(renv.bootstrap.repos = character())
+
   # get all bootstrap APIs in package
   renv <- asNamespace("renv")
   keys <- ls(envir = renv, pattern = "^renv_bootstrap_", all.names = TRUE)

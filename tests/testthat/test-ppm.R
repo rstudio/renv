@@ -795,6 +795,93 @@ test_that("r-universe binary repositories are written to the lockfile as source 
 
 })
 
+# https://github.com/rstudio/renv/issues/2615
+test_that("the repositories of a lockfile are written back the same on every platform", {
+  skip_on_cran()
+
+  srcurls <- c(
+    ropensci = "https://ropensci.r-universe.dev",
+    CRAN     = "https://packagemanager.posit.co/cran/latest"
+  )
+
+  # the binary repositories of this platform, were it Ubuntu 24.04
+  version <- renv_version_maj_min(getRversion())
+  fmt <- "https://ropensci.r-universe.dev/bin/linux/noble-%s/%s"
+  binurls <- c(
+    ropensci = sprintf(fmt, R.version$arch, version),
+    CRAN     = "https://packagemanager.posit.co/cran/__linux__/noble/latest"
+  )
+
+  # the same repositories, as lockfiles written on another distribution with
+  # another version of R can name them
+  lockfiles <- list(
+    srcurls,
+    c(
+      ropensci = "https://ropensci.r-universe.dev/bin/linux/jammy-x86_64/4.4",
+      CRAN     = "https://packagemanager.posit.co/cran/__linux__/jammy/latest"
+    ),
+    c(
+      ropensci = "https://ropensci.r-universe.dev/bin/linux/jammy-x86_64/4.4/",
+      CRAN     = "https://packagemanager.posit.co/cran/latest/bin/linux/jammy-x86_64/4.4"
+    )
+  )
+
+  renv_tests_scope()
+  renv_scope_envvars(RENV_PPM_PLATFORM = "noble")
+
+  for (os in c("__linux__", "__macos__", "__windows__")) {
+
+    renv_scope_envvars(RENV_PPM_OS = os)
+    loaded <- if (os == "__linux__") binurls else srcurls
+
+    for (repos in lockfiles) {
+
+      info <- paste(os, repos[["CRAN"]])
+
+      renv_load_r_repos(as.list(repos))
+      expect_equal(getOption("repos"), loaded, info = info)
+
+      lockfile <- snapshot(lockfile = NULL)
+      actual <- convert(lockfile$R$Repositories, "character")
+      expect_identical(actual, srcurls, info = info)
+
+    }
+
+  }
+
+})
+
+# https://github.com/rstudio/renv/issues/2615
+test_that("a package from an r-universe is installed as a binary on Linux", {
+  skip_slow()
+  skip_if_not(renv_platform_linux(), "Linux binaries are only used on Linux")
+  skip_if(is.null(renv_ppm_platform()), "unknown Linux distribution")
+
+  # ask for the universe's sources to learn whether it can be reached, so
+  # that a change in where it keeps its Linux binaries fails, not skips
+  universe <- c(RSTUDIO = "https://rstudio.r-universe.dev")
+  skip_if_unavailable(file.path(universe, "src/contrib/PACKAGES"))
+
+  # rstudioapi has no compiled code and needs no other package. a universe
+  # builds packages with compiled code for one distribution only, but serves
+  # binaries of the others under the name of any distribution
+  renv_tests_scope("rstudioapi", isolated = TRUE)
+  renv_scope_options(renv.verbose = TRUE)
+
+  # as when a project whose lockfile names the universe is loaded
+  renv_load_r_repos(as.list(universe))
+  expect_match(getOption("repos")[["RSTUDIO"]], "/bin/linux/", fixed = TRUE)
+
+  output <- capture.output(install("rstudioapi"))
+  expect_match(output, "installed binary", fixed = TRUE, all = FALSE)
+
+  lockfile <- snapshot(lockfile = NULL)
+  expect_identical(convert(lockfile$R$Repositories, "character"), universe)
+  expect_false(is.null(lockfile$Packages$rstudioapi))
+  expect_no_match(unlist(lockfile$Packages$rstudioapi), "/bin/linux/", fixed = TRUE)
+
+})
+
 test_that("bin/linux repository URLs that cannot be recreated are recorded, and used on Linux", {
   skip_on_cran()
   skip_on_os("windows")
