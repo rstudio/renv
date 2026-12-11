@@ -153,6 +153,13 @@ renv_sandbox_generate <- function(sandbox) {
     priority = priority
   )
 
+  if (renv_platform_unix()) {
+    # remove broken links left behind by removed system packages
+    entries <- list.files(sandbox, full.names = TRUE)
+    stale <- entries[!basename(entries) %in% syspkgs$Package]
+    unlink(stale[renv_file_broken(stale)], recursive = FALSE, expand = FALSE)
+  }
+
   # link into sandbox
   sources <- with(syspkgs, file.path(LibPath, Package))
   targets <- with(syspkgs, file.path(sandbox, Package))
