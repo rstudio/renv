@@ -105,6 +105,9 @@ from the combination of packages in use. For example, a project that uses
 assumed to also require \code{dbplyr}, which \code{dplyr} loads at runtime when working
 with databases. These rules are defined by the \code{renv.dependencies.implied}
 \R option; set it to an empty list (\code{options(renv.dependencies.implied = list())}) to disable this inference entirely.
+Dependencies inferred by these rules have \code{NA} in the \code{Source} column.
+Inference uses the packages detected across the project. A file that
+explicitly calls \code{library(dbplyr)} is recorded as that dependency's source.
 
 If you find that renv's dependency discovery misses one or more packages
 that you actually use in your project, one escape hatch is to include a file

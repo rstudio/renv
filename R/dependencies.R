@@ -45,6 +45,9 @@
 #' with databases. These rules are defined by the `renv.dependencies.implied`
 #' \R option; set it to an empty list (`options(renv.dependencies.implied =
 #' list())`) to disable this inference entirely.
+#' Dependencies inferred by these rules have `NA` in the `Source` column.
+#' Inference uses the packages detected across the project. A file that
+#' explicitly calls `library(dbplyr)` is recorded as that dependency's source.
 #'
 #' If you find that renv's dependency discovery misses one or more packages
 #' that you actually use in your project, one escape hatch is to include a file
