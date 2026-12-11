@@ -57,6 +57,70 @@ test_that("restore(clean = TRUE) removes packages not in the lockfile", {
 
 })
 
+test_that("restore(library = <lib>, clean = TRUE) removes packages from that library", {
+
+  renv_tests_scope("egg")
+  init()
+
+  renv_scope_options(renv.config.auto.snapshot = FALSE)
+  install("phone")
+
+  other <- renv_scope_tempfile("renv-library-")
+  ensure_directory(other)
+  install(c("egg", "phone"), library = other)
+
+  restore(library = other, clean = TRUE)
+  expect_false(renv_package_installed("phone", lib.loc = other))
+  expect_true(renv_package_installed("egg", lib.loc = other))
+  expect_true(renv_package_installed("phone", lib.loc = renv_paths_library()))
+
+})
+
+test_that("restore(clean = TRUE) uses the project library once the user activates the project", {
+
+  renv_tests_scope("egg")
+  init()
+
+  renv_scope_options(renv.config.auto.snapshot = FALSE)
+  install("phone")
+
+  # a second project, which is not loaded
+  project <- renv_scope_tempfile("renv-project-")
+  ensure_directory(project)
+  file.copy("renv.lock", project)
+
+  library <- renv_paths_library(project = project)
+  ensure_directory(library)
+  install("phone", library = library)
+
+  local_mocked_bindings(renv_activate_prompt = function(...) TRUE)
+  restore(project = project, clean = TRUE)
+  expect_true(renv_package_installed("egg", lib.loc = library))
+  expect_false(renv_package_installed("phone", lib.loc = library))
+  expect_true(renv_package_installed("phone", lib.loc = renv_libpaths_active()))
+
+})
+
+test_that("restore(clean = TRUE) leaves recommended packages in the system library", {
+
+  renv_tests_scope()
+
+  system <- renv_libpaths_system()
+  skip_if_not(renv_package_installed("MASS", lib.loc = system))
+
+  removable <- renv_restore_removable("MASS", system, system)
+  expect_equal(removable, character())
+
+  # in any other library, a recommended package is removed like any other
+  other <- renv_scope_tempfile("renv-library-")
+  ensure_directory(file.path(other, "MASS"))
+  file.copy(file.path(system, "MASS/DESCRIPTION"), file.path(other, "MASS"))
+
+  removable <- renv_restore_removable("MASS", c(other, system), other)
+  expect_equal(removable, "MASS")
+
+})
+
 test_that("renv.records can be used to override records during restore", {
 
   renv_tests_scope("bread")

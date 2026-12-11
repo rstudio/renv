@@ -110,8 +110,11 @@ restore <- function(project = NULL,
   transactional <- transactional %||% config$install.transactional()
   renv_scope_options(renv.config.install.transactional = transactional)
 
-  # check and ask user if they need to activate first
-  renv_activate_prompt("restore", library, prompt, project)
+  # check and ask user if they need to activate first. an activated project
+  # is loaded only once the session restarts, so the library the user chose
+  # by activating it is not yet on the library paths
+  if (renv_activate_prompt("restore", library, prompt, project))
+    libpaths <- renv_libpaths_resolve(renv_paths_library(project = project))
 
   # activate the requested library (place at front of library paths)
   library <- nth(libpaths, 1L)
@@ -164,7 +167,7 @@ restore <- function(project = NULL,
     renv_pak_init(lockfile = lockfile, project = project)
 
     # pak doesn't handle package removals, so when clean = TRUE we drop
-    # unused packages from the project library ourselves before delegating
+    # unused packages from the target library ourselves before delegating
     # the install to pak
     if (clean)
       renv_pak_restore_clean(lockfile, libpaths, library, project, packages, exclude, prompt)
@@ -211,12 +214,9 @@ restore <- function(project = NULL,
   # don't remove packages unless 'clean = TRUE'
   diff <- renv_vector_diff(diff, if (!clean) "remove")
 
-  # only remove packages from the project library
-  ispkg <- map_lgl(names(diff), function(package) {
-    path <- find.package(package, lib.loc = libpaths, quiet = TRUE)
-    identical(dirname(path), library)
-  })
-  diff <- diff[!(diff == "remove" & !ispkg)]
+  # only remove packages from the target library
+  removable <- renv_restore_removable(names(diff), libpaths, library)
+  diff <- diff[!(diff == "remove" & !names(diff) %in% removable)]
 
   # don't take any actions with ignored packages
   ignored <- renv_project_ignored_packages(project = project)
@@ -293,18 +293,18 @@ restore <- function(project = NULL,
   }
 
   # perform the restore
-  records <- renv_restore_run_actions(project, diff, current, lockfile, descriptions, retry)
+  records <- renv_restore_run_actions(project, library, diff, current, lockfile, descriptions, retry)
   renv_restore_successful(records, prompt, project)
 }
 
-renv_restore_run_actions <- function(project, actions, current, lockfile, descriptions = NULL, retry = NULL) {
+renv_restore_run_actions <- function(project, library, actions, current, lockfile, descriptions = NULL, retry = NULL) {
 
   lockrecords <- renv_lockfile_records(lockfile)
 
   # first, handle package removals
   removes <- actions[actions == "remove"]
   enumerate(removes, function(package, action) {
-    renv_restore_remove(project, package, current)
+    renv_restore_remove(library, package, current)
   })
 
   # next, handle installs
@@ -652,13 +652,37 @@ renv_restore_report_actions <- function(actions, current, lockfile) {
 
 # nocov end
 
-renv_restore_remove <- function(project, package, lockfile) {
+# the packages, of those given, that restore(clean = TRUE) may remove: the
+# ones installed in the library being restored into
+renv_restore_removable <- function(packages, libpaths, library) {
+
+  installed <- map_lgl(packages, function(package) {
+    path <- find.package(package, lib.loc = libpaths, quiet = TRUE)
+    identical(dirname(path), library)
+  })
+  packages <- packages[installed]
+
+  # in a project that isn't loaded, the library being restored into can be
+  # R's system library. lockfiles rarely record the recommended packages
+  # installed there, so removing them would leave R without them (#2636)
+  if (!renv_file_same(library, renv_libpaths_system()))
+    return(packages)
+
+  db <- installed_packages(lib.loc = library, priority = "NA")
+  intersect(packages, db$Package)
+
+}
+
+renv_restore_remove <- function(library, package, lockfile) {
   records <- renv_lockfile_records(lockfile)
   record <- records[[package]]
   printf("- Removing %s [%s] ... ", package, record$Version)
-  paths <- renv_paths_library(project = project, package)
-  recursive <- renv_file_type(paths) == "directory"
-  unlink(paths, recursive = recursive)
+
+  # the packages to remove were found in this library, which need not be
+  # the project library (#2636)
+  path <- file.path(library, package)
+  recursive <- renv_file_type(path) == "directory"
+  unlink(path, recursive = recursive)
   writef("OK [removed from library]")
   TRUE
 }
