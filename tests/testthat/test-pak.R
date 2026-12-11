@@ -773,6 +773,15 @@ test_that("update() with pak leaves packages from the cellar as they are (#2635)
   quietly(update())
   expect_equal(unname(args), "bread")
 
+  # nor a package whose source isn't known
+  unlink(file.path(cellar, "skeleton_1.0.0.tar.gz"))
+  record <- renv_snapshot_description(package = "skeleton")
+  expect_equal(record$Source, "unknown")
+
+  args <- NULL
+  quietly(update())
+  expect_equal(unname(args), "bread")
+
 })
 
 test_that("update(check = TRUE) reports updates without installing them with pak (#2586)", {
