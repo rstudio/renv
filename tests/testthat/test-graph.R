@@ -1131,7 +1131,7 @@ test_that("the archive of a repository with a custom binary package type is foun
   platform <- .Platform
   platform$pkgType <- "linux.binary.ubuntu-jammy"
   renv_scope_binding(baseenv(), ".Platform", platform)
-  renv_scope_options(pkgType = "binary")
+  renv_scope_options(pkgType = "binary", renv.config.ppm.enabled = FALSE)
 
   # a repository with bread 1.0.0 as a binary, and bread 0.0.1 in its archive
   repopath <- renv_scope_tempfile("renv-repos-")
