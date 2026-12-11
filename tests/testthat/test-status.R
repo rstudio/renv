@@ -164,6 +164,22 @@ test_that("status() version check can be disabled", {
 
 })
 
+test_that("status() accepts a lockfile whose R version is not a version number", {
+
+  # https://github.com/rstudio/renv/issues/2629
+  skip_on_cran()
+
+  project <- renv_tests_scope("bread")
+  init()
+
+  lockfile <- renv_lockfile_read(file = "renv.lock")
+  lockfile$R$Version <- "devel"
+  renv_lockfile_write(lockfile, file = "renv.lock")
+
+  expect_true(status()$synchronized)
+
+})
+
 test_that("status() uses settings$snapshot.dev() as default for dev parameter", {
 
   renv_tests_scope()

@@ -110,6 +110,14 @@ renv_version_parts <- function(version, n) {
 
 }
 
+# can 'version' be compared with another version? renv records a version
+# number as the lockfile's R version, but the 'r.version' setting accepts
+# any string, a lockfile can be edited by hand or written by another tool,
+# and older versions of renv could write an empty array (#2629)
+renv_version_valid <- function(version) {
+  length(version) == 1L && !is.na(numeric_version(version, strict = FALSE))
+}
+
 renv_version_maj_min <- function(version) {
   parts <- renv_version_parts(version, 2L)
   paste(parts, collapse = ".")

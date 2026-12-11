@@ -491,12 +491,8 @@ renv_restore_recover <- function(failed,
 
 renv_restore_report_version <- function(lockfile, fmt) {
 
-  # a lockfile edited by hand, or written by another tool, can record
-  # something that is not a version number, such as "devel", and older
-  # versions of renv could write an empty array; there is nothing to
-  # compare then, and the lockfile is still restored (#2629)
   version <- lockfile$R$Version
-  if (!pstring(version) || is.na(numeric_version(version, strict = FALSE)))
+  if (!renv_version_valid(version))
     return(invisible(FALSE))
 
   # compare major and minor versions only, as load() and status() do
