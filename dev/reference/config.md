@@ -137,7 +137,7 @@ points) to reference packages installed in the cache. Set this to
 `FALSE` if you'd prefer to copy packages from the cache into your
 project library. Enabled by default, except on Windows where this
 feature is only enabled if the project library and global package cache
-are on the same volume. Defaults to `NULL`.
+are on the same volume.
 
 ### renv.config.dependency.errors
 
@@ -434,8 +434,7 @@ Be quiet during startup? When set, renv will not display the typical
 
 Check that the project library is synchronized with the lockfile on
 load? By default, the check runs only in interactive sessions. Set this
-option to `TRUE` to run it in non-interactive sessions as well. Defaults
-to `NULL`.
+option to `TRUE` to run it in non-interactive sessions as well.
 
 ### renv.config.sysreqs.check
 

@@ -773,6 +773,11 @@ configuration option).
 - Fixed a memory leak that slowed garbage collection in long-running R
   sessions.
 
+- [`?renv::config`](https://rstudio.github.io/renv/dev/reference/config.md)
+  no longer says that the `cache.symlinks` and `synchronized.check`
+  options default to `NULL`.
+  ([\#2630](https://github.com/rstudio/renv/issues/2630))
+
 ## renv 1.3.1
 
 CRAN release: 2026-10-06

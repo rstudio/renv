@@ -165,6 +165,7 @@
 <li><p>renv no longer supports BiocInstaller, the package used to install Bioconductor packages with R versions older than 3.5.0. (<a href="https://github.com/rstudio/renv/issues/1492" class="external-link">#1492</a>)</p></li>
 <li><p>A time limit set with <code><a href="https://rdrr.io/r/base/setTimeLimit.html" class="external-link">setTimeLimit()</a></code> is no longer lost when it passes while renv is waiting for a lock, or cleaning up after an operation. (<a href="https://github.com/rstudio/renv/issues/2486" class="external-link">#2486</a>, <a href="https://github.com/rstudio/renv/issues/2497" class="external-link">#2497</a>)</p></li>
 <li><p>Fixed a memory leak that slowed garbage collection in long-running R sessions.</p></li>
+<li><p><code><a href="../reference/config.html">?renv::config</a></code> no longer says that the <code>cache.symlinks</code> and <code>synchronized.check</code> options default to <code>NULL</code>. (<a href="https://github.com/rstudio/renv/issues/2630" class="external-link">#2630</a>)</p></li>
 </ul></div>
 </div>
     <div class="section level2">
