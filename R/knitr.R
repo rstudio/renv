@@ -93,15 +93,8 @@ renv_knitr_options_chunk <- function(code) {
 
   # check for error and report if this is in dependency discovery
   if (inherits(params, "error")) {
-
-    state <- renv_dependencies_state()
-    if (!is.null(state)) {
-      problem <- list(file = state$path %||% "<unknown>", error = params)
-      state$problems$push(problem)
-    }
-
+    renv_dependencies_error_push(error = params)
     return(list())
-
   }
 
   # return parsed params
