@@ -98,7 +98,7 @@ renv_pak_recorded <- function(lockfile, project) {
     return(FALSE)
 
   # snapshot() reports a lockfile that cannot be read
-  lockfile <- catch(renv_lockfile_read(path))
+  lockfile <- catch(quietly(renv_lockfile_read(path)))
   if (inherits(lockfile, "error"))
     return(FALSE)
 

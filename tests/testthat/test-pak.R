@@ -2358,6 +2358,31 @@ test_that("snapshot() keeps the pak recorded in the lockfile it updates (#2625)"
 
 })
 
+test_that("looking for a pak record doesn't report a lockfile that cannot be read (#2625)", {
+
+  project <- renv_tests_scope("bread")
+  init()
+
+  contents <- heredoc('
+    <<<<<<< HEAD
+    {}
+    =======
+    {}
+    >>>>>>> other
+  ')
+
+  writeLines(contents, con = "renv.lock")
+
+  # snapshot() reads the lockfile itself, and reports the problem then
+  renv_scope_options(renv.verbose = TRUE, renv.caution.verbose = TRUE)
+  expect_error(renv_lockfile_read("renv.lock"), "merge conflict markers")
+
+  output <- capture.output(recorded <- renv_pak_recorded("renv.lock", project))
+  expect_false(recorded)
+  expect_equal(output, character())
+
+})
+
 test_that("lockfile() keeps the pak recorded in the lockfile it writes (#2625)", {
 
   renv_tests_scope("bread")
