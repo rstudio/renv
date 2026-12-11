@@ -264,6 +264,14 @@
   download progress could go unreported and, with R older than 4.0, the
   output shown for a failed package installation could be garbled. (#2528)
 
+* Fixed an issue where `renv::install()`, asked for a package without a
+  version, could install a binary older than the repository's source
+  version, yet report and cache it as the newer version, and install the
+  dependencies of the newer version. This happened when a binary was chosen
+  although the repository had not yet built one for the newest version; for
+  example, with the `pkgType` option set to `"binary"`, or on Windows without
+  Rtools. (#2608)
+
 ## pak integration
 
 These changes apply when pak integration is enabled (the `pak.enabled`

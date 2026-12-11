@@ -102,6 +102,8 @@ renv_tests_scope_repos_custom <- function(descriptions, scope = parent.frame()) 
   repos <- c(CRAN = sprintf(fmt, renv_path_normalize(repopath)))
   renv_scope_options(repos = repos, scope = scope)
 
+  invisible(repopath)
+
 }
 
 renv_tests_scope_crandb <- function(enabled = FALSE, scope = parent.frame()) {
