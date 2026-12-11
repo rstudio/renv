@@ -370,6 +370,21 @@
 - On Windows, renv no longer uses an installation of Rtools 4.4 with R
   4.5 and newer, which require Rtools 4.5.
 
+- renv now finds the Rtools installed for R for Windows on ARM64, which
+  has its own installation directory (`C:\rtools45-aarch64`) and
+  environment variable (`RTOOLS45_AARCH64_HOME`), and uses it only with
+  that build of R. Previously,
+  [`renv::install()`](https://rstudio.github.io/renv/dev/reference/install.md)
+  and
+  [`renv::restore()`](https://rstudio.github.io/renv/dev/reference/restore.md)
+  reported that Rtools was missing, and
+  [`renv::equip()`](https://rstudio.github.io/renv/dev/reference/equip.md)
+  could not tell that it had installed it. An Rtools installed into a
+  directory of another name is also now recognized, when the installer’s
+  environment variable (such as `RTOOLS45_HOME`) or the registry
+  describes it, and is accepted in `RENV_PATHS_RTOOLS`.
+  ([\#2634](https://github.com/rstudio/renv/issues/2634))
+
 - Fixed an issue on macOS and Windows where installing a package could
   fail with “worker failed to start” after a minute’s wait, when another
   program (such as a local proxy or an IDE) was listening on the port
@@ -391,6 +406,18 @@
   built one for the newest version; for example, with the `pkgType`
   option set to `"binary"`, or on Windows without Rtools.
   ([\#2608](https://github.com/rstudio/renv/issues/2608))
+
+- Fixed an issue where `renv::restore(clean = TRUE)`, when restoring
+  into a library other than the project library (with the `library`
+  argument, or in a project that is not loaded), left the packages it
+  reported removing in that library, and removed packages of the same
+  name from the project library instead.
+  [`renv::restore()`](https://rstudio.github.io/renv/dev/reference/restore.md)
+  also now restores into the project library when you choose, at its
+  prompt, to activate a project that is not loaded; it used to keep
+  using the library paths of the session. When the library restored into
+  is R’s system library, the recommended packages installed there are
+  not removed. ([\#2636](https://github.com/rstudio/renv/issues/2636))
 
 - Fixed an issue where
   [`renv::install()`](https://rstudio.github.io/renv/dev/reference/install.md)
