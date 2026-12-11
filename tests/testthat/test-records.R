@@ -426,6 +426,49 @@ test_that("git remotes are formatted using pkgdepends syntax for pak (#2378)", {
 
 })
 
+test_that("records which name no remote are formatted for pak (#2635)", {
+
+  renv_tests_scope()
+
+  cellar <- renv_scope_tempfile("renv-cellar-")
+  ensure_directory(cellar)
+  renv_scope_envvars(RENV_PATHS_CELLAR = cellar)
+  file.copy(renv_tests_path("local/skeleton/skeleton_1.0.0.tar.gz"), cellar)
+  archive <- file.path(cellar, "skeleton_1.0.0.tar.gz")
+
+  # as renv does, pak installs such a package from the cellar ...
+  for (source in c("Cellar", "unknown")) {
+    record <- list(Package = "skeleton", Version = "1.0.0", Source = source)
+    remote <- renv_record_format_remote(record, pak = TRUE)
+    expect_equal(remote, paste0("skeleton=local::", archive))
+  }
+
+  # ... or, when the cellar doesn't have it, from the repositories
+  record <- list(Package = "skeleton", Version = "1.0.2", Source = "Cellar")
+  remote <- renv_record_format_remote(record, pak = TRUE)
+  expect_equal(remote, "skeleton@1.0.2")
+
+  # the latest version of a package is the one the repositories have
+  remote <- renv_record_format_remote(record, pak = TRUE, versioned = FALSE)
+  expect_equal(remote, "skeleton")
+
+  # a record can declare the path to its archive, which comes before the cellar
+  other <- renv_scope_tempfile("renv-archives-")
+  ensure_directory(other)
+  file.copy(archive, other)
+  declared <- renv_path_normalize(file.path(other, "skeleton_1.0.0.tar.gz"))
+
+  record <- list(Package = "skeleton", Version = "1.0.0", Source = declared)
+  remote <- renv_record_format_remote(record, pak = TRUE)
+  expect_equal(remote, paste0("skeleton=local::", declared))
+
+  unlink(declared)
+  expect_error(renv_record_format_remote(record, pak = TRUE), "does not exist")
+
+  # without a package name, there is nothing to ask pak for
+  expect_error(renv_record_format_remote(NULL, pak = TRUE), "package name")
+
+})
 test_that("renv_record_source infers 'repository' from Repository field", {
 
   # a record with Source explicitly set uses that

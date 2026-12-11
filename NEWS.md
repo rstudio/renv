@@ -351,6 +351,15 @@ configuration option).
   a `DESCRIPTION` file without a `Package` field, as is common when
   `DESCRIPTION` is only used to declare dependencies. (#1692)
 
+* Fixed an issue where `renv::restore()` failed with "Can't find R package
+  in GitHub repo NULL/NULL" when the lockfile recorded a package from the
+  cellar, or one with an unknown source. Such a package is now installed
+  from the cellar or, when the cellar does not have it, from the
+  repositories, as it is without pak. `renv::update()`, which failed the
+  same way, no longer asks pak to update these packages, and
+  `renv::restore(packages = <...>)` no longer asks pak for packages that
+  are not recorded in the lockfile. (#2635)
+
 ## Dependency discovery
 
 * `renv::dependencies()` is now substantially faster: about four times

@@ -194,6 +194,12 @@ renv_record_format_remote <- function(record,
   subdir <- record[["RemoteSubdir"]]
   subdirsep <- if (pak) "/" else ":"
 
+  # a record needn't name a remote at all, as for a package from the cellar;
+  # pak would be asked for it as the GitHub repository 'NULL/NULL'
+  # https://github.com/rstudio/renv/issues/2635
+  if (pak && (is.null(user) || is.null(repo)))
+    return(renv_record_format_remote_pak_cellar(record, versioned = versioned))
+
   # renv's 'gitlab@host::' syntax isn't understood by pak (pkgdepends), and its
   # sub-directory syntax differs as well, so format those remotes separately
   # https://github.com/rstudio/renv/issues/2180
@@ -306,6 +312,32 @@ renv_record_format_remote_pak_gitlab <- function(record, versioned = TRUE) {
     stk$push("@", ref)
 
   paste(stk$data(), collapse = "")
+
+}
+
+# format, for pak, a record which names no remote. renv installs such a
+# package from the path its record declares, if any; otherwise from the cellar
+# or, failing that, from the repositories in use (see renv_retrieve_local()).
+# so pak is asked for one of
+#
+#   <package>=local::<path>
+#   <package>[@<version>]
+#
+# the cellar isn't searched for the latest version of a package
+renv_record_format_remote_pak_cellar <- function(record, versioned = TRUE) {
+
+  package <- record[["Package"]]
+  if (is.null(package))
+    stopf("cannot ask pak for a package whose record has no package name")
+
+  if (!versioned)
+    return(package)
+
+  path <- renv_retrieve_declared(record) %||% catch(renv_retrieve_cellar_find(record))
+  if (!inherits(path, "error"))
+    return(sprintf("%s=local::%s", package, path))
+
+  paste(c(package, record[["Version"]]), collapse = "@")
 
 }
 
