@@ -698,8 +698,52 @@ test_that("the install command for an unknown distribution is not wrapped", {
 
   sysdeps <- list(list(packages = c("libxml2-devel", "libcurl-devel")))
 
-  output <- capture.output(renv_sysreqs_report(sysdeps, "centos", TRUE))
+  output <- capture.output(renv_sysreqs_report(sysdeps, "gentoo", TRUE))
   expect_equal(unname(output), "sudo <install> -y libcurl-devel libxml2-devel")
+
+})
+
+test_that("pre-install commands are reported when no system packages are required", {
+
+  renv_scope_binding(the, "os", "linux")
+  renv_scope_binding(the, "distro", "ubuntu")
+  renv_scope_binding(the, "platform", list(VERSION_ID = "24.04"))
+
+  renv_scope_binding(
+    envir       = asNamespace("renv"),
+    symbol      = "renv_sysreqs_root",
+    replacement = function() FALSE
+  )
+
+  # the rule for Rust has a pre-install command, and no system packages
+  sysreqs <- list(gifski = "Cargo (Rust's package manager), rustc")
+  sysdeps <- map(sysreqs, renv_sysreqs_resolve)
+  expect_length(unlist(map(sysdeps, `[[`, "packages")), 0L)
+
+  output <- capture.output(renv_sysreqs_report(sysdeps, "ubuntu", TRUE))
+  expect_equal(
+    unname(output),
+    "curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- --no-modify-path -y"
+  )
+
+  # nothing is reported when there is nothing to run
+  sysdeps <- list(R6 = NULL)
+  expect_equal(capture.output(renv_sysreqs_report(sysdeps, "ubuntu", TRUE)), character())
+
+})
+
+test_that("every distribution in the rules database has an installer", {
+
+  renv_scope_options(renv.sysreqs.installer = NULL)
+
+  dependencies <- unlist(map(renv_sysreqs_rules(), `[[`, "dependencies"), recursive = FALSE)
+  constraints <- unlist(map(dependencies, `[[`, "constraints"), recursive = FALSE)
+  distros <- unique(unlist(map(constraints, `[[`, "distribution")))
+  expect_true("centos" %in% distros)
+
+  installers <- map_chr(distros, renv_sysreqs_installer)
+  expect_equal(distros[installers == "<install>"], character())
+  expect_equal(renv_sysreqs_installer("centos"), "yum install")
 
 })
 

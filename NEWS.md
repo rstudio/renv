@@ -529,6 +529,14 @@ configuration option).
   without `sudo`, as rustup installs Rust for the user who runs it.
   (#2124, #2632)
 
+* `renv::sysreqs()` now reports the commands to run before installing system
+  packages even when no system packages are required. Previously, it printed
+  nothing for a set of packages whose only system requirement was Rust, which
+  is installed by such a command. (#2645)
+
+* `renv::sysreqs()` now reports `yum install` as the install command for
+  CentOS, rather than the placeholder `<install>`. (#2645)
+
 * Fixed issues where R failed to start with "evaluation nested too deeply"
   when the renv autoloader was disabled: for a project in the user's home
   directory, and when `R_PROFILE_USER` named a profile that itself sources

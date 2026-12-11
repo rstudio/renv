@@ -228,13 +228,9 @@ sysreqs <- function(packages = NULL,
 
 renv_sysreqs_report <- function(sysdeps, distro, collapse) {
 
-  # collect all system packages
-  syspkgs <- map(sysdeps, `[[`, "packages")
-  allpkgs <- sort(unique(unlist(syspkgs)))
-  if (empty(allpkgs))
-    return()
-
-  # include pre-install commands as well, if any
+  # report pre-install commands, if any; these are reported even when no
+  # system packages are required, as some requirements (e.g. Rust) are
+  # installed by a pre-install command alone
   preinstall <- unique(unlist(map(sysdeps, `[[`, "pre_install")))
   preinstall <- renv_sysreqs_sudo_shell(preinstall)
   if (length(preinstall)) {
@@ -245,6 +241,12 @@ renv_sysreqs_report <- function(sysdeps, distro, collapse) {
       writeLines(preinstall)
     }
   }
+
+  # collect all system packages
+  syspkgs <- map(sysdeps, `[[`, "packages")
+  allpkgs <- sort(unique(unlist(syspkgs)))
+  if (empty(allpkgs))
+    return(invisible())
 
   # generate installation commands
   installer <- renv_sysreqs_installer(distro)
@@ -749,6 +751,7 @@ renv_sysreqs_installer <- function(distro) {
 
   case(
     distro == "alpine"     ~ "apk add",
+    distro == "centos"     ~ "yum install",
     distro == "debian"     ~ "apt install",
     distro == "fedora"     ~ "dnf install",
     distro == "opensuse"   ~ "zypper install",
