@@ -220,7 +220,8 @@ snapshot <- function(project  = NULL,
     exclude  = exclude,
     prompt   = prompt,
     force    = force,
-    dev      = dev
+    dev      = dev,
+    existing = lockfile
   )
 
   if (is.null(lockfile))

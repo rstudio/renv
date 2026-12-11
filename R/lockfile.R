@@ -174,22 +174,25 @@ renv_lockfile_create <- function(project,
                                  exclude = NULL,
                                  prompt = NULL,
                                  force = NULL,
-                                 dev = FALSE)
+                                 dev = FALSE,
+                                 existing = NULL)
 {
   libpaths <- libpaths %||% renv_libpaths_all()
   type <- type %||% settings$snapshot.type(project = project)
 
   # use a restart, so we can allow the user to install packages before snapshot
   lockfile <- withRestarts(
-    renv_lockfile_create_impl(project, type, libpaths, packages, exclude, prompt, force, dev = dev),
+    renv_lockfile_create_impl(project, type, libpaths, packages, exclude, prompt, force, dev = dev, existing = existing),
     renv_recompute_records = function() {
       renv_dynamic_reset()
-      renv_lockfile_create_impl(project, type, libpaths, packages, exclude, prompt, force, dev = dev)
+      renv_lockfile_create_impl(project, type, libpaths, packages, exclude, prompt, force, dev = dev, existing = existing)
     }
   )
 }
 
-renv_lockfile_create_impl <- function(project, type, libpaths, packages, exclude, prompt, force, dev = FALSE) {
+# 'existing' is the path to the lockfile the new one replaces, when that
+# isn't the project's own lockfile
+renv_lockfile_create_impl <- function(project, type, libpaths, packages, exclude, prompt, force, dev = FALSE, existing = NULL) {
 
   lockfile <- renv_lockfile_init(project)
 
@@ -202,8 +205,9 @@ renv_lockfile_create_impl <- function(project, type, libpaths, packages, exclude
       dev = dev
     )
 
-    installed <- renv_package_installed("pak", lib.loc = libpaths)
-    packages <- union(packages, renv_pak_dependency(installed))
+    # this may read the existing lockfile, so only ask when it matters
+    if (!"pak" %in% packages)
+      packages <- union(packages, renv_pak_dependency(libpaths, existing, project))
 
   }
 
