@@ -365,6 +365,99 @@ test_that("install() translates renv's gitlab remote syntax for pak (#2180)", {
 
 })
 
+test_that("install() only rewrites the ':' before a sub-directory for pak (#2638)", {
+
+  skip_on_cran()
+  skip_on_windows()
+  skip_if_not_installed("pak")
+  pak <- renv_namespace_load("pak")
+  renv_scope_options(renv.config.pak.enabled = TRUE)
+  renv_tests_scope()
+
+  args <- NULL
+  local_mocked_bindings(renv_pak_init = function(...) invisible(NULL))
+  local_mocked_bindings(
+    .package = "pak",
+    pkg_install = function(pkg, ...) {
+      args <<- pkg
+      invisible(data.frame(package = character()))
+    }
+  )
+
+  # pak separates a repository from a sub-directory with '/' (#2011)
+  specs <- c(
+    "user/repo:subdir",
+    "user/repo:path/to/subdir@main",
+    "pkg=github::user/repo:subdir#12"
+  )
+
+  quietly(install(specs))
+
+  expected <- c(
+    "user/repo/subdir?reinstall",
+    "user/repo/path/to/subdir@main?reinstall",
+    "pkg=github::user/repo/subdir#12?reinstall"
+  )
+
+  expect_equal(unname(args), expected)
+
+  # any other ':' is part of the spec
+  specs <- c(
+    "url::https://example.org:8443/src/contrib/pkg_1.0.tar.gz",
+    "url::https://user:token@example.org/pkg_1.0.tar.gz",
+    "git::https://git.example.org:8443/user/repo.git",
+    "local::C:\\Users\\me\\pkg_1.0.tar.gz",
+    "./path/to/pkg:1.0"
+  )
+
+  quietly(install(specs))
+  expect_equal(unname(args), paste0(specs, "?reinstall"))
+
+  # as it is in the specs renv formats from records
+  records <- list(
+
+    bread = list(
+      Package    = "bread",
+      Version    = "1.0.0",
+      Source     = "URL",
+      RemoteType = "url",
+      RemoteUrl  = "http://localhost:8080/src/contrib/bread_1.0.0.tar.gz"
+    ),
+
+    toast = list(
+      Package    = "toast",
+      Version    = "1.0.0",
+      Source     = "Git",
+      RemoteType = "git",
+      RemoteUrl  = "https://git.example.org:8443/user/toast.git",
+      RemoteRef  = "main"
+    ),
+
+    oatmeal = list(
+      Package        = "oatmeal",
+      Version        = "1.0.0",
+      Source         = "GitLab",
+      RemoteType     = "gitlab",
+      RemoteHost     = "gitlab.example.org:8443",
+      RemoteUsername = "group",
+      RemoteRepo     = "oatmeal",
+      RemoteRef      = "main"
+    )
+
+  )
+
+  quietly(install(records))
+
+  expected <- c(
+    "bread=url::http://localhost:8080/src/contrib/bread_1.0.0.tar.gz?reinstall",
+    "toast=git::https://git.example.org:8443/user/toast.git@main?reinstall",
+    "gitlab::https://gitlab.example.org:8443/group/oatmeal@main?reinstall"
+  )
+
+  expect_equal(unname(args), expected)
+
+})
+
 test_that("restore() translates gitlab remotes for pak (#2180)", {
 
   skip_on_cran()
