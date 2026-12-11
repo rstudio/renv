@@ -143,7 +143,7 @@ operating system the package does not support. An update that requires a
 newer version of a held-back package than the one installed is held back
 as well. Packages that are held back are reported by
 [`update()`](https://rstudio.github.io/renv/dev/reference/update.md),
-and can still be updated with
+and can still be updated by naming them in a call to
 [`install()`](https://rstudio.github.io/renv/dev/reference/install.md).
 
 This setting only applies to packages updated from package repositories,
