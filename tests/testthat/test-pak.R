@@ -2321,8 +2321,10 @@ test_that("pak stays in the lockfile for a collaborator without pak enabled (#26
   snapshot()
   expect_equal(renv_lockfile_load(project), recorded)
 
-  # without pak installed, the project is out of sync for them as well
+  # without pak installed, the project is out of sync for them as well:
+  # pak is a package the project uses, to be installed with restore()
   unlink(file.path(renv_libpaths_active(), "pak"), recursive = TRUE)
+  expect_snapshot(. <- status())
   expect_false(quietly(status())$synchronized)
 
   # a project can still opt out
@@ -2353,6 +2355,37 @@ test_that("snapshot() keeps the pak recorded in the lockfile it updates (#2625)"
 
   lockfile <- snapshot(lockfile = NULL)
   expect_null(renv_lockfile_records(lockfile)[["pak"]])
+
+})
+
+test_that("lockfile() keeps the pak recorded in the lockfile it writes (#2625)", {
+
+  renv_tests_scope("bread")
+  init()
+  renv_tests_pak_stub()
+
+  # the project's own lockfile doesn't record pak; 'other.lock' does
+  renv_scope_options(renv.config.pak.enabled = TRUE)
+  lockfile(to = "other.lock")
+
+  renv_scope_options(renv.config.pak.enabled = FALSE)
+  written <- lockfile(to = "other.lock")
+  expect_equal(renv_lockfile_records(written)[["pak"]]$Version, "99.99.99")
+
+  created <- lockfile()
+  expect_null(renv_lockfile_records(created)[["pak"]])
+
+  # and the other way around: a record in the project's lockfile says
+  # nothing about another lockfile
+  renv_scope_options(renv.config.pak.enabled = TRUE)
+  snapshot()
+
+  renv_scope_options(renv.config.pak.enabled = FALSE)
+  created <- lockfile()
+  expect_equal(renv_lockfile_records(created)[["pak"]]$Version, "99.99.99")
+
+  written <- lockfile(to = "new.lock")
+  expect_null(renv_lockfile_records(written)[["pak"]])
 
 })
 
