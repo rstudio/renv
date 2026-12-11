@@ -254,6 +254,16 @@
 * On Windows, renv no longer uses an installation of Rtools 4.4 with R 4.5
   and newer, which require Rtools 4.5.
 
+* renv now finds the Rtools installed for R for Windows on ARM64, which has
+  its own installation directory (`C:\rtools45-aarch64`) and environment
+  variable (`RTOOLS45_AARCH64_HOME`), and uses it only with that build of R.
+  Previously, `renv::install()` and `renv::restore()` reported that Rtools
+  was missing, and `renv::equip()` could not tell that it had installed it.
+  An Rtools installed into a directory of another name is also now
+  recognized, when the installer's environment variable (such as
+  `RTOOLS45_HOME`) or the registry describes it, and is accepted in
+  `RENV_PATHS_RTOOLS`. (#2634)
+
 * Fixed an issue on macOS and Windows where installing a package could fail
   with "worker failed to start" after a minute's wait, when another program
   (such as a local proxy or an IDE) was listening on the port renv chose for
