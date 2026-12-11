@@ -197,7 +197,10 @@ then in the project root; a module whose name starts with \verb{./} or \verb{../
 only looked for relative to the file that imports it. A file that can't be
 found is reported as a problem; see \strong{Errors} below.
 
-A file found this way is scanned even if it would otherwise be ignored.
+A file found this way is scanned even if it would otherwise be ignored. The
+exception is a file in a \code{renv} directory, such as the \code{renv/activate.R}
+script that a project's \code{.Rprofile} reads: those files belong to renv, and
+the packages they use aren't dependencies of your project.
 }
 
 \section{Errors}{

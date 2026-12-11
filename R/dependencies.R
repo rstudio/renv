@@ -142,7 +142,10 @@
 #' only looked for relative to the file that imports it. A file that can't be
 #' found is reported as a problem; see **Errors** below.
 #'
-#' A file found this way is scanned even if it would otherwise be ignored.
+#' A file found this way is scanned even if it would otherwise be ignored. The
+#' exception is a file in a `renv` directory, such as the `renv/activate.R`
+#' script that a project's `.Rprofile` reads: those files belong to renv, and
+#' the packages they use aren't dependencies of your project.
 #'
 #'
 #' # Errors
@@ -616,8 +619,10 @@ renv_dependencies_reference_resolve <- function(reference) {
   )
 
   found <- candidates[utils::file_test("-f", candidates)]
-  if (length(found))
-    return(renv_path_normalize(found[[1L]]))
+  if (length(found)) {
+    found <- renv_path_normalize(found[[1L]])
+    return(if (!renv_dependencies_reference_ignored(found, root)) found)
+  }
 
   fmt <- if (reference$type == "box")
     "could not find the module '%s' imported with box::use()"
@@ -627,6 +632,28 @@ renv_dependencies_reference_resolve <- function(reference) {
   error <- simpleError(sprintf(fmt, target))
   renv_dependencies_error_push(reference$file, error)
   NULL
+
+}
+
+# a renv directory holds renv's own files, like the autoloader that a project's
+# .Rprofile reads, and not the project's code: the packages those files use
+# aren't the project's dependencies. renv_dependencies_find_dir_children()
+# skips these directories for the same reason
+#
+# https://github.com/rstudio/renv/issues/2633
+renv_dependencies_reference_ignored <- function(path, root) {
+
+  if (is.null(root))
+    return(FALSE)
+
+  # a directory named 'renv' above the root says nothing about the file
+  root <- renv_path_normalize(root)
+  if (!renv_path_within(path, root))
+    return(FALSE)
+
+  relative <- renv_path_relative(path, root)
+  parts <- strsplit(dirname(relative), "/", fixed = TRUE)[[1L]]
+  "renv" %in% parts
 
 }
 
