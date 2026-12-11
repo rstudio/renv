@@ -2190,7 +2190,6 @@ renv_graph_install <- function(descriptions) {
       destinations[[pkg]] <- NULL
 
       status <- catch({
-        renv_scope_options(renv.download.headers = NULL)
         renv_scope_options(renv.verbose = FALSE)
         renv_retrieve_impl_one(pkg)
       })

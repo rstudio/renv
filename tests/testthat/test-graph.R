@@ -1786,6 +1786,48 @@ test_that("download failures report the underlying cause (#2340)", {
 
 })
 
+test_that("sequential retrieval keeps the renv.download.headers option (#2637)", {
+
+  renv_tests_scope(isolated = TRUE)
+  init()
+
+  # a repository that has egg only in its archive; the install graph leaves
+  # such a package to sequential retrieval
+  tarball <- file.path(
+    renv_tests_repopath(),
+    "src/contrib/Archive/egg/egg_0.1.0.tar.gz"
+  )
+  archive <- renv_tests_archive_repo(
+    package = "egg",
+    version = "0.1.0",
+    tarball = tarball
+  )
+
+  headers <- function(url) character()
+  renv_scope_options(
+    repos = c(ARCHIVED = archive$url),
+    renv.download.headers = headers
+  )
+
+  # record the header function in effect for each sequential retrieval
+  seen <- list()
+  retrieve <- renv_retrieve_impl_one
+  renv_scope_binding(
+    envir       = asNamespace("renv"),
+    symbol      = "renv_retrieve_impl_one",
+    replacement = function(package) {
+      seen[package] <<- list(getOption("renv.download.headers"))
+      retrieve(package)
+    }
+  )
+
+  install("egg@0.1.0")
+
+  expect_identical(seen, list(egg = headers))
+  expect_true(renv_package_installed("egg"))
+
+})
+
 # wave cycle detection ----
 
 test_that("renv_graph_waves warns on dependency cycle", {
