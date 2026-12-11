@@ -2358,6 +2358,27 @@ test_that("snapshot() keeps the pak recorded in the lockfile it updates (#2625)"
 
 })
 
+test_that("clean() keeps the pak recorded in the lockfile (#2625)", {
+
+  renv_tests_scope("bread")
+  init()
+  renv_tests_pak_stub()
+
+  renv_scope_options(renv.config.pak.enabled = TRUE)
+  snapshot()
+
+  renv_scope_options(renv.config.pak.enabled = FALSE)
+  clean(actions = "unused.packages", prompt = FALSE)
+  expect_true(renv_package_installed("pak"))
+  expect_true(quietly(status())$synchronized)
+
+  # a pak which the project ignores is no different from any other package
+  renv_scope_options(renv.settings = list(ignored.packages = "pak"))
+  clean(actions = "unused.packages", prompt = FALSE)
+  expect_false(renv_package_installed("pak"))
+
+})
+
 test_that("looking for a pak record doesn't report a lockfile that cannot be read (#2625)", {
 
   project <- renv_tests_scope("bread")

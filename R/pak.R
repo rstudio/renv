@@ -91,7 +91,11 @@ renv_pak_dependency <- function(libpaths, lockfile, project) {
 }
 
 # does the lockfile at this path, or else the project's lockfile, record pak?
+# a record of a pak the project ignores doesn't count, as for status()
 renv_pak_recorded <- function(lockfile, project) {
+
+  if ("pak" %in% renv_project_ignored_packages(project))
+    return(FALSE)
 
   path <- lockfile %||% renv_paths_lockfile(project = project)
   if (!file.exists(path))
