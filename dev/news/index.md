@@ -392,6 +392,17 @@
   option set to `"binary"`, or on Windows without Rtools.
   ([\#2608](https://github.com/rstudio/renv/issues/2608))
 
+- Fixed an issue where
+  [`renv::install()`](https://rstudio.github.io/renv/dev/reference/install.md)
+  and
+  [`renv::restore()`](https://rstudio.github.io/renv/dev/reference/restore.md)
+  did not send the headers from the `renv.download.headers` option for
+  packages retrieved one at a time: for example, a package found only in
+  a repository’s archive, or one whose first download attempt had
+  failed. Such a package could not be installed from a repository that
+  requires those headers.
+  ([\#2637](https://github.com/rstudio/renv/issues/2637))
+
 ### pak integration
 
 These changes apply when pak integration is enabled (the `pak.enabled`
