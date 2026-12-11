@@ -75,6 +75,9 @@
 
 ## Installing and restoring packages
 
+* On Linux, a binary package load failure now suggests installing the system
+  library that provides the missing shared object. (#1834)
+
 * The error from `renv::install()` now says why each package could not be
   installed; for example, the error reported by `R CMD INSTALL`, or the
   dependency that failed. Previously, it gave a reason only for packages
