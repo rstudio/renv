@@ -120,17 +120,18 @@ renv_rtools_version <- function(root) {
   }
 
   # an installation in a directory of some other name says nothing about
-  # its version, but the environment variable naming it does
+  # its version, but the registry records the version of the installation
+  # made most recently
+  registry <- renv_rtools_registry()
+  if (!is.null(registry) && renv_path_same(registry$root, root))
+    return(registry$version)
+
+  # the environment variable naming an installation also names its series;
+  # it comes second as a session can outlive the installation it was set for
   homes <- renv_rtools_homes()
   homes <- homes[renv_path_same(homes, root)]
   if (length(homes))
     return(names(homes)[[1L]])
-
-  # the registry also records the version of the installation made most
-  # recently
-  registry <- renv_rtools_registry()
-  if (!is.null(registry) && renv_path_same(registry$root, root))
-    return(registry$version)
 
   NULL
 

@@ -108,8 +108,11 @@ test_that("Rtools is discovered from the installer's environment variables", {
   ensure_directory(file.path(x86_64, "x86_64-w64-mingw32.static.posix"))
   ensure_directory(file.path(aarch64, "aarch64-w64-mingw32.static.posix"))
 
+  # the variable of an older series can be left behind in a session started
+  # before a newer one was installed in its place
   renv_scope_envvars(
     SYSTEMDRIVE           = drive,
+    RTOOLS45_HOME         = x86_64,
     RTOOLS46_HOME         = x86_64,
     RTOOLS45_AARCH64_HOME = aarch64
   )
@@ -137,9 +140,10 @@ test_that("Rtools is discovered from the installer's environment variables", {
   expect_equal(spec$root, aarch64)
   expect_equal(spec$version, "4.5")
 
+  # the registry's version is preferred for the installation it describes
   spec <- renv_rtools_find(rversion = "4.6.0", arch = "x86_64")
   expect_equal(spec$root, x86_64)
-  expect_equal(spec$version, "4.6")
+  expect_equal(spec$version, "4.6.7000")
 
 })
 
@@ -180,9 +184,17 @@ test_that("an Rtools of unknown version can still be put on the PATH", {
 
   expect_null(renv_rtools_version(root))
 
+  # it is set up as the series this version of R needs
+  renv_scope_binding(
+    envir       = asNamespace("renv"),
+    symbol      = "renv_rtools_required",
+    replacement = function(...) "4.0"
+  )
+
   vars <- renv_rtools_envvars(root)
   bin <- normalizePath(file.path(root, "usr/bin"), mustWork = FALSE)
   expect_true(startsWith(vars$PATH, bin))
+  expect_equal(vars$BINPREF, "/mingw$(WIN)/bin/")
 
 })
 
