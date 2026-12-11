@@ -742,7 +742,22 @@ configuration option).
   command with `sudo`, unless R is running as root, in which case
   neither is. Previously, only the install command was prefixed. The
   same applies to the install command suggested when system packages are
-  missing. ([\#2124](https://github.com/rstudio/renv/issues/2124))
+  missing. The command that installs Rust with rustup is still printed
+  without `sudo`, as rustup installs Rust for the user who runs it.
+  ([\#2124](https://github.com/rstudio/renv/issues/2124),
+  [\#2632](https://github.com/rstudio/renv/issues/2632))
+
+- [`renv::sysreqs()`](https://rstudio.github.io/renv/dev/reference/sysreqs.md)
+  now reports the commands to run before installing system packages even
+  when no system packages are required. Previously, it printed nothing
+  for a set of packages whose only system requirement was Rust, which is
+  installed by such a command.
+  ([\#2645](https://github.com/rstudio/renv/issues/2645))
+
+- [`renv::sysreqs()`](https://rstudio.github.io/renv/dev/reference/sysreqs.md)
+  now reports `yum install` as the install command for CentOS, rather
+  than the placeholder `<install>`.
+  ([\#2645](https://github.com/rstudio/renv/issues/2645))
 
 - Fixed issues where R failed to start with “evaluation nested too
   deeply” when the renv autoloader was disabled: for a project in the
