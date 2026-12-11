@@ -402,16 +402,25 @@ test_that("update() says how to install the updates it holds back", {
 
 test_that("the call that installs held-back updates names their sources", {
 
-  records <- list(
-    pita    = list(Package = "pita", Version = "2.0.0", Source = "Repository"),
-    Biobase = list(Package = "Biobase", Version = "2.70.0", Source = "Bioconductor")
+  # an update found in a Bioconductor repository is not recorded as such
+  old <- list(
+    pita    = list(Package = "pita", Version = "1.0.0", Source = "Repository"),
+    Biobase = list(Package = "Biobase", Version = "2.68.0", Source = "Bioconductor")
   )
 
-  code <- renv_update_binaries_install(records)
-  expect_identical(code, 'renv::install(c("pita", "bioc::Biobase"))')
+  new <- list(
+    pita    = list(Package = "pita", Version = "2.0.0", Source = "Repository"),
+    Biobase = list(Package = "Biobase", Version = "2.70.0", Source = "Repository")
+  )
 
-  code <- renv_update_binaries_install(records["pita"])
-  expect_identical(code, 'renv::install("pita")')
+  new$pita$Repository <- "CRAN"
+  new$Biobase$Repository <- "BioCsoft"
+
+  code <- renv_update_binaries_install(old, new)
+  expect_identical(code, 'renv::install(c("pita@2.0.0", "bioc::Biobase@2.70.0"))')
+
+  code <- renv_update_binaries_install(old["pita"], new["pita"])
+  expect_identical(code, 'renv::install("pita@2.0.0")')
 
 })
 

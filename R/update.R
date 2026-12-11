@@ -735,7 +735,7 @@ renv_update_binaries_report <- function(held, old, new) {
     sprintf(fmt, package, lhs, rhs, paste(reasons, collapse = ", "))
   })
 
-  code <- renv_update_binaries_install(new[names(held)])
+  code <- renv_update_binaries_install(old[names(held)], new[names(held)])
 
   bulletin(
     "The following package(s) have updates that are waiting for binaries:",
@@ -748,15 +748,17 @@ renv_update_binaries_report <- function(held, old, new) {
 
 }
 
-# the call that installs the latest versions of these packages. they have to
-# be named, as install() otherwise only installs what the project is missing,
-# and it only looks to Bioconductor for a package said to come from there
-renv_update_binaries_install <- function(records) {
+# the call that installs these updates. install() without packages only
+# installs what the project is missing, and a package named without a version
+# need not get the version reported here, so both are given. the records of
+# the updates don't say which came from Bioconductor, where install() only
+# looks when told to; the records of the installed packages do
+renv_update_binaries_install <- function(old, new) {
 
-  remotes <- map_chr(records, function(record) {
-    source <- renv_record_source(record, normalize = TRUE)
+  remotes <- map_chr(names(new), function(package) {
+    source <- renv_record_source(old[[package]], normalize = TRUE)
     prefix <- if (source == "bioconductor") "bioc::" else ""
-    paste0(prefix, record$Package)
+    paste0(prefix, package, "@", new[[package]]$Version)
   })
 
   sprintf("renv::install(%s)", stringify(unname(remotes)))
