@@ -728,13 +728,79 @@ test_that("bin/linux repository URLs in a lockfile are loaded for this platform"
 })
 
 # https://github.com/rstudio/renv/issues/2605
+test_that("r-universe repositories give the binaries for this platform on Linux", {
+  skip_on_cran()
+  skip_on_os("windows")
+
+  srcurl <- "https://ropensci.r-universe.dev"
+  version <- renv_version_maj_min(getRversion())
+  binurl <- sprintf("%s/bin/linux/noble-%s/%s", srcurl, R.version$arch, version)
+
+  # as recorded on another distribution, with another version of R
+  oldurl <- "https://ropensci.r-universe.dev/bin/linux/jammy-x86_64/4.4/"
+
+  renv_scope_envvars(RENV_PPM_OS = "__linux__", RENV_PPM_PLATFORM = "noble")
+  renv_scope_binding(the, "install_pkg_type", "binary")
+
+  expect_equal(unname(renv_ppm_transform(srcurl)), binurl)
+  expect_equal(unname(renv_ppm_transform(paste0(srcurl, "/"))), binurl)
+  expect_equal(unname(renv_ppm_transform(binurl)), binurl)
+
+  # only the root of a universe is a repository
+  url <- "https://ropensci.r-universe.dev/builds"
+  expect_equal(unname(renv_ppm_transform(url)), url)
+
+  for (url in c(srcurl, oldurl)) {
+
+    renv_scope_options(repos = NULL)
+    renv_load_r_repos(list(ropensci = url))
+    expect_equal(getOption("repos"), c(ropensci = binurl), info = url)
+
+    record <- list(Package = "skeleton", Version = "1.0.0", Repository = url)
+    actual <- renv_restore_normalize_impl(record)
+    expect_equal(unname(actual$Repository), binurl, info = url)
+
+  }
+
+  # the sources are in the universe itself
+  renv_scope_binding(the, "install_pkg_type", "source")
+  expect_equal(unname(renv_ppm_transform(binurl)), srcurl)
+  renv_scope_binding(the, "install_pkg_type", "binary")
+
+  # a universe can be left as it is, as other repositories can
+  local({
+    renv_scope_options(renv.ppm.ignoredUrls = srcurl)
+    expect_equal(unname(renv_ppm_transform(srcurl)), srcurl)
+  })
+
+  # Linux binaries are of no use elsewhere
+  renv_scope_envvars(RENV_PPM_OS = "__macos__")
+  expect_equal(unname(renv_ppm_transform(srcurl)), srcurl)
+
+  renv_scope_options(repos = NULL)
+  renv_load_r_repos(list(ropensci = oldurl))
+  expect_equal(getOption("repos"), c(ropensci = srcurl))
+
+})
+
+test_that("r-universe binary repositories are written to the lockfile as source URLs", {
+  skip_on_cran()
+
+  renv_tests_scope()
+  renv_scope_options(repos = c(ropensci = "https://ropensci.r-universe.dev/bin/linux/noble-x86_64/4.5/"))
+  lockfile <- snapshot(lockfile = NULL)
+  actual <- convert(lockfile$R$Repositories, "character")
+  expected <- c(ropensci = "https://ropensci.r-universe.dev")
+  expect_identical(actual, expected)
+
+})
+
 test_that("bin/linux repository URLs that cannot be recreated are recorded, and used on Linux", {
   skip_on_cran()
   skip_on_os("windows")
 
-  # r-universe serves Linux binaries from the root of each universe, and
   # nothing gives this URL back once it has been cut down to its host
-  url <- "https://ropensci.r-universe.dev/bin/linux/noble-x86_64/4.5"
+  url <- "https://packages.example.org/bin/linux/noble-x86_64/4.5"
   expect_equal(renv_ppm_source(url), url)
 
   repos <- c(linux = url, CRAN = "https://cloud.r-project.org")
@@ -756,7 +822,7 @@ test_that("bin/linux repository URLs that cannot be recreated are recorded, and 
 
   # its Linux binaries are of no use elsewhere
   renv_scope_envvars(RENV_PPM_OS = "__macos__")
-  repos[["linux"]] <- "https://ropensci.r-universe.dev"
+  repos[["linux"]] <- "https://packages.example.org"
 
   renv_load_r_repos(list(linux = url, CRAN = "https://cloud.r-project.org"))
   expect_equal(getOption("repos"), repos)

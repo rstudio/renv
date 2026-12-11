@@ -88,7 +88,9 @@ current Linux platform. Set this to \code{FALSE} if you'd like to continue using
 source-only PPM URLs, or if you find that renv is improperly transforming
 your repository URLs. You can still set and use PPM repositories with this
 option disabled; it only controls whether renv tries to transform source
-repository URLs into binary URLs on your behalf.
+repository URLs into binary URLs on your behalf. The same is done for
+\href{https://r-universe.dev/}{r-universe} repositories, which also provide
+binary packages for Linux.
 }
 
 \subsection{\code{ppm.ignored.urls}}{

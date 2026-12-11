@@ -56,6 +56,14 @@
   Linux) the installed versions of the system packages required by the
   packages in the lockfile. (#2418)
 
+* On Linux, renv now installs binary packages from
+  [r-universe](https://r-universe.dev/) repositories where they are
+  available. As with Posit Package Manager, a repository such as
+  `https://ropensci.r-universe.dev` is used through the URL that provides
+  binaries for the distribution and version of R in use, and the lockfile
+  records the repository as given. Use the `ppm.ignored.urls` project setting
+  to leave a repository as it is. (#2605)
+
 * `renv::init()` now uses Posit Public Package Manager by default in
   Positron, as it already does in RStudio, when the session has the CRAN
   mirror Positron sets by default. Repositories set in Positron's settings,
