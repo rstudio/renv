@@ -507,17 +507,22 @@ test_that("restore() installs a package from the cellar with pak (#2635)", {
 
 })
 
-test_that("restore() with pak reports packages which aren't in the lockfile (#2635)", {
+test_that("restore() with pak ignores packages which aren't in the lockfile (#2635)", {
 
   skip_if_not_installed("pak")
   pak <- renv_namespace_load("pak")
   renv_scope_options(renv.config.pak.enabled = TRUE)
+  renv_scope_options(renv.config.cache.enabled = FALSE)
   project <- renv_tests_scope()
 
+  args <- NULL
   local_mocked_bindings(renv_pak_init = function(...) invisible(NULL))
   local_mocked_bindings(
     .package = "pak",
-    pkg_install = function(...) stop("pak was asked to install a package")
+    pkg_install = function(pkg, ...) {
+      args <<- pkg
+      invisible(data.frame(package = character()))
+    }
   )
 
   lockfile <- renv_lockfile_init(project = project)
@@ -525,12 +530,12 @@ test_that("restore() with pak reports packages which aren't in the lockfile (#26
     bread = list(Package = "bread", Version = "1.0.0", Source = "Repository")
   )
 
-  expect_error(
-    restore(lockfile = lockfile, packages = c("bread", "braed")),
-    "'braed' is not recorded in the lockfile"
-  )
+  quietly(restore(lockfile = lockfile, packages = c("bread", "braed")))
+  expect_equal(unname(args), "bread@1.0.0")
 
-  expect_false(renv_package_installed("bread"))
+  args <- NULL
+  quietly(restore(lockfile = lockfile, packages = "braed"))
+  expect_null(args)
 
 })
 

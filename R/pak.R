@@ -595,17 +595,10 @@ renv_pak_restore <- function(lockfile,
   records <- records[setdiff(names(records), ignored)]
   packages <- setdiff(packages %||% names(records), c(exclude, ignored))
 
-  # without a record, there is nothing to ask pak for
+  # as without pak, a package the lockfile doesn't record isn't restored; it
+  # may have been named for 'clean = TRUE' to remove
   # https://github.com/rstudio/renv/issues/2635
-  unknown <- setdiff(packages, names(records))
-  if (length(unknown)) {
-    fmt <- "%s %s not recorded in the lockfile"
-    stopf(
-      fmt,
-      paste(shQuote(unknown), collapse = ", "),
-      if (length(unknown) == 1L) "is" else "are"
-    )
-  }
+  packages <- intersect(packages, names(records))
 
   # a package which is to be rebuilt isn't installed from the cache, and
   # replaces its cache entry once pak has installed it
