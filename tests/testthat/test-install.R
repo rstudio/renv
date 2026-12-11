@@ -977,6 +977,37 @@ test_that("install() reports failure when a 'bad' binary is installed", {
 
 })
 
+test_that("binary load failures identify missing system libraries", {
+  output <- c(
+    "unable to load shared object '/lib/example/libs/example.so':",
+    "  libexample.so.1: cannot open shared object file: No such file or directory",
+    "Execution halted"
+  )
+
+  test_load <- renv_install_test_impl
+  environment(test_load) <- list2env(list(
+    system2 = function(...) structure(output, status = 1L)
+  ), parent = baseenv())
+
+  spec <- list(R = R(), libpaths = .libPaths(), envvars = c(R_TESTS = NA_character_))
+  error <- catch(test_load("example", spec))
+  expect_s3_class(error, "renv_install_test_error")
+  expect_match(conditionMessage(error), "unable to load shared object", fixed = TRUE)
+  expect_match(
+    conditionMessage(error),
+    "Install the system library providing 'libexample.so.1', then try again.",
+    fixed = TRUE
+  )
+
+  output <- "there is no package called 'example'"
+  error <- catch(test_load("example", spec))
+  expect_identical(conditionMessage(error), paste(
+    "error testing if 'example' can be loaded [error code 1]",
+    output,
+    sep = "\n"
+  ))
+})
+
 test_that("install() respects dependencies argument", {
   skip_on_cran()
   project <- renv_tests_scope()

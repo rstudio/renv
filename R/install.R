@@ -862,6 +862,17 @@ renv_install_test_impl <- function(package, spec) {
   if (is.null(status) || identical(status, 0L))
     return(invisible(TRUE))
 
+  pattern <- paste0(
+    "^\\s*([^[:space:]:]+\\.so(?:\\.[0-9]+)*): ",
+    "cannot open shared object file: No such file or directory\\s*$"
+  )
+  missing <- grep(pattern, output, perl = TRUE, value = TRUE)
+  if (length(missing)) {
+    libraries <- unique(sub(pattern, "\\1", missing, perl = TRUE))
+    hint <- sprintf("Install the system library providing '%s', then try again.", libraries)
+    output <- c(output, "", hint)
+  }
+
   fmt <- "error testing if '%s' can be loaded [error code %i]"
   message <- paste(c(sprintf(fmt, package, status), output), collapse = "\n")
   stop(structure(
