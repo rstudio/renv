@@ -575,6 +575,11 @@ configuration option).
 * `?renv::config` no longer says that the `cache.symlinks` and
   `synchronized.check` options default to `NULL`. (#2630)
 
+* Setting a configuration option to `NULL` through its environment variable
+  (for example, `RENV_CONFIG_DEPENDENCIES_LIMIT=NULL`) now leaves the option
+  at its default, as setting the R option to `NULL` does. Previously, renv
+  used an empty value and warned that it was invalid. (#2628)
+
 # renv 1.3.1
 
 * `renv::hydrate()` no longer reports packages that are already installed in
