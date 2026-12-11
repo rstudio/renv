@@ -919,6 +919,55 @@ test_that("bin/linux repository URLs that cannot be recreated are recorded, and 
 
 })
 
+# https://github.com/rstudio/renv/issues/2627
+test_that("bin/linux repository URLs that cannot be recreated are written back on every platform", {
+  skip_on_cran()
+
+  # both are cut down to the same host where Linux binaries are of no use
+  repos <- c(
+    noble = "https://packages.example.org/bin/linux/noble-x86_64/4.5",
+    jammy = "https://packages.example.org/bin/linux/jammy-x86_64/4.5",
+    CRAN  = "https://cloud.r-project.org"
+  )
+
+  renv_tests_scope()
+  renv_scope_envvars(RENV_PPM_PLATFORM = "noble")
+  defer(the$ppm_retargeted <- NULL)
+
+  for (os in c("__linux__", "__macos__", "__windows__")) {
+
+    renv_scope_envvars(RENV_PPM_OS = os)
+    renv_load_r_repos(as.list(repos))
+
+    lockfile <- snapshot(lockfile = NULL)
+    actual <- convert(lockfile$R$Repositories, "character")
+    expect_identical(actual, repos, info = os)
+
+  }
+
+  # a repository set since the project was loaded is recorded as it is
+  renv_scope_envvars(RENV_PPM_OS = "__macos__")
+  renv_load_r_repos(as.list(repos))
+
+  changed <- c(
+    noble = "https://packages.example.org",
+    jammy = "https://packages.example.org/jammy",
+    other = "https://packages.example.org"
+  )
+
+  options(repos = changed)
+  lockfile <- snapshot(lockfile = NULL)
+  actual <- convert(lockfile$R$Repositories, "character")
+  expect_identical(actual, replace(changed, "noble", repos[["noble"]]))
+
+  # and a project loaded with other repositories forgets these
+  renv_load_r_repos(list(CRAN = "https://cloud.r-project.org"))
+  options(repos = changed)
+  lockfile <- snapshot(lockfile = NULL)
+  expect_identical(convert(lockfile$R$Repositories, "character"), changed)
+
+})
+
 test_that("binary repository URLs are kept on Linux when no other can be found", {
   skip_on_cran()
   skip_on_os("windows")
