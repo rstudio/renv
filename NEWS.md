@@ -282,6 +282,12 @@
   library restored into is R's system library, the recommended packages
   installed there are not removed. (#2636)
 
+* Fixed an issue where `renv::install()` and `renv::restore()` did not send
+  the headers from the `renv.download.headers` option for packages retrieved
+  one at a time: for example, a package found only in a repository's archive,
+  or one whose first download attempt had failed. Such a package could not be
+  installed from a repository that requires those headers. (#2637)
+
 ## pak integration
 
 These changes apply when pak integration is enabled (the `pak.enabled`
@@ -339,6 +345,13 @@ configuration option).
 * Fixed an issue where `renv::restore()` could download a package's project
   page instead of its archive after pak installed the package from a URL.
   (#2535)
+
+* Fixed an issue where `renv::install()` could replace a `:` in a package
+  specification with `/` before asking pak for the package. This broke URLs
+  with a port or credentials (for example,
+  `url::https://example.org:8443/pkg_1.0.tar.gz`) and Windows paths such as
+  `C:\path\to\pkg`. Only the `:` before a sub-directory of a GitHub
+  repository, as in `user/repo:subdir`, is now replaced. (#2638)
 
 * Fixed an issue where loading a project that uses Bioconductor failed with
   "Subprocess is busy or cannot start" when BiocManager was not yet

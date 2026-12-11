@@ -356,6 +356,30 @@ renv_pak_remote <- function(spec) {
 
 }
 
+# pak separates a repository from a sub-directory within it with '/', where
+# renv writes 'user/repo:subdir'. only that ':' is replaced. any other is
+# part of the spec, like the port in a URL or the drive in a Windows path;
+# so is one in a spec pak reads as a local path, which is one whose first
+# component isn't a GitHub user name ('./path/to/pkg:1.0')
+# https://github.com/rstudio/renv/issues/2011
+# https://github.com/rstudio/renv/issues/2638
+renv_pak_remote_subdir <- function(specs) {
+
+  pattern <- paste0(
+    "^",
+    "(",
+      "(?:[^=:/]+=)?",                              # optional package name
+      "(?:github::)?",                              # optional type
+      "[[:alnum:]][^/#@:]*",                        # a username
+      "[/][^@#:]+",                                 # a repository
+    ")",
+    ":"                                             # sub-directory separator
+  )
+
+  sub(pattern, "\\1/", specs, perl = TRUE)
+
+}
+
 renv_pak_install_dev_deps <- function(project, library, prompt, upgrade) {
 
   pak <- renv_namespace_load("pak")
@@ -506,11 +530,9 @@ renv_pak_install <- function(packages,
     return(invisible(list()))
   }
 
-  # pak doesn't support ':' as a sub-directory separator, so try to
-  # repair that here
-  # https://github.com/rstudio/renv/issues/2011
-  pattern <- "(?<!:):([^/#@:]+)"
-  packages <- gsub(pattern, "/\\1", unname(specs), perl = TRUE)
+  # translated once the packages are filtered, so that 'include' and
+  # 'exclude' can name a package by the spec it was requested with
+  packages <- renv_pak_remote_subdir(unname(specs))
 
   # build parameters. explicitly-requested packages always get 'reinstall',
   # so they are installed even when already current -- matching renv's non-pak
