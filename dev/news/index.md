@@ -639,6 +639,14 @@ configuration option).
   missed on Windows, and wherever renv’s compiled extensions are
   unavailable.
 
+- [`renv::dependencies()`](https://rstudio.github.io/renv/dev/reference/dependencies.md)
+  is now much faster on files containing a very long call, such as the
+  [`dput()`](https://rdrr.io/r/base/dput.html) output of a large data
+  frame, on Windows, and wherever renv’s compiled extensions are
+  unavailable. Previously, the time taken grew with the square of the
+  number of arguments in the call.
+  ([\#2626](https://github.com/rstudio/renv/issues/2626))
+
 - Setting `renv.config.dependencies.limit` (or
   `RENV_CONFIG_DEPENDENCIES_LIMIT`) to `Inf` now works as documented.
   ([\#1657](https://github.com/rstudio/renv/issues/1657))
