@@ -341,7 +341,9 @@ to `FALSE` if you'd like to continue using source-only PPM URLs, or if
 you find that renv is improperly transforming your repository URLs. You
 can still set and use PPM repositories with this option disabled; it
 only controls whether renv tries to transform source repository URLs
-into binary URLs on your behalf. Defaults to `TRUE`.
+into binary URLs on your behalf. The same is done for
+[r-universe](https://r-universe.dev/) repositories, which also provide
+binary packages for Linux. Defaults to `TRUE`.
 
 ### renv.config.ppm.default
 

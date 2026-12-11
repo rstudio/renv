@@ -76,6 +76,15 @@
   installed versions of the system packages required by the packages in
   the lockfile. ([\#2418](https://github.com/rstudio/renv/issues/2418))
 
+- On Linux, renv now installs binary packages from
+  [r-universe](https://r-universe.dev/) repositories where they are
+  available. As with Posit Package Manager, a repository such as
+  `https://ropensci.r-universe.dev` is used through the URL that
+  provides binaries for the distribution and version of R in use, and
+  the lockfile records the repository as given. Use the
+  `ppm.ignored.urls` project setting to leave a repository as it is.
+  ([\#2605](https://github.com/rstudio/renv/issues/2605))
+
 - [`renv::init()`](https://rstudio.github.io/renv/dev/reference/init.md)
   now uses Posit Public Package Manager by default in Positron, as it
   already does in RStudio, when the session has the CRAN mirror Positron
@@ -372,6 +381,16 @@
   download progress could go unreported and, with R older than 4.0, the
   output shown for a failed package installation could be garbled.
   ([\#2528](https://github.com/rstudio/renv/issues/2528))
+
+- Fixed an issue where
+  [`renv::install()`](https://rstudio.github.io/renv/dev/reference/install.md),
+  asked for a package without a version, could install a binary older
+  than the repository’s source version, yet report and cache it as the
+  newer version, and install the dependencies of the newer version. This
+  happened when a binary was chosen although the repository had not yet
+  built one for the newest version; for example, with the `pkgType`
+  option set to `"binary"`, or on Windows without Rtools.
+  ([\#2608](https://github.com/rstudio/renv/issues/2608))
 
 ### pak integration
 
