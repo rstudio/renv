@@ -259,6 +259,22 @@ renv_pak_init_impl <- function(stream, project = NULL) {
 
 }
 
+# pak installs a package by moving it into the library, and first moves
+# aside whatever file.exists() finds there. it finds nothing for a link to a
+# cache entry which no longer exists, and the move onto that link then fails.
+# set such links aside while pak runs, as renv does when it installs a package
+# itself; the ones pak didn't replace are put back afterwards
+# https://github.com/rstudio/renv/issues/2607
+renv_pak_scope_library <- function(library, scope = parent.frame()) {
+
+  paths <- list.files(library, full.names = TRUE)
+  broken <- basename(paths[renv_file_broken(paths)])
+  callbacks <- lapply(broken, renv_graph_install_backup, installdir = library)
+
+  defer(for (callback in callbacks) callback(), scope = scope)
+
+}
+
 renv_pak_update <- function(project, library, prompt, exclude = NULL) {
   
   pak <- renv_namespace_load("pak")
@@ -283,6 +299,8 @@ renv_pak_update <- function(project, library, prompt, exclude = NULL) {
     return(invisible(NULL))
   }
   
+  renv_pak_scope_library(library[[1L]])
+
   # update those packages. pak installs the latest version of each package
   # it is asked for, and with 'upgrade = TRUE' of their dependencies as well,
   # which would update an excluded package that another package uses
@@ -331,6 +349,7 @@ renv_pak_install_dev_deps <- function(project, library, prompt, upgrade) {
 
   pak <- renv_namespace_load("pak")
 
+  renv_pak_scope_library(library[[1L]])
   result <- pak$local_install_dev_deps(
     root    = project,
     lib     = library[[1L]],
@@ -505,6 +524,7 @@ renv_pak_install <- function(packages,
 
   })
 
+  renv_pak_scope_library(library[[1L]])
   result <- pak$pkg_install(
     pkg     = packages,
     lib     = library[[1L]],
@@ -586,6 +606,7 @@ renv_pak_restore <- function(lockfile,
   }
 
   # perform installation
+  renv_pak_scope_library(renv_libpaths_active())
   result <- pak$pkg_install(
     pkg = remotes,
     ask = prompt
