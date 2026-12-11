@@ -200,3 +200,31 @@ test_that("RENV_CONFIG_REPOS_OVERRIDE is decoded appropriately", {
   )
 
 })
+
+test_that("the documented default of each option is the default renv uses", {
+
+  skip_if_not_installed("yaml")
+
+  entries <- yaml::read_yaml(system.file("config.yml", package = "renv"))
+  expect_true(length(entries) > 0L)
+
+  for (entry in entries) {
+    documented <- renv_roxygen_config_default(entry) %||% next
+    used <- formals(config[[entry$name]])$default
+    expect_identical(parse(text = documented)[[1L]], used, info = entry$name)
+  }
+
+})
+
+test_that("a default given as code is left to the option's description", {
+
+  entry <- list(name = "example", code = "interactive()\n")
+  expect_null(renv_roxygen_config_default(entry))
+
+  entry <- list(name = "example", default = 20L)
+  expect_identical(renv_roxygen_config_default(entry), "20L")
+
+  entry <- list(name = "example", default = NULL)
+  expect_identical(renv_roxygen_config_default(entry), "NULL")
+
+})
