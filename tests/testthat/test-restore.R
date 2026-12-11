@@ -314,7 +314,8 @@ test_that("restore() accepts a lockfile whose R version is not a version number"
   lockfile <- renv_lockfile_load(project = getwd())
   renv_scope_options(renv.verbose = TRUE)
 
-  for (version in c("", "devel", "4.6.1 Patched")) {
+  # older versions of renv could write an empty array
+  for (version in list("", "devel", "4.6.1 Patched", list())) {
 
     lockfile$R$Version <- version
     renv_lockfile_save(lockfile, project = getwd())
