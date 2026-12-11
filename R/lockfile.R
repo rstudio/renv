@@ -37,15 +37,31 @@ renv_lockfile_init_r_repos <- function(project, repos = getOption("repos")) {
   cran <- getOption("renv.repos.cran", "https://cloud.r-project.org")
   repos[repos == "@CRAN@"] <- cran
 
-  # remove PPM bits from URL, starting from what the lockfile called a
-  # repository that was replaced for this session
+  # remove PPM bits from URL, starting from what the project's lockfile calls
+  # a repository that was replaced when it was loaded
   if (renv_ppm_enabled()) {
-    repos <- renv_ppm_unretarget(repos)
+    locked <- renv_lockfile_init_r_repos_locked(project)
+    repos <- renv_ppm_unretarget(repos, locked)
     repos <- renv_ppm_source(repos)
   }
 
   # all done; return as list
   convert(repos, "list")
+
+}
+
+renv_lockfile_init_r_repos_locked <- function(project) {
+
+  path <- renv_lockfile_path(project)
+  if (!file.exists(path))
+    return(NULL)
+
+  # a lockfile that cannot be read is no reason not to write a new one
+  lockfile <- catch(renv_lockfile_read(path))
+  if (inherits(lockfile, "error"))
+    return(NULL)
+
+  lockfile$R$Repositories
 
 }
 

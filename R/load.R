@@ -277,24 +277,14 @@ renv_load_r_repos <- function(repos) {
   #
   # a lockfile written by an older version of renv can name a binary
   # repository for the platform it was created on
-  locked <- repos
   if (renv_ppm_enabled())
     repos <- renv_ppm_retarget(repos)
-
-  retargeted <- unname(repos != locked)
 
   # normalize option
   repos <- renv_repos_normalize(repos)
 
   # set sanitized repos
   options(repos = repos)
-
-  # let renv_ppm_unretarget() give the lockfile's repositories back
-  the$ppm_retargeted <- list(
-    name     = names(repos)[retargeted],
-    lockfile = unname(locked)[retargeted],
-    session  = unname(repos)[retargeted]
-  )
 
   # and return
   repos

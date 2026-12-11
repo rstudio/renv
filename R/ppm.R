@@ -1,9 +1,4 @@
 
-# the repositories that renv_ppm_retarget() replaced when the project was
-# loaded: their names, what the lockfile calls them, and what this session
-# uses in their place
-the$ppm_retargeted <- NULL
-
 renv_ppm_parse <- function(url) {
 
   pattern <- paste0(
@@ -89,20 +84,19 @@ renv_ppm_retarget <- function(repos) {
 
 }
 
-# the session's repositories as the lockfile named them, for those still as
-# they were loaded. a lockfile is written from the session's repositories,
-# and the source repository used in place of a binary repository doesn't
-# say which binary repository that was (#2627)
-renv_ppm_unretarget <- function(repos) {
+# the repositories of a lockfile, in place of the repositories that
+# renv_ppm_retarget() gives for them on this platform. a lockfile is written
+# from the session's repositories, and the source repository used in place
+# of a binary repository doesn't say which binary repository that was (#2627)
+renv_ppm_unretarget <- function(repos, locked) {
 
-  retargeted <- the$ppm_retargeted
-  if (is.null(retargeted))
-    return(repos)
+  locked <- convert(locked, "character")
+  locked <- locked[names(locked) %in% names(repos)]
+  retargeted <- renv_ppm_retarget(locked)
 
-  nms <- names(repos) %||% rep.int("", length(repos))
-  index <- match(nms, retargeted$name)
-  loaded <- !is.na(index) & repos == retargeted$session[index]
-  repos[loaded] <- retargeted$lockfile[index[loaded]]
+  index <- match(names(repos), names(locked))
+  loaded <- !is.na(index) & repos == retargeted[index]
+  repos[loaded] <- locked[index[loaded]]
 
   repos
 

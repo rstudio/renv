@@ -932,22 +932,28 @@ test_that("bin/linux repository URLs that cannot be recreated are written back o
 
   renv_tests_scope()
   renv_scope_envvars(RENV_PPM_PLATFORM = "noble")
-  defer(the$ppm_retargeted <- NULL)
 
-  for (os in c("__linux__", "__macos__", "__windows__")) {
+  renv_scope_options(repos = repos)
+  snapshot()
+
+  # the project is then loaded and snapshotted on each platform in turn
+  for (os in c("__macos__", "__windows__", "__linux__")) {
 
     renv_scope_envvars(RENV_PPM_OS = os)
-    renv_load_r_repos(as.list(repos))
 
-    lockfile <- snapshot(lockfile = NULL)
+    lockfile <- renv_lockfile_load(getwd())
+    renv_load_r_repos(lockfile$R$Repositories)
+    snapshot()
+
+    lockfile <- renv_lockfile_load(getwd())
     actual <- convert(lockfile$R$Repositories, "character")
     expect_identical(actual, repos, info = os)
 
   }
 
-  # a repository set since the project was loaded is recorded as it is
+  # only a repository still as it was loaded stands for the lockfile's
   renv_scope_envvars(RENV_PPM_OS = "__macos__")
-  renv_load_r_repos(as.list(repos))
+  renv_load_r_repos(lockfile$R$Repositories)
 
   changed <- c(
     noble = "https://packages.example.org",
@@ -960,10 +966,11 @@ test_that("bin/linux repository URLs that cannot be recreated are written back o
   actual <- convert(lockfile$R$Repositories, "character")
   expect_identical(actual, replace(changed, "noble", repos[["noble"]]))
 
-  # and a project loaded with other repositories forgets these
-  renv_load_r_repos(list(CRAN = "https://cloud.r-project.org"))
-  options(repos = changed)
-  lockfile <- snapshot(lockfile = NULL)
+  # and only for the project whose lockfile it is
+  project <- renv_scope_tempfile("renv-project-")
+  dir.create(project)
+
+  lockfile <- snapshot(project = project, lockfile = NULL)
   expect_identical(convert(lockfile$R$Repositories, "character"), changed)
 
 })
