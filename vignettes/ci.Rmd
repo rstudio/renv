@@ -151,6 +151,44 @@ before_script:
 ```
 
 
+## Bitbucket Pipelines
+
+Save the following as `bitbucket-pipelines.yml` in your repository root. Choose a
+[versioned R image][rocker-r-ver] that matches the R version in `renv.lock`.
+Commit `renv.lock`, `.Rprofile`, and `renv/activate.R` so R can bootstrap and load
+the project's version of renv before restoring packages.
+
+```yaml
+image: rocker/r-ver:4.6.1
+
+pipelines:
+  default:
+    - step:
+        name: Restore R packages
+        caches:
+          - renv
+        script:
+          - cd "$BITBUCKET_CLONE_DIR"
+          - export RENV_PATHS_CACHE="$BITBUCKET_CLONE_DIR/renv/cache"
+          - Rscript -e 'renv::restore()'
+
+definitions:
+  caches:
+    renv:
+      key:
+        files:
+          - renv.lock
+      path: renv/cache
+```
+
+[Bitbucket Pipelines][bitbucket-pipelines] uses `renv.lock` as the key for this
+[custom cache][bitbucket-cache]. It excludes symlinks from caches, so this
+example caches installed packages and lets `renv::restore()` recreate the
+project library on each build.
+
+[bitbucket-pipelines]: https://support.atlassian.com/bitbucket-cloud/docs/get-started-with-bitbucket-pipelines/
+[bitbucket-cache]: https://support.atlassian.com/bitbucket-cloud/docs/cache-dependencies/
+[rocker-r-ver]: https://rocker-project.org/images/versioned/r-ver.html
 [gitlab-ci]: https://about.gitlab.com/solutions/continuous-integration/
 [github-actions]: https://github.com/features/actions
 [github-actions-renv]: https://github.com/actions/cache/blob/main/examples.md#r---renv
