@@ -90,16 +90,21 @@ test_that("the Rtools for Windows on ARM is discovered and matched to R", {
   specs <- filter(specs, function(spec) spec$root == x86_64)
   expect_null(renv_rtools_find(rversion = "4.5.1", arch = "aarch64"))
 
+  # an incomplete installation for Windows on ARM is not taken for an
+  # installation for x86_64
+  incomplete <- file.path(drive, "rtools44-aarch64")
+  ensure_directory(incomplete)
+  expect_equal(renv_rtools_arch(incomplete), "aarch64")
+
 })
 
 test_that("Rtools is discovered from the installer's environment variables", {
 
-  # nothing is in the default locations
+  # nothing is in the default locations, and the directories chosen say
+  # nothing about what was installed into them
   drive <- renv_scope_tempfile("renv-drive-")
-  ensure_directory(drive)
-
-  x86_64 <- file.path(drive, "tools", "rtools46")
-  aarch64 <- file.path(drive, "tools", "rtools45-aarch64")
+  x86_64 <- file.path(drive, "tools", "x86_64")
+  aarch64 <- file.path(drive, "tools", "arm")
   ensure_directory(file.path(x86_64, "x86_64-w64-mingw32.static.posix"))
   ensure_directory(file.path(aarch64, "aarch64-w64-mingw32.static.posix"))
 
@@ -109,15 +114,32 @@ test_that("Rtools is discovered from the installer's environment variables", {
     RTOOLS45_AARCH64_HOME = aarch64
   )
 
+  # the registry describes only the installation made most recently
   renv_scope_binding(
     envir       = asNamespace("renv"),
     symbol      = "renv_rtools_registry",
-    replacement = function() NULL
+    replacement = function() list(root = x86_64, version = "4.6.7000")
   )
 
   specs <- renv_rtools_list()
   specs <- filter(specs, function(spec) startsWith(spec$root, drive))
   expect_setequal(map_chr(specs, `[[`, "root"), c(x86_64, aarch64))
+
+  # ignore any Rtools installations actually present on this machine
+  renv_scope_binding(
+    envir       = asNamespace("renv"),
+    symbol      = "renv_rtools_list",
+    replacement = function() specs
+  )
+
+  # the series comes from the name of the variable
+  spec <- renv_rtools_find(rversion = "4.5.1", arch = "aarch64")
+  expect_equal(spec$root, aarch64)
+  expect_equal(spec$version, "4.5")
+
+  spec <- renv_rtools_find(rversion = "4.6.0", arch = "x86_64")
+  expect_equal(spec$root, x86_64)
+  expect_equal(spec$version, "4.6")
 
 })
 

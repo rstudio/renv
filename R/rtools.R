@@ -3,18 +3,8 @@ renv_rtools_list <- function() {
 
   drive <- Sys.getenv("SYSTEMDRIVE", unset = "C:")
 
-  # the installer for each series records where it was installed in a
-  # variable of its own (e.g. RTOOLS45_HOME), and the toolchain for Windows
-  # on ARM is a separate installation (RTOOLS45_AARCH64_HOME), by default
+  # the toolchain for Windows on ARM is a separate installation, by default
   # in a directory of its own (e.g. C:/rtools45-aarch64)
-  envvars <- Sys.getenv()
-  homes <- grep(
-    "^RTOOLS\\d\\d(?:_AARCH64)?_HOME$",
-    names(envvars),
-    perl = TRUE,
-    ignore.case = TRUE
-  )
-
   defaults <- list.files(
     paste0(drive, "/"),
     pattern = "^rtools\\d\\d(?:-aarch64)?$",
@@ -25,7 +15,7 @@ renv_rtools_list <- function() {
 
     renv_rtools_registry()$root,
 
-    as.character(envvars[homes]),
+    as.character(renv_rtools_homes()),
     file.path(drive, defaults),
     file.path(drive, "Rtools"),
     list.files(file.path(drive, "RBuildTools"), full.names = TRUE),
@@ -37,6 +27,29 @@ renv_rtools_list <- function() {
 
   roots <- unique(roots[file.exists(roots)])
   lapply(roots, renv_rtools_read)
+
+}
+
+# the installations named by the environment variables which the Rtools
+# installers set, each named by its series: every series has a variable of
+# its own (e.g. RTOOLS45_HOME), as does its toolchain for Windows on ARM
+# (e.g. RTOOLS45_AARCH64_HOME)
+renv_rtools_homes <- function() {
+
+  envvars <- Sys.getenv()
+  pattern <- "^RTOOLS(\\d)(\\d)(?:_AARCH64)?_HOME$"
+  matches <- grep(pattern, names(envvars), perl = TRUE, ignore.case = TRUE)
+
+  homes <- as.character(envvars[matches])
+  names(homes) <- gsub(
+    pattern,
+    "\\1.\\2",
+    names(envvars)[matches],
+    perl = TRUE,
+    ignore.case = TRUE
+  )
+
+  homes[nzchar(homes)]
 
 }
 
@@ -69,12 +82,13 @@ renv_rtools_read <- function(root) {
 
 }
 
-# the architecture an Rtools installation builds for; each installation
-# holds its compilers and libraries in a directory named for their target
+# the architecture an Rtools installation builds for: the toolchain for
+# Windows on ARM says so in the default name of its directory, and holds its
+# compilers and libraries in a directory named for their target
 renv_rtools_arch <- function(root) {
 
   target <- file.path(root, "aarch64-w64-mingw32.static.posix")
-  if (file.exists(target))
+  if (grepl("-aarch64$", basename(root), ignore.case = TRUE) || file.exists(target))
     "aarch64"
   else
     "x86_64"
@@ -106,8 +120,14 @@ renv_rtools_version <- function(root) {
   }
 
   # an installation in a directory of some other name says nothing about
-  # its version, but the registry records the version of the installation
-  # made most recently
+  # its version, but the environment variable naming it does
+  homes <- renv_rtools_homes()
+  homes <- homes[renv_path_same(homes, root)]
+  if (length(homes))
+    return(names(homes)[[1L]])
+
+  # the registry also records the version of the installation made most
+  # recently
   registry <- renv_rtools_registry()
   if (!is.null(registry) && renv_path_same(registry$root, root))
     return(registry$version)
