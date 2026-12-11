@@ -482,14 +482,7 @@ test_that("restore() installs a package from the cellar with pak (#2635)", {
   cache <- renv_scope_tempfile("renv-cache-")
   renv_scope_envvars(RENV_PATHS_CACHE = cache)
 
-  # a package's own 'Remotes' field isn't a remote for the package
-  record <- list(
-    Package = "skeleton",
-    Version = "1.0.0",
-    Source  = "Cellar",
-    Remotes = "kevinushey/renv"
-  )
-
+  record <- list(Package = "skeleton", Version = "1.0.0", Source = "Cellar")
   lockfile <- renv_lockfile_init(project = project)
   lockfile$Packages <- list(
     skeleton = record,
@@ -515,6 +508,59 @@ test_that("restore() installs a package from the cellar with pak (#2635)", {
   remove("skeleton")
   quietly(restore(lockfile = lockfile))
   expect_equal(renv_package_version("skeleton"), "1.0.0")
+
+})
+
+test_that("restore() keeps the remote fields of a package from the cellar with pak (#2635)", {
+
+  skip_on_cran()
+  skip_on_windows()
+  skip_if_not_installed("pak")
+  pak <- renv_namespace_load("pak")
+  renv_scope_options(renv.config.pak.enabled = TRUE)
+  renv_scope_options(renv.config.cache.enabled = FALSE)
+  renv_tests_scope()
+
+  cellar <- renv_scope_tempfile("renv-cellar-")
+  ensure_directory(cellar)
+  renv_scope_envvars(RENV_PATHS_CELLAR = cellar)
+  file.copy(renv_tests_path("local/skeleton/skeleton_1.0.0.tar.gz"), cellar)
+
+  # as recorded for a package renv installed from the cellar, when the
+  # package's DESCRIPTION file has a 'Remotes' field
+  record <- list(
+    Package    = "skeleton",
+    Version    = "1.0.0",
+    Source     = "Cellar",
+    RemoteType = "cellar",
+    Remotes    = "kevinushey/renv"
+  )
+
+  # pak describes what it installs by the remote it was given
+  path <- file.path(renv_libpaths_active(), "skeleton")
+  local_mocked_bindings(
+    .package = "pak",
+    pkg_install = function(pkg, ...) {
+
+      installed <- record
+      installed$Source <- NULL
+      installed$RemoteType <- "local"
+      installed$RemotePkgRef <- unname(pkg)
+
+      ensure_directory(path)
+      renv_dcf_write(installed, file = file.path(path, "DESCRIPTION"))
+      invisible(data.frame(package = "skeleton", type = "local"))
+
+    }
+  )
+
+  renv_pak_restore(list(Packages = list(skeleton = record)))
+
+  installed <- renv_snapshot_description(path = path)
+  expect_null(renv_lockfile_diff_record(installed, record))
+  expect_equal(installed$RemoteType, "cellar")
+  expect_equal(installed$Remotes, record$Remotes)
+  expect_null(installed$RemotePkgRef)
 
 })
 

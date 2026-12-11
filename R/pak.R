@@ -596,8 +596,8 @@ renv_pak_restore <- function(lockfile,
   records <- records[setdiff(names(records), ignored)]
   packages <- setdiff(packages %||% names(records), c(exclude, ignored))
 
-  # as without pak, a package the lockfile doesn't record isn't restored; it
-  # may have been named for 'clean = TRUE' to remove
+  # there is nothing to ask pak for when the lockfile doesn't record a
+  # package; it may have been named for 'clean = TRUE' to remove
   # https://github.com/rstudio/renv/issues/2635
   packages <- intersect(packages, names(records))
 
