@@ -401,6 +401,13 @@ test_that("install() only rewrites the ':' before a sub-directory for pak (#2638
 
   expect_equal(unname(args), expected)
 
+  # 'include' and 'exclude' name a package by the spec as it was requested
+  quietly(install(include = "user/repo:subdir"))
+  expect_equal(unname(args), "user/repo/subdir?reinstall")
+
+  quietly(install(specs, exclude = "user/repo:subdir"))
+  expect_equal(unname(args), expected[-1L])
+
   # any other ':' is part of the spec
   specs <- c(
     "url::https://example.org:8443/src/contrib/pkg_1.0.tar.gz",

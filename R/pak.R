@@ -335,9 +335,6 @@ renv_pak_remote <- function(spec) {
   if (inherits(remote, "error"))
     return(spec)
 
-  if (identical(remote$type, "github"))
-    return(renv_pak_remote_github(spec))
-
   if (!identical(remote$type, "gitlab"))
     return(spec)
 
@@ -366,7 +363,7 @@ renv_pak_remote <- function(spec) {
 # component isn't a GitHub user name ('./path/to/pkg:1.0')
 # https://github.com/rstudio/renv/issues/2011
 # https://github.com/rstudio/renv/issues/2638
-renv_pak_remote_github <- function(spec) {
+renv_pak_remote_subdir <- function(specs) {
 
   pattern <- paste0(
     "^",
@@ -379,7 +376,7 @@ renv_pak_remote_github <- function(spec) {
     ":"                                             # sub-directory separator
   )
 
-  sub(pattern, "\\1/", spec, perl = TRUE)
+  sub(pattern, "\\1/", specs, perl = TRUE)
 
 }
 
@@ -533,13 +530,17 @@ renv_pak_install <- function(packages,
     return(invisible(list()))
   }
 
+  # translated once the packages are filtered, so that 'include' and
+  # 'exclude' can name a package by the spec it was requested with
+  packages <- renv_pak_remote_subdir(unname(specs))
+
   # build parameters. explicitly-requested packages always get 'reinstall',
   # so they are installed even when already current -- matching renv's non-pak
   # installer, which always (re)installs explicitly-requested packages. with
   # 'upgrade = FALSE', pak then leaves transitive dependencies (including
   # recommended packages like 'cluster') at their installed version unless a
   # dependency constraint requires otherwise. https://github.com/rstudio/renv/issues/2329
-  packages <- map_chr(unname(specs), function(package) {
+  packages <- map_chr(packages, function(package) {
 
     params <- c(
       if (identical(type, "source")) "source",
