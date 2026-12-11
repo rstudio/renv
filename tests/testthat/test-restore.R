@@ -304,6 +304,31 @@ test_that("restore() reports a lockfile generated with another version of R", {
 
 })
 
+test_that("restore() accepts a lockfile whose R version is not a version number", {
+
+  # https://github.com/rstudio/renv/issues/2629
+  skip_on_cran()
+  renv_tests_scope("bread")
+  init()
+
+  lockfile <- renv_lockfile_load(project = getwd())
+  renv_scope_options(renv.verbose = TRUE)
+
+  # older versions of renv could write an empty array
+  for (version in list("", "devel", "4.6.1 Patched", list())) {
+
+    lockfile$R$Version <- version
+    renv_lockfile_save(lockfile, project = getwd())
+    remove.packages("bread", lib = renv_libpaths_active())
+
+    output <- capture.output(restore())
+    expect_false(any(grepl("generated with R", output, fixed = TRUE)))
+    expect_true(renv_package_installed("bread"))
+
+  }
+
+})
+
 test_that("restore handled records without version set", {
 
   renv_tests_scope()

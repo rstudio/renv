@@ -414,6 +414,9 @@ renv_status_check_version <- function(lockfile) {
     return(TRUE)
 
   version <- lockfile$R$Version
+  if (!renv_version_valid(version))
+    return(TRUE)
+
   if (renv_version_eq(version, getRversion(), n = 2L))
     return(TRUE)
 

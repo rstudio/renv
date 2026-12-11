@@ -491,9 +491,12 @@ renv_restore_recover <- function(failed,
 
 renv_restore_report_version <- function(lockfile, fmt) {
 
-  # compare major and minor versions only, as load() and status() do
   version <- lockfile$R$Version
-  if (is.null(version) || renv_version_eq(version, getRversion(), n = 2L))
+  if (!renv_version_valid(version))
+    return(invisible(FALSE))
+
+  # compare major and minor versions only, as load() and status() do
+  if (renv_version_eq(version, getRversion(), n = 2L))
     return(invisible(FALSE))
 
   writef(fmt, version, getRversion())
