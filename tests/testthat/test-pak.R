@@ -478,7 +478,18 @@ test_that("restore() installs a package from the cellar with pak (#2635)", {
   renv_scope_envvars(RENV_PATHS_CELLAR = cellar)
   file.copy(renv_tests_path("local/skeleton/skeleton_1.0.0.tar.gz"), cellar)
 
-  record <- list(Package = "skeleton", Version = "1.0.0", Source = "Cellar")
+  # other tests install this version of 'skeleton'
+  cache <- renv_scope_tempfile("renv-cache-")
+  renv_scope_envvars(RENV_PATHS_CACHE = cache)
+
+  # a package's own 'Remotes' field isn't a remote for the package
+  record <- list(
+    Package = "skeleton",
+    Version = "1.0.0",
+    Source  = "Cellar",
+    Remotes = "kevinushey/renv"
+  )
+
   lockfile <- renv_lockfile_init(project = project)
   lockfile$Packages <- list(
     skeleton = record,

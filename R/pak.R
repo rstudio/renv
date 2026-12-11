@@ -303,15 +303,16 @@ renv_pak_update <- function(project, library, prompt, exclude = NULL) {
   # TODO: do we want to also update packages in other library paths,
   # or just packages installed in the project library?
   records <- renv_snapshot_libpaths(library[[1L]], project = project)
-  records <- records[setdiff(names(records), exclude)]
 
   # pak can't update a package from the cellar, or one whose source isn't
   # known: there is no remote to ask it for, and asking for the package by
-  # name fails the whole update when the repositories don't have it
+  # name fails the whole update when the repositories don't have it. leave
+  # those packages as they are, like the ones the caller excluded
   # https://github.com/rstudio/renv/issues/2635
   sources <- map_chr(records, renv_record_source, normalize = TRUE)
-  records <- records[!sources %in% c("cellar", "unknown")]
+  exclude <- c(exclude, names(records)[sources %in% c("cellar", "unknown")])
 
+  records <- records[setdiff(names(records), exclude)]
   remotes <- map_chr(records, renv_record_format_remote, versioned = FALSE, pak = TRUE)
   if (length(remotes) == 0L) {
     caution("- There are no packages to update.")
@@ -785,20 +786,22 @@ renv_pak_restore_cache <- function(records, packages, prompt, project) {
 
 }
 
-# the packages pak installed from the cellar: those it installed from a local
-# archive, for a record which names none (see
-# renv_record_format_remote_pak_cellar()). 'result' is the value returned by
-# pak, if any; 'records' has the records pak was asked to install
+# the packages pak installed from an archive renv found for it, in the cellar
+# or at the path a record declares (see renv_record_format_remote_pak_cellar()):
+# those pak installed from a local path, for a record whose remote isn't one.
+# 'result' is the value returned by pak, if any; 'records' has the records
+# pak was asked to install
 renv_pak_cellar <- function(result, records) {
 
   packages <- result$package[result$type %in% "local"]
   packages <- intersect(packages, names(records))
 
-  remotes <- map_lgl(records[packages], function(record) {
-    any(startsWith(names(record), "Remote"))
+  local <- map_lgl(records[packages], function(record) {
+    source <- renv_record_source(record, normalize = TRUE)
+    source %in% c("local", "url") || !is.null(record[["RemotePkgRef"]])
   })
 
-  packages[!remotes]
+  packages[!local]
 
 }
 

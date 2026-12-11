@@ -263,36 +263,9 @@ renv_retrieve_impl_one <- function(package) {
   }
 
   # if this is a URL source, then it should already have a local path
-  # check for the Path and Source fields and see if they resolve
-  fields <- c("Path", "Source")
-  for (field in fields) {
-
-    # check for a valid field
-    path <- record[[field]]
-    if (is.null(path))
-      next
-
-    # check whether it looks like an explicit source
-    isurl <-
-      is.character(path) &&
-      nzchar(path) &&
-      grepl(paste0("[/\\\\]|", renv_package_ext_pattern()), path, perl = TRUE)
-
-    if (!isurl)
-      next
-
-    # error if the field is declared but doesn't exist
-    if (!file.exists(path)) {
-      fmt <- "record for package '%s' declares local source '%s', but that file does not exist"
-      stopf(fmt, record$Package, path)
-    }
-
-    # otherwise, success
-    path <- renv_path_normalize(path, mustWork = TRUE)
+  path <- renv_retrieve_declared(record)
+  if (!is.null(path))
     return(renv_retrieve_successful(record, path))
-
-  }
-
 
   # try some early shortcut methods
   shortcuts <- if (rebuild) c(
@@ -326,6 +299,42 @@ renv_retrieve_impl_one <- function(package) {
          url          = renv_retrieve_url(record),
          renv_retrieve_unknown_source(record)
   )
+
+}
+
+# the local path which 'record' declares as its source, in its 'Path' or
+# 'Source' field; NULL if it declares none
+renv_retrieve_declared <- function(record) {
+
+  fields <- c("Path", "Source")
+  for (field in fields) {
+
+    # check for a valid field
+    path <- record[[field]]
+    if (is.null(path))
+      next
+
+    # check whether it looks like an explicit source
+    isurl <-
+      is.character(path) &&
+      nzchar(path) &&
+      grepl(paste0("[/\\\\]|", renv_package_ext_pattern()), path, perl = TRUE)
+
+    if (!isurl)
+      next
+
+    # error if the field is declared but doesn't exist
+    if (!file.exists(path)) {
+      fmt <- "record for package '%s' declares local source '%s', but that file does not exist"
+      stopf(fmt, record$Package, path)
+    }
+
+    # otherwise, success
+    return(renv_path_normalize(path, mustWork = TRUE))
+
+  }
+
+  NULL
 
 }
 

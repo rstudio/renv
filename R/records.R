@@ -316,8 +316,9 @@ renv_record_format_remote_pak_gitlab <- function(record, versioned = TRUE) {
 }
 
 # format, for pak, a record which names no remote. renv installs such a
-# package from the cellar or, failing that, from the repositories in use (see
-# renv_retrieve_local()), so pak is asked for one of
+# package from the path its record declares, if any; otherwise from the cellar
+# or, failing that, from the repositories in use (see renv_retrieve_local()).
+# so pak is asked for one of
 #
 #   <package>=local::<path>
 #   <package>[@<version>]
@@ -332,7 +333,7 @@ renv_record_format_remote_pak_cellar <- function(record, versioned = TRUE) {
   if (!versioned)
     return(package)
 
-  path <- catch(renv_retrieve_cellar_find(record))
+  path <- renv_retrieve_declared(record) %||% catch(renv_retrieve_cellar_find(record))
   if (!inherits(path, "error"))
     return(sprintf("%s=local::%s", package, path))
 
