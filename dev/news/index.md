@@ -508,6 +508,18 @@ configuration option).
   declare dependencies.
   ([\#1692](https://github.com/rstudio/renv/issues/1692))
 
+- Fixed an issue where
+  [`renv::restore()`](https://rstudio.github.io/renv/dev/reference/restore.md)
+  failed with “Can’t find R package in GitHub repo NULL/NULL” when the
+  lockfile recorded a package from the cellar, or one with an unknown
+  source. Such a package is now installed from the cellar or, when the
+  cellar does not have it, from the repositories, as it is without pak.
+  [`renv::update()`](https://rstudio.github.io/renv/dev/reference/update.md),
+  which failed the same way, no longer asks pak to update these
+  packages, and `renv::restore(packages = <...>)` no longer asks pak for
+  packages that are not recorded in the lockfile.
+  ([\#2635](https://github.com/rstudio/renv/issues/2635))
+
 ### Dependency discovery
 
 - [`renv::dependencies()`](https://rstudio.github.io/renv/dev/reference/dependencies.md)
