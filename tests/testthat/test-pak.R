@@ -746,6 +746,29 @@ test_that("restore(clean = TRUE) removes unused packages with pak enabled", {
 
 })
 
+test_that("restore(library = <lib>, clean = TRUE) removes packages from that library with pak enabled", {
+
+  skip_on_cran()
+  skip_on_windows()
+  skip_if_not_installed("pak")
+  renv_tests_scope("egg")
+  init()
+
+  renv_scope_options(renv.config.auto.snapshot = FALSE)
+  install("phone")
+
+  other <- renv_scope_tempfile("renv-library-")
+  ensure_directory(other)
+  install(c("egg", "phone"), library = other)
+
+  renv_scope_options(renv.config.pak.enabled = TRUE)
+  quietly(restore(library = other, clean = TRUE))
+  expect_false(renv_package_installed("phone", lib.loc = other))
+  expect_true(renv_package_installed("egg", lib.loc = other))
+  expect_true(renv_package_installed("phone", lib.loc = renv_paths_library()))
+
+})
+
 test_that("restore(clean = TRUE) aborts when prompt is declined on pak path", {
 
   skip_on_cran()

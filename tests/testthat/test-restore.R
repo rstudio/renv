@@ -57,6 +57,25 @@ test_that("restore(clean = TRUE) removes packages not in the lockfile", {
 
 })
 
+test_that("restore(library = <lib>, clean = TRUE) removes packages from that library", {
+
+  renv_tests_scope("egg")
+  init()
+
+  renv_scope_options(renv.config.auto.snapshot = FALSE)
+  install("phone")
+
+  other <- renv_scope_tempfile("renv-library-")
+  ensure_directory(other)
+  install(c("egg", "phone"), library = other)
+
+  restore(library = other, clean = TRUE)
+  expect_false(renv_package_installed("phone", lib.loc = other))
+  expect_true(renv_package_installed("egg", lib.loc = other))
+  expect_true(renv_package_installed("phone", lib.loc = renv_paths_library()))
+
+})
+
 test_that("renv.records can be used to override records during restore", {
 
   renv_tests_scope("bread")

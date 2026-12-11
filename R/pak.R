@@ -845,7 +845,7 @@ renv_pak_restore_clean <- function(lockfile,
   if (!length(removes))
     return(invisible(NULL))
 
-  # only remove packages from the project library
+  # only remove packages from the target library
   ispkg <- map_lgl(names(removes), function(package) {
     path <- find.package(package, lib.loc = libpaths, quiet = TRUE)
     identical(dirname(path), library)
@@ -876,7 +876,7 @@ renv_pak_restore_clean <- function(lockfile,
   }
 
   enumerate(removes, function(package, action) {
-    renv_restore_remove(project, package, current)
+    renv_restore_remove(library, package, current)
   })
 
   invisible(removes)

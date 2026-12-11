@@ -272,6 +272,12 @@
   example, with the `pkgType` option set to `"binary"`, or on Windows without
   Rtools. (#2608)
 
+* Fixed an issue where `renv::restore(clean = TRUE)`, when restoring into a
+  library other than the project library (with the `library` argument, or in
+  a project that is not loaded), left the packages it reported removing in
+  that library, and removed packages of the same name from the project
+  library instead. (#2636)
+
 ## pak integration
 
 These changes apply when pak integration is enabled (the `pak.enabled`
