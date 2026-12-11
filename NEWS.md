@@ -272,6 +272,12 @@
   example, with the `pkgType` option set to `"binary"`, or on Windows without
   Rtools. (#2608)
 
+* Fixed an issue where `renv::install()` and `renv::restore()` did not send
+  the headers from the `renv.download.headers` option for packages retrieved
+  one at a time: for example, a package found only in a repository's archive,
+  or one whose first download attempt had failed. Such a package could not be
+  installed from a repository that requires those headers. (#2637)
+
 ## pak integration
 
 These changes apply when pak integration is enabled (the `pak.enabled`
