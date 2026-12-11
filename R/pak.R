@@ -267,8 +267,11 @@ renv_pak_init_impl <- function(stream, project = NULL) {
 # https://github.com/rstudio/renv/issues/2607
 renv_pak_scope_library <- function(library, scope = parent.frame()) {
 
+  # only the entries file.exists() can't see are in pak's way. on Windows,
+  # that leaves out a junction whose target is gone, which pak replaces
   paths <- list.files(library, full.names = TRUE)
-  broken <- basename(paths[renv_file_broken(paths)])
+  hidden <- paths[!file.exists(paths)]
+  broken <- basename(hidden[renv_file_broken(hidden)])
   callbacks <- lapply(broken, renv_graph_install_backup, installdir = library)
 
   defer(for (callback in callbacks) callback(), scope = scope)
