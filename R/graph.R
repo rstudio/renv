@@ -404,6 +404,13 @@ renv_graph_description_repository <- function(record, cache = FALSE) {
   # in the repository lookups below
   repos <- renv_restore_strict_repository(record)
 
+  # a request without a version gets the latest version of the type of
+  # package that will be downloaded. a repository's binary can be older than
+  # its source, and need not depend on the same packages
+  # https://github.com/rstudio/renv/issues/2608
+  if (is.null(version))
+    type <- renv_graph_description_repository_type(package, repos) %||% type
+
   entry <- catch(
     renv_available_packages_entry(
       package = package,
@@ -504,6 +511,26 @@ renv_graph_description_repository <- function(record, cache = FALSE) {
     repos  = repos,
     cache  = cache
   )
+
+}
+
+# the type of package, "binary" or "source", that the repositories provide
+# the latest version of 'package' as, chosen as renv_graph_url_repository()
+# chooses what to download. NULL when the repositories don't have the package
+renv_graph_description_repository_type <- function(package, repos) {
+
+  latest <- catch(
+    renv_available_packages_latest_repos(
+      package = package,
+      type    = the$install_pkg_type,
+      repos   = repos
+    )
+  )
+
+  if (inherits(latest, "error"))
+    return(NULL)
+
+  attr(latest, "type", exact = TRUE)
 
 }
 

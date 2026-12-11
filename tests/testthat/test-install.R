@@ -1856,3 +1856,74 @@ test_that("install() upgrades a package to a version in the cellar", {
   expect_equal(renv_package_version("chutney"), "2.0.0")
 
 })
+
+# https://github.com/rstudio/renv/issues/2608
+test_that("a binary older than the repository's source is installed as its own version", {
+
+  skip_on_cran()
+  skip_if(identical(.Platform$pkgType, "source"))
+
+  renv_tests_scope()
+  renv_scope_envvars(RENV_PATHS_CACHE = renv_scope_tempfile("renv-cache-"))
+  init(bare = TRUE)
+
+  # the repository has waffle 2.0.0 as source, which needs a package
+  # that waffle 1.0.0 doesn't ...
+  descriptions <- list(
+    heredoc("
+      Package: syrup
+      Version: 1.0.0
+    "),
+    heredoc("
+      Package: waffle
+      Version: 2.0.0
+      Imports: syrup
+    ")
+  )
+
+  repopath <- renv_tests_scope_repos_custom(descriptions)
+
+  # ... and only waffle 1.0.0 as a binary
+  bincontrib <- paste0(repopath, contrib.url("", type = "binary"))
+  ensure_directory(bincontrib)
+
+  local({
+    renv_scope_wd(bincontrib)
+    ensure_directory("waffle")
+    description <- heredoc("
+      Package: waffle
+      Version: 1.0.0
+    ")
+    writeLines(description, con = "waffle/DESCRIPTION")
+
+    library <- renv_scope_tempfile("renv-library-")
+    ensure_directory(library)
+    args <- c("CMD", "INSTALL", "--build", "-l", renv_shell_path(library), "waffle")
+    renv_system_exec(R(), args)
+    unlink("waffle", recursive = TRUE)
+  })
+
+  type <- if (renv_platform_windows()) "win.binary" else "mac.binary"
+  tools::write_PACKAGES(bincontrib, type = type)
+
+  # the newer source is used when it can be built ...
+  record <- list(Package = "waffle", Source = "Repository")
+  renv_scope_options(pkgType = "both")
+  expect_equal(renv_graph_description_repository(record)$Version, "2.0.0")
+
+  # ... and the binary when sources aren't checked for a newer version,
+  # or when only binaries are asked for
+  renv_scope_options(install.packages.check.source = "no")
+  expect_equal(renv_graph_description_repository(record)$Version, "1.0.0")
+
+  renv_scope_options(pkgType = "binary")
+  records <- install("waffle")
+
+  expect_equal(renv_package_version("waffle"), "1.0.0")
+  expect_equal(records$waffle$Version, "1.0.0")
+  expect_false(renv_package_installed("syrup"))
+
+  cache <- renv_paths_cache("waffle")
+  expect_equal(list.files(cache), "1.0.0")
+
+})
