@@ -336,6 +336,13 @@ configuration option).
   page instead of its archive after pak installed the package from a URL.
   (#2535)
 
+* Fixed an issue where `renv::install()` could replace a `:` in a package
+  specification with `/` before asking pak for the package. This broke URLs
+  with a port or credentials (for example,
+  `url::https://example.org:8443/pkg_1.0.tar.gz`) and Windows paths such as
+  `C:\path\to\pkg`. Only the `:` before a sub-directory of a GitHub
+  repository, as in `user/repo:subdir`, is now replaced. (#2638)
+
 * Fixed an issue where loading a project that uses Bioconductor failed with
   "Subprocess is busy or cannot start" when BiocManager was not yet
   installed, and left R processes running in the background. (#1628)
