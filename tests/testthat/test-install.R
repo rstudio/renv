@@ -1954,3 +1954,156 @@ test_that("a binary older than the repository's source is installed as its own v
   expect_equal(list.files(cache), "1.0.0")
 
 })
+
+# https://github.com/rstudio/renv/issues/2614
+test_that("install() takes the newest version of a package in any repository", {
+
+  renv_tests_scope()
+  renv_scope_envvars(RENV_PATHS_CACHE = renv_scope_tempfile("renv-cache-"))
+  init(bare = TRUE)
+
+  # the repository that is listed first has the older versions
+  older <- list(
+    heredoc("
+      Package: nacho
+      Version: 1.0.0
+    "),
+    heredoc("
+      Package: salsa
+      Version: 1.0.0
+    ")
+  )
+
+  newer <- list(
+    heredoc("
+      Package: nacho
+      Version: 2.0.0
+      Imports: salsa
+    "),
+    heredoc("
+      Package: salsa
+      Version: 2.0.0
+    ")
+  )
+
+  renv_tests_scope_repos_custom(older)
+  first <- getOption("repos")[["CRAN"]]
+  renv_tests_scope_repos_custom(newer)
+  second <- getOption("repos")[["CRAN"]]
+  renv_scope_options(repos = c(FIRST = first, SECOND = second))
+
+  # a repository named in the request is still the one that is asked
+  install("FIRST::nacho")
+  expect_equal(renv_package_version("nacho"), "1.0.0")
+  expect_false(renv_package_installed("salsa"))
+
+  # the dependencies of a package are chosen the same way
+  install("nacho")
+  expect_equal(renv_package_version("nacho"), "2.0.0")
+  expect_equal(renv_package_version("salsa"), "2.0.0")
+
+  # the version found is the one update() looks for
+  expect_true(update(check = TRUE))
+
+})
+
+# https://github.com/rstudio/renv/issues/2614
+test_that("install() takes a version in the cellar that is newer than the repository's", {
+
+  renv_tests_scope()
+  renv_scope_envvars(RENV_PATHS_CACHE = renv_scope_tempfile("renv-cache-"))
+  init(bare = TRUE)
+
+  # guacamole 2.0.0 needs a package that guacamole 1.0.0 doesn't
+  descriptions <- list(
+    heredoc("
+      Package: avocado
+      Version: 1.0.0
+    "),
+    heredoc("
+      Package: guacamole
+      Version: 1.0.0
+    ")
+  )
+
+  renv_tests_scope_repos_custom(descriptions)
+
+  cellar <- renv_scope_tempfile("renv-cellar-")
+  ensure_directory(cellar)
+  renv_scope_envvars(RENV_PATHS_CELLAR = cellar)
+
+  sources <- renv_scope_tempfile("renv-cellar-sources-")
+  ensure_directory(file.path(sources, "guacamole"))
+  description <- heredoc("
+    Package: guacamole
+    Version: 2.0.0
+    Imports: avocado
+  ")
+  writeLines(description, con = file.path(sources, "guacamole/DESCRIPTION"))
+
+  local({
+    renv_scope_wd(sources)
+    tar(file.path(cellar, "guacamole_2.0.0.tar.gz"), "guacamole", compression = "gzip")
+  })
+
+  records <- install("guacamole")
+  expect_equal(renv_package_version("guacamole"), "2.0.0")
+  expect_equal(records$guacamole$Source, "Cellar")
+  expect_true(renv_package_installed("avocado"))
+
+})
+
+# https://github.com/rstudio/renv/issues/2614
+test_that("the newest version of a package is described when binaries are used", {
+
+  skip_if(identical(.Platform$pkgType, "source"))
+
+  renv_tests_scope()
+
+  # only the indexes of the repositories are needed to describe a package
+  indexes <- list(
+    FIRST = heredoc("
+      Package: taco
+      Version: 1.0.0
+    "),
+    SECOND = heredoc("
+      Package: taco
+      Version: 2.0.0
+      Imports: tortilla
+    ")
+  )
+
+  fmt <- if (renv_platform_windows()) "file:///%s" else "file://%s"
+  repos <- character()
+
+  for (name in names(indexes)) {
+
+    repopath <- renv_scope_tempfile("renv-repos-")
+
+    for (type in c("source", "binary")) {
+      contrib <- paste0(repopath, contrib.url("", type = type))
+      ensure_directory(contrib)
+      writeLines(indexes[[name]], con = file.path(contrib, "PACKAGES"))
+    }
+
+    repos[[name]] <- sprintf(fmt, renv_path_normalize(repopath))
+
+  }
+
+  renv_scope_options(repos = repos, pkgType = "both")
+
+  record <- list(Package = "taco", Source = "Repository")
+  desc <- renv_graph_description_repository(record)
+  expect_equal(desc$Version, "2.0.0")
+  expect_equal(desc$Imports, "tortilla")
+
+  renv_scope_options(pkgType = "binary")
+  desc <- renv_graph_description_repository(record)
+  expect_equal(desc$Version, "2.0.0")
+
+  # a repository named in the request is still the one that is asked
+  record$Repository <- "FIRST"
+  desc <- renv_graph_description_repository(record)
+  expect_equal(desc$Version, "1.0.0")
+
+})

@@ -304,6 +304,14 @@
   or one whose first download attempt had failed. Such a package could not be
   installed from a repository that requires those headers. (#2637)
 
+* Fixed an issue where `renv::install()`, asked for a package without a
+  version, installed the newest version in the first repository that had
+  the package, even when another repository or the cellar had a newer one.
+  The newest of these is now installed, as it was with renv 1.1.7 and as
+  `install.packages()` does, and the dependencies of a package are chosen
+  the same way. Use `renv::install("<package>@<version>")` to install an
+  older version. (#2614)
+
 ## pak integration
 
 These changes apply when pak integration is enabled (the `pak.enabled`
