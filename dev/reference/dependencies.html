@@ -170,8 +170,8 @@ details.</p></dd>
 </dl></div>
     <div class="section level2">
     <h2 id="value">Value<a class="anchor" aria-label="anchor" href="#value"></a></h2>
-    <p>An <span style="R">R</span> <code>data.frame</code> of discovered dependencies, mapping inferred
-package names to the files in which they were discovered. Note that the
+    <p>An <span style="R">R</span> <code>data.frame</code> of discovered dependencies, mapping package
+names to the files in which they were discovered. Note that the
 <code>Package</code> field might name a package remote, rather than just a plain
 package name.</p>
     </div>
@@ -195,6 +195,10 @@ from the combination of packages in use. For example, a project that uses
 assumed to also require <code>dbplyr</code>, which <code>dplyr</code> loads at runtime when working
 with databases. These rules are defined by the <code>renv.dependencies.implied</code>
 <span style="R">R</span> option; set it to an empty list (<code>options(renv.dependencies.implied = list())</code>) to disable this inference entirely.</p>
+<p>A package inferred this way doesn't come from any one file, so it has <code>NA</code>
+in the <code>Source</code> column. If one of your files uses the package directly
+(for example, with <code><a href="https://dbplyr.tidyverse.org/" class="external-link">library(dbplyr)</a></code>), it's reported with that file as its
+<code>Source</code> instead, like any other dependency.</p>
 <p>If you find that renv's dependency discovery misses one or more packages
 that you actually use in your project, one escape hatch is to include a file
 called <code>_dependencies.R</code> that includes straightforward library calls:</p>
