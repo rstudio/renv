@@ -272,6 +272,49 @@ renv_cache_callbacks <- function(cache) {
 
 }
 
+#' List cached packages
+#'
+#' List the package versions stored in the configured renv cache. Multiple
+#' cache entries for the same package and version are reported once.
+#'
+#' @param all Boolean. Include entries for other R versions and platforms
+#'   under the configured cache roots? By default, only entries for the
+#'   running version of R and platform are included.
+#'
+#' @details
+#' The inventory uses the current renv cache layout. With `all = TRUE`, an
+#' explicit `RENV_PATHS_PREFIX` limits the search to that prefix. With
+#' automatic prefixing, the search includes both the automatic prefix and
+#' unprefixed entries from earlier R installations.
+#'
+#' @return A data frame with character columns `Package` and `Version`.
+#' @seealso [paths()] for the cache locations.
+#' @export
+cache_list <- function(all = FALSE) {
+
+  caches <- renv_paths_cache()
+  if (all) {
+    roots <- renv_paths_common("cache", renv_cache_version())
+    configured <- renv_paths_override("prefix")
+    prefix <- configured %||% renv_bootstrap_platform_prefix_impl()
+    if (nzchar(prefix)) {
+      prefixed <- file.path(roots, prefix)
+      roots <- if (is.null(configured)) c(prefixed, roots) else prefixed
+    }
+
+    versions <- setdiff(list.dirs(roots, recursive = FALSE), roots)
+    caches <- unique(c(caches, list.dirs(versions, recursive = FALSE)))
+  }
+
+  paths <- renv_cache_list(cache = caches) %||% character()
+  paths <- paths[file.exists(file.path(paths, "DESCRIPTION"))]
+  entries <- renv_cache_path_components(paths)
+  inventory <- unique(entries[c("Package", "Version")])
+  rownames(inventory) <- NULL
+  inventory
+
+}
+
 renv_cache_list <- function(cache = NULL, packages = NULL) {
   caches <- cache %||% renv_paths_cache()
   paths <- map(caches, renv_cache_list_impl, packages = packages)

@@ -1,4 +1,65 @@
 
+test_that("cache_list reports distinct package versions from the configured caches", {
+  roots <- c(renv_scope_tempfile(), renv_scope_tempfile())
+  renv_scope_binding(the, "prefix", NULL)
+  renv_scope_envvars(
+    RENV_PATHS_CACHE = paste(roots, collapse = ";"),
+    RENV_PATHS_PREFIX = "test-prefix",
+    RENV_PATHS_VERSION = "R-current"
+  )
+
+  empty <- data_frame(Package = character(), Version = character())
+  expect_identical(cache_list(), empty)
+  expect_identical(cache_list(all = TRUE), empty)
+
+  paths <- renv_paths_cache()
+  other <- file.path(dirname(dirname(paths[[2L]])), "R-older", R.version$platform)
+  entries <- c(
+    file.path(paths, "bread/2.0/hash1/bread"),
+    file.path(paths[[1L]], "bread/2.0/hash2/bread"),
+    file.path(other, "bread/1.0/hash3/bread"),
+    file.path(roots[[1L]], renv_cache_version(), "R-older",
+              R.version$platform, "bread/0.9/hash5/bread")
+  )
+  for (entry in entries) {
+    ensure_directory(entry)
+    writeLines("Package: bread", file.path(entry, "DESCRIPTION"))
+  }
+
+  partial <- file.path(paths[[1L]], "toast/1.0/hash4/toast")
+  ensure_directory(partial)
+
+  expect_identical(cache_list(), data_frame(Package = "bread", Version = "2.0"))
+  inventory <- cache_list(all = TRUE)
+  expect_identical(inventory$Package, rep("bread", 2L))
+  expect_setequal(inventory$Version, c("1.0", "2.0"))
+})
+
+test_that("cache_list includes unprefixed entries when the prefix is automatic", {
+  root <- renv_scope_tempfile()
+  renv_scope_binding(the, "prefix", NULL)
+  renv_scope_envvars(
+    RENV_PATHS_CACHE = root,
+    RENV_PATHS_PREFIX = NULL,
+    RENV_PATHS_PREFIX_AUTO = "TRUE",
+    RENV_PATHS_VERSION = "R-current"
+  )
+  local_mocked_bindings(renv_bootstrap_platform_prefix_auto = function() "test-os")
+
+  entries <- c(
+    renv_paths_cache("bread/2.0/hash1/bread"),
+    file.path(root, renv_cache_version(), "R-older",
+              R.version$platform, "bread/1.0/hash2/bread")
+  )
+  for (entry in entries) {
+    ensure_directory(entry)
+    writeLines("Package: bread", file.path(entry, "DESCRIPTION"))
+  }
+
+  expect_identical(cache_list(), data_frame(Package = "bread", Version = "2.0"))
+  expect_setequal(cache_list(all = TRUE)$Version, c("1.0", "2.0"))
+})
+
 test_that("issues within the cache are reported", {
   skip_on_cran()
 
