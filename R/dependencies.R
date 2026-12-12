@@ -631,7 +631,11 @@ renv_dependencies_reference_resolve <- function(reference) {
   found <- candidates[utils::file_test("-f", candidates)]
   if (length(found)) {
     found <- renv_path_normalize(found[[1L]])
-    return(if (!renv_dependencies_reference_ignored(found, root)) found)
+    # without a root, the directory of the file that reads this one stands in
+    # for it, so a read into a directory the scan skips isn't followed either;
+    # see https://github.com/rstudio/renv/issues/2665
+    base <- root %||% beside
+    return(if (!renv_dependencies_reference_ignored(found, base)) found)
   }
 
   fmt <- if (reference$type == "box")
@@ -649,12 +653,17 @@ renv_dependencies_reference_resolve <- function(reference) {
 # file reads it, either; see renv_dependencies_ignored()
 #
 # https://github.com/rstudio/renv/issues/2633
+# https://github.com/rstudio/renv/issues/2665
+#
+# the base is the project root, or else the directory of the file that reads
+# this one: a standalone script has no root, and its own directory is the
+# closest thing it has to one
 renv_dependencies_reference_ignored <- function(path, root) {
 
   if (is.null(root))
     return(FALSE)
 
-  # a directory above the root says nothing about the file: a project can
+  # a directory above the base says nothing about the file: a project can
   # live in a directory named 'renv'
   root <- renv_path_normalize(root)
   if (!renv_path_within(path, root))
