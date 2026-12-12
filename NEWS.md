@@ -331,9 +331,10 @@ configuration option).
   lockfile, as it does for renv itself, and `renv::restore()` installs and
   uses that version of pak when possible. A lockfile that records pak keeps
   the record when a collaborator who has not enabled pak calls
-  `renv::snapshot()`, and `renv::status()` expects pak to be installed for
-  them as well. Add `pak` to the `ignored.packages` project setting to keep
-  it out of the lockfile. (#2168, #2625)
+  `renv::snapshot()`, even before they have installed pak. `renv::status()`
+  expects pak to be installed for them as well. Add `pak` to the
+  `ignored.packages` project setting to keep it out of the lockfile.
+  (#2168, #2625, #2664)
 
 * Fixed an issue where `renv::restore()` did not install the pak recorded in
   the lockfile when a pak with the same version number was loaded from
