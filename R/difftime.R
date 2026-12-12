@@ -44,7 +44,7 @@ renv_difftime_format_short <- function(time, digits = 2L) {
     elapsed <- paste(elapsed, ".0", sep = "")
 
   units <- switch(
-    attr(time, "units"),
+    units,
     secs  = "s",
     mins  = "m",
     hours = "h",

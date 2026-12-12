@@ -304,6 +304,10 @@
   or one whose first download attempt had failed. Such a package could not be
   installed from a repository that requires those headers. (#2637)
 
+* Fixed an issue where a download taking less than a tenth of a second was
+  reported with its time in milliseconds but labelled as seconds; for
+  example, `[134 kB in 32s]` rather than `[134 kB in 32ms]`. (#2616)
+
 ## pak integration
 
 These changes apply when pak integration is enabled (the `pak.enabled`
