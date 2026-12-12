@@ -72,12 +72,42 @@ renv_pak_record <- function(lockfile = NULL, project = NULL) {
 
 # when pak is enabled, the version of pak in use is part of the project's
 # state, since restore() installs the version recorded in the lockfile. renv
-# installs pak itself the first time it's needed, so pak only counts as a
-# package used by the project once the project has it
+# installs pak itself the first time it's needed, so pak is only recorded
+# once the project has it
 # https://github.com/rstudio/renv/issues/2168
-renv_pak_dependency <- function(present) {
-  if (config$pak.enabled() && present)
+#
+# 'pak.enabled' is set per user, so it cannot be what removes pak from a
+# lockfile: collaborators with different settings would add and remove the
+# record in turn. a lockfile which records pak keeps it, whoever writes it
+# https://github.com/rstudio/renv/issues/2625
+renv_pak_dependency <- function(libpaths, lockfile, project) {
+
+  if (!renv_package_installed("pak", lib.loc = libpaths))
+    return(NULL)
+
+  if (config$pak.enabled() || renv_pak_recorded(lockfile, project))
     "pak"
+
+}
+
+# does the lockfile at this path, or else the project's lockfile, record pak?
+# a record of a pak the project ignores doesn't count, as for status()
+renv_pak_recorded <- function(lockfile, project) {
+
+  if ("pak" %in% renv_project_ignored_packages(project))
+    return(FALSE)
+
+  path <- lockfile %||% renv_paths_lockfile(project = project)
+  if (!file.exists(path))
+    return(FALSE)
+
+  # snapshot() reports a lockfile that cannot be read
+  lockfile <- catch(quietly(renv_lockfile_read(path)))
+  if (inherits(lockfile, "error"))
+    return(FALSE)
+
+  "pak" %in% names(renv_lockfile_records(lockfile))
+
 }
 
 # is pak installed, in the active library paths, as 'record' describes it?

@@ -84,6 +84,29 @@ renv_ppm_retarget <- function(repos) {
 
 }
 
+# the repositories of a lockfile, in place of the repositories that
+# renv_ppm_retarget() gives for them on this platform. a lockfile is written
+# from the session's repositories, and the source repository used in place
+# of a binary repository doesn't say which binary repository that was (#2627)
+renv_ppm_unretarget <- function(repos, locked) {
+
+  # on Linux, a repository is only replaced by one that renv_ppm_source()
+  # gives the same source repository for, and working out which one can mean
+  # asking the repository's host
+  if (identical(renv_ppm_os(), "__linux__"))
+    return(repos)
+
+  locked <- convert(locked, "character")
+  retargeted <- renv_ppm_retarget(locked)
+
+  index <- match(names(repos), names(locked))
+  loaded <- !is.na(index) & repos == retargeted[index]
+  repos[loaded] <- locked[index[loaded]]
+
+  repos
+
+}
+
 renv_ppm_is_manylinux <- function(url) {
   grepl("/__linux__/manylinux_\\d+_\\d+/", url)
 }
