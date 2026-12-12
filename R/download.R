@@ -422,7 +422,8 @@ renv_download_parallel <- function(urls,
                                    destfiles,
                                    types,
                                    callback = NULL,
-                                   alternates = NULL)
+                                   alternates = NULL,
+                                   archives = FALSE)
 {
 
   # make sure we're using forward slashes uniformly
@@ -439,9 +440,9 @@ renv_download_parallel <- function(urls,
   }
 
   switch(method,
-    libcurl = renv_download_parallel_libcurl(urls, destfiles, types),
-    curl    = renv_download_parallel_curl(urls, destfiles, types, callback = callback),
-    renv_download_parallel_sequential(urls, destfiles, types, alternates)
+    libcurl = renv_download_parallel_libcurl(urls, destfiles, types, archives = archives),
+    curl    = renv_download_parallel_curl(urls, destfiles, types, callback = callback, archives = archives),
+    renv_download_parallel_sequential(urls, destfiles, types, alternates, archives = archives)
   )
 
 }
@@ -470,7 +471,7 @@ renv_download_parallel_supported_libcurl <- function() {
     return("libcurl")
 }
 
-renv_download_parallel_curl <- function(urls, destfiles, types, callback = NULL) {
+renv_download_parallel_curl <- function(urls, destfiles, types, callback = NULL, archives = FALSE) {
 
   n <- length(urls)
   names <- names(urls) %||% urls
@@ -567,8 +568,7 @@ renv_download_parallel_curl <- function(urls, destfiles, types, callback = NULL)
     renv_download_parallel_curl_pipe(command, callback)
   }
 
-  # determine success by checking which destfiles exist and are non-empty
-  ok <- file.exists(destfiles) & (file.size(destfiles) > 0L)
+  ok <- renv_download_parallel_status(destfiles, archives)
   names(ok) <- names
   ok
 
@@ -734,7 +734,7 @@ renv_download_parallel_curl_socket <- function(command, callback) {
 
 }
 
-renv_download_parallel_libcurl <- function(urls, destfiles, types) {
+renv_download_parallel_libcurl <- function(urls, destfiles, types, archives = FALSE) {
 
   n <- length(urls)
   names <- names(urls) %||% urls
@@ -784,14 +784,22 @@ renv_download_parallel_libcurl <- function(urls, destfiles, types) {
 
   }
 
-  # determine success by checking which destfiles exist
-  ok <- file.exists(destfiles) & (file.size(destfiles) > 0L)
+  ok <- renv_download_parallel_status(destfiles, archives)
   names(ok) <- names
   ok
 
 }
 
-renv_download_parallel_sequential <- function(urls, destfiles, types, alternates = NULL) {
+renv_download_parallel_status <- function(destfiles, archives) {
+  ok <- file.exists(destfiles) & (file.size(destfiles) > 0L)
+  ok[ok] <- vapply(destfiles[ok], function(file) {
+    status <- renv_download_check_archive(file)
+    if (archives) isTRUE(status) else !inherits(status, "error")
+  }, logical(1L))
+  ok
+}
+
+renv_download_parallel_sequential <- function(urls, destfiles, types, alternates = NULL, archives = FALSE) {
 
   alternates <- alternates %||% vector("list", length(urls))
 
@@ -800,6 +808,9 @@ renv_download_parallel_sequential <- function(urls, destfiles, types, alternates
     list(urls, destfiles, types, alternates),
     NULL
   ))
+
+  if (archives)
+    ok[ok] <- renv_download_parallel_status(destfiles[ok], archives)
 
   names(ok) <- names(urls) %||% urls
   ok

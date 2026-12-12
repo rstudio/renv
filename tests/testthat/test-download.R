@@ -90,6 +90,45 @@ test_that("an up-to-date copy of a file at an alternate path is used as-is", {
 
 })
 
+test_that("parallel downloads reject unreadable archives", {
+  backends <- list()
+  if (!is.null(renv_download_parallel_supported_curl()))
+    backends$curl <- renv_download_parallel_curl
+  if (!is.null(renv_download_parallel_supported_libcurl()) && capabilities("libcurl"))
+    backends$libcurl <- renv_download_parallel_libcurl
+  skip_if(!length(backends), "no parallel downloader available")
+
+  directory <- renv_scope_tempfile("renv-archives-")
+  ensure_directory(directory)
+  renv_scope_wd(directory)
+
+  writeLines("archive member", "member.txt")
+  utils::tar("complete.tar.gz", files = "member.txt", compression = "gzip", tar = "internal")
+  writeLines("incomplete transfer", "broken.tar.gz")
+  writeLines("incomplete transfer", "broken.zip")
+  writeLines("metadata", "metadata.txt")
+
+  files <- c("complete.tar.gz", "broken.tar.gz", "broken.zip", "metadata.txt")
+  paths <- normalizePath(files, winslash = "/")
+  urls <- paste0(if (renv_platform_windows()) "file:///" else "file://", utils::URLencode(paths))
+  names(urls) <- c("complete", "tar", "zip", "metadata")
+  types <- rep("unknown", length(urls))
+
+  for (method in names(backends)) {
+    backend <- backends[[method]]
+    destfiles <- file.path(directory, method, files)
+    expect_equal(
+      backend(urls, destfiles, types),
+      c(complete = TRUE, tar = FALSE, zip = FALSE, metadata = TRUE)
+    )
+    expect_equal(
+      backend(urls, destfiles, types, archives = TRUE),
+      c(complete = TRUE, tar = FALSE, zip = FALSE, metadata = FALSE)
+    )
+  }
+
+})
+
 test_that("we can successfully tweak the user agent string", {
 
   utils <- asNamespace("utils")

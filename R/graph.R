@@ -2079,20 +2079,21 @@ renv_graph_install <- function(descriptions) {
 
     if (length(downloadable)) {
 
-      # the type of package in an archive can't always be told before it's
-      # downloaded. download such archives to private files, to be published
-      # once we've seen what they contain. an earlier download of one could
-      # be under either tree, for downloaders that look for one
+      # download into private files. after validation, publish each archive
+      # under the tree for the type of package it contains
       alternates <- vector("list", length(downloadable))
       names(alternates) <- names(downloadable)
 
+      staged_downloads <- vapply(downloadable, function(info) {
+        renv_retrieve_path_staging(info$destfile)
+      }, character(1L))
+      defer(unlink(staged_downloads))
+
       for (pkg in names(downloadable)) {
         destfile <- downloadable[[pkg]]$destfile
-        if (renv_retrieve_path_staged(destfile)) {
-          destinations[[pkg]] <- destfile
-          alternates[[pkg]] <- renv_retrieve_path_candidates(destfile)
-          downloadable[[pkg]]$destfile <- renv_retrieve_path_staging(destfile)
-        }
+        destinations[[pkg]] <- destfile
+        alternates[[pkg]] <- renv_retrieve_path_candidates(destfile)
+        downloadable[[pkg]]$destfile <- staged_downloads[[pkg]]
       }
 
       # clean up those left unpublished, e.g. by a failed download
@@ -2162,7 +2163,8 @@ renv_graph_install <- function(descriptions) {
         destfiles  = destfiles,
         types      = types,
         callback   = if (!testing()) callback,
-        alternates = alternates
+        alternates = alternates,
+        archives   = TRUE
       )
 
       # clear up and determine what packages need 'fallback' downloads
@@ -2192,6 +2194,7 @@ renv_graph_install <- function(descriptions) {
 
       # sequential retrieval publishes the archive itself
       destinations[[pkg]] <- NULL
+      downloadable[[pkg]] <- NULL
 
       status <- catch({
         renv_scope_options(renv.verbose = FALSE)
@@ -2200,7 +2203,6 @@ renv_graph_install <- function(descriptions) {
 
       if (inherits(status, "error")) {
         downloaderrors[[pkg]] <- conditionMessage(status)
-        downloadable[[pkg]] <- NULL
         next
       }
 
