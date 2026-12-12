@@ -436,8 +436,12 @@ renv_sysreqs_record_authoritative <- function(record) {
 
 renv_sysreqs_version <- function(package) {
 
-  # Linux installs packages as type 'source', so ignore binary repositories
-  entry <- catch(renv_available_packages_latest_repos(package, type = "source"))
+  # Linux installs packages as type 'source', so ignore binary repositories.
+  # a package that no repository has is installed from the cellar
+  entry <- catch(
+    renv_available_packages_latest_repos(package, type = "source") %||%
+      renv_available_packages_latest_cellar(package, type = "source")
+  )
   if (inherits(entry, "error"))
     return(NULL)
 

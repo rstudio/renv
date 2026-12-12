@@ -758,6 +758,10 @@ test_that("the cellar does not compete with a repository for the newest version"
   records <- install("mustard")
   expect_equal(records$mustard$Source, "Cellar")
 
+  # sysreqs() looks at the version that would be installed
+  expect_equal(renv_sysreqs_version("ketchup"), "1.0.0")
+  expect_equal(renv_sysreqs_version("mustard"), "1.0.0")
+
   # a source archive there does not answer a request for binaries
   if (!identical(.Platform$pkgType, "source")) {
     local({
@@ -802,5 +806,49 @@ test_that("the cellar does not compete with a repository for the newest version"
       renv_restore_strict_repository(record)
     )
   })
+
+})
+
+# https://github.com/rstudio/renv/issues/2666
+test_that("a binary in the cellar is used for a version a repository has as source", {
+
+  skip_on_cran()
+  skip_if(identical(.Platform$pkgType, "source"), "binary packages are not used on this platform")
+  renv_tests_scope()
+
+  renv_tests_scope_repos_custom(heredoc("
+    Package: skeleton
+    Version: 1.0.1
+  "))
+
+  cellar <- renv_scope_tempfile("renv-cellar-2666-")
+  ensure_directory(cellar)
+  renv_scope_envvars(RENV_PATHS_CELLAR = cellar)
+  renv_scope_options(renv.config.cache.enabled = FALSE, pkgType = "both")
+
+  # building a binary installs the package first; have that go to a
+  # temporary library
+  local({
+    renv_scope_wd(cellar)
+    library <- renv_scope_tempfile("renv-library-2666-")
+    ensure_directory(library)
+    srcpath <- renv_tests_path("local/skeleton/skeleton_1.0.1.tar.gz")
+    args <- c("CMD", "INSTALL", "--build", "-l", renv_shell_path(library), renv_shell_path(srcpath))
+    renv_system_exec(R(), args)
+  })
+
+  binary <- list.files(cellar)
+  expect_length(binary, 1L)
+
+  desc <- list(Package = "skeleton", Version = "1.0.1", Source = "Repository")
+  info <- renv_graph_url_repository(desc)
+  expect_equal(info$type, "cellar")
+  expect_equal(basename(info$url), binary)
+
+  # a request for source packages is for the repository's
+  renv_scope_options(pkgType = "source")
+  info <- renv_graph_url_repository(desc)
+  expect_equal(info$type, "repository")
+  expect_equal(basename(info$url), "skeleton_1.0.1.tar.gz")
 
 })

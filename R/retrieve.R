@@ -232,7 +232,7 @@ renv_retrieve_impl_one <- function(package) {
     # the cellar is asked when the repositories don't have what is needed,
     # and a version that satisfies these requirements is such a thing
     if (NROW(renv_retrieve_incompatible(package, replacement))) {
-      cellar <- renv_graph_description_cellar_find(package)
+      cellar <- renv_available_packages_latest_cellar(package)
       if (!is.null(cellar) && !NROW(renv_retrieve_incompatible(package, cellar)))
         replacement <- cellar
     }

@@ -553,7 +553,7 @@ renv_restore_strict_latest <- function(package, record, requirements = NULL) {
   )
 
   if (!renv_graph_compatible(latest$Version, requirements)) {
-    cellar <- renv_graph_description_cellar_find(package)
+    cellar <- renv_available_packages_latest_cellar(package)
     if (!is.null(cellar) && renv_graph_compatible(cellar$Version, requirements))
       latest <- cellar
   }

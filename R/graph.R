@@ -1651,6 +1651,16 @@ renv_graph_url_repository <- function(desc) {
   if (inherits(record, "error"))
     return(NULL)
 
+  # the repositories may only have this version as source, and the cellar a
+  # binary of it. the binary is used, so that the version need not be built
+  source <- identical(attr(record, "type", exact = TRUE), "source")
+  binaries <- "binary" %in% renv_graph_url_repository_types()
+  if (source && binaries && identical(record$Version, version)) {
+    cellar <- renv_graph_description_cellar_find(package, version, type = "binary")
+    if (!is.null(cellar))
+      return(renv_graph_url_cellar(cellar))
+  }
+
   # if the latest version matches, use it directly
   if (is.null(version) || identical(record$Version, version))
     return(renv_graph_url_repository_record(desc, record))
