@@ -320,10 +320,14 @@ the offending packages and the paths they were loaded from. Defaults to
 ### renv.config.pak.enabled
 
 Use the [pak](https://pak.r-lib.org/) package to install packages? When
-enabled, `pak` is treated as a package used by the project, so
+enabled,
 [`snapshot()`](https://rstudio.github.io/renv/dev/reference/snapshot.md)
-records the installed version of `pak` in the lockfile. If `pak` is
-itself recorded in the lockfile,
+records the installed version of `pak` in the lockfile. A lockfile that
+records `pak` keeps that record when
+[`snapshot()`](https://rstudio.github.io/renv/dev/reference/snapshot.md)
+is called without this option set, so that collaborators need not agree
+on it; add `pak` to the `ignored.packages` project setting to keep `pak`
+out of the lockfile. If `pak` is itself recorded in the lockfile,
 [`restore()`](https://rstudio.github.io/renv/dev/reference/restore.md)
 will install and use that version of `pak` when possible. The renv cache
 is still used:

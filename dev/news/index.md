@@ -460,12 +460,16 @@ configuration option).
   now records the installed version of pak in the lockfile, as it does
   for renv itself, and
   [`renv::restore()`](https://rstudio.github.io/renv/dev/reference/restore.md)
-  installs and uses that version of pak when possible.
+  installs and uses that version of pak when possible. A lockfile that
+  records pak keeps the record when a collaborator who has not enabled
+  pak calls
+  [`renv::snapshot()`](https://rstudio.github.io/renv/dev/reference/snapshot.md),
+  and
   [`renv::status()`](https://rstudio.github.io/renv/dev/reference/status.md)
-  reports a project as out of sync until the installed version of pak is
-  recorded. Add `pak` to the `ignored.packages` project setting to keep
-  it out of the lockfile.
-  ([\#2168](https://github.com/rstudio/renv/issues/2168))
+  expects pak to be installed for them as well. Add `pak` to the
+  `ignored.packages` project setting to keep it out of the lockfile.
+  ([\#2168](https://github.com/rstudio/renv/issues/2168),
+  [\#2625](https://github.com/rstudio/renv/issues/2625))
 
 - Fixed an issue where
   [`renv::restore()`](https://rstudio.github.io/renv/dev/reference/restore.md)
