@@ -507,6 +507,9 @@ configuration option).
 
 ## Other improvements and fixes
 
+* Bootstrap now uses the `.zip` archive extension for Windows ARM64 binaries
+  when the repository index omits the filename. (#2663)
+
 * `renv::status()` now says how to install the packages a project uses but
   does not have installed: with `renv::restore()` for packages recorded in
   the lockfile, and with `renv::install()` followed by `renv::snapshot()`
