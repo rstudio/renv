@@ -676,3 +676,87 @@ test_that("a repository record restored from the cellar is restored only once", 
   expect_false(renv_status_check_synchronized(lockfile, library))
 
 })
+
+# https://github.com/rstudio/renv/issues/2666
+test_that("the cellar does not compete with a repository for the newest version", {
+
+  skip_on_cran()
+  renv_tests_scope()
+  renv_scope_envvars(RENV_PATHS_CACHE = renv_scope_tempfile("renv-cache-2666-"))
+  init(bare = TRUE)
+
+  # only the cellar has mustard
+  descriptions <- list(
+    heredoc("
+      Package: ketchup
+      Version: 1.0.0
+    "),
+    heredoc("
+      Package: relish
+      Version: 1.0.0
+    ")
+  )
+
+  renv_tests_scope_repos_custom(descriptions)
+
+  cellar <- renv_scope_tempfile("renv-cellar-2666-")
+  ensure_directory(cellar)
+  renv_scope_envvars(RENV_PATHS_CELLAR = cellar)
+
+  # the cellar's ketchup needs a package that the repository's doesn't
+  parked <- list(
+    ketchup = heredoc("
+      Package: ketchup
+      Version: 2.0.0
+      Imports: relish
+    "),
+    mustard = heredoc("
+      Package: mustard
+      Version: 1.0.0
+    ")
+  )
+
+  sources <- renv_scope_tempfile("renv-cellar-sources-2666-")
+
+  for (package in names(parked)) {
+
+    ensure_directory(file.path(sources, package))
+    writeLines(parked[[package]], con = file.path(sources, package, "DESCRIPTION"))
+
+    local({
+      renv_scope_wd(sources)
+      version <- renv_description_read(package)$Version
+      archive <- sprintf("%s_%s.tar.gz", package, version)
+      tar(file.path(cellar, archive), package, compression = "gzip")
+    })
+
+  }
+
+  # a request without a version is for the repository's version ...
+  latest <- renv_available_packages_latest("ketchup")
+  expect_equal(latest$Version, "1.0.0")
+  expect_equal(latest$Source, "Repository")
+
+  records <- install("ketchup")
+  expect_equal(renv_package_version("ketchup"), "1.0.0")
+  expect_equal(records$ketchup$Source, "Repository")
+  expect_false(renv_package_installed("relish"))
+
+  # ... which is also the newest version as far as update() is concerned
+  expect_true(update(check = TRUE))
+
+  # a package that no repository has still comes from the cellar
+  latest <- renv_available_packages_latest("mustard")
+  expect_equal(latest$Version, "1.0.0")
+  expect_equal(latest$Source, "Cellar")
+
+  records <- install("mustard")
+  expect_equal(records$mustard$Source, "Cellar")
+
+  # as does a version that no repository has, when it is asked for
+  records <- install("ketchup@2.0.0")
+  expect_equal(renv_package_version("ketchup"), "2.0.0")
+  expect_equal(records$ketchup$Source, "Cellar")
+  expect_true(renv_package_installed("relish"))
+
+})

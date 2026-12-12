@@ -533,9 +533,10 @@ renv_restore_strict_repository <- function(record) {
 }
 
 # the newest version of a package, to replace the version in 'record'. for a
-# strict record, that's the newest version in the repository it names or in
-# the cellar. the record returned names that repository in either case, so
-# that it stays strict: other repositories may have that version too
+# strict record, that's the newest version in the repository it names, or in
+# the cellar when that repository doesn't have the package. the record
+# returned names that repository in either case, so that it stays strict:
+# other repositories may have that version too
 renv_restore_strict_latest <- function(package, record) {
 
   strict <- renv_restore_strict_repository(record)

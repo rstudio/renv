@@ -194,6 +194,15 @@
   packages there as `renv::install()` does. With `type = "binary"`, both
   functions now skip source archives in the cellar. (#2204, #2525)
 
+* The package cellar no longer competes with package repositories for the
+  newest version of a package. `renv::update()` offered the version in the
+  cellar when it was newer than the one in the repositories, for a package
+  that was installed from a repository. The cellar now supplies the newest
+  version of a package only when no repository has that package. As before,
+  it also supplies a version that is asked for, as in
+  `renv::install("<package>@<version>")` or a lockfile record, and a version
+  that a dependency requires when the repositories do not have one. (#2666)
+
 * renv no longer contacts <https://crandb.r-pkg.org> when the
   `renv.config.crandb.enabled` option is set to `FALSE`, and otherwise stops
   querying it for the rest of the R session, with a warning, once it cannot

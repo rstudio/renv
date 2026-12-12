@@ -9,23 +9,20 @@ the$crandb_unreachable <- FALSE
 available_packages <- function(type,
                                repos = NULL,
                                limit = NULL,
-                               quiet = FALSE,
-                               cellar = FALSE)
+                               quiet = FALSE)
 {
   dynamic(
 
     key = list(
       type = type,
-      repos = repos %||% getOption("repos"),
-      cellar = cellar
+      repos = repos %||% getOption("repos")
     ),
 
     value = renv_available_packages_impl(
       type   = type,
       repos  = repos,
       limit  = limit,
-      quiet  = quiet,
-      cellar = cellar
+      quiet  = quiet
     )
 
   )
@@ -34,8 +31,7 @@ available_packages <- function(type,
 renv_available_packages_impl <- function(type,
                                          repos = NULL,
                                          limit = NULL,
-                                         quiet = FALSE,
-                                         cellar = FALSE)
+                                         quiet = FALSE)
 {
   limit <- limit %||% Sys.getenv("R_AVAILABLE_PACKAGES_CACHE_CONTROL_MAX_AGE", "3600")
   repos <- renv_repos_normalize(repos %||% getOption("repos"))
@@ -50,18 +46,12 @@ renv_available_packages_impl <- function(type,
   key <- list(repos = repos, type = type, headers = headers, envvals)
 
   # retrieve available packages
-  dbs <- if (length(repos)) index(
+  if (length(repos)) index(
     scope = "available-packages",
     key   = key,
     value = renv_available_packages_query(type, repos, quiet),
     limit = as.integer(limit)
   )
-
-  # include cellar if requested
-  dbs[["__renv_cellar__"]] <- if (cellar)
-    renv_available_packages_cellar(type = type)
-
-  dbs
 
 }
 
@@ -351,10 +341,9 @@ renv_available_packages_latest_repos_impl <- function(package, type, repos) {
 
   # get available packages
   dbs <- available_packages(
-    type   = type,
-    repos  = repos,
-    quiet  = TRUE,
-    cellar = TRUE
+    type  = type,
+    repos = repos,
+    quiet = TRUE
   )
 
   fields <- c(
@@ -415,6 +404,13 @@ renv_available_packages_latest <- function(package,
   # packages still live on CRAN (#1735), or a source build where the
   # repositories had a binary all along (#2345)
   #
+  # the cellar comes second. it is a fallback, a place to park a package that
+  # its own source cannot supply, so it is only asked for the newest version
+  # of a package that no repository has. a version that is asked for is looked
+  # up in it elsewhere, by that version: renv_retrieve_cellar_find() and
+  # renv_graph_description_cellar_find()
+  # https://github.com/rstudio/renv/issues/2666
+  #
   # P3M comes next: when the repositories have no candidate, prefer a concrete
   # historical binary over the version hint from crandb or a source archive.
   # the repositories still get the first word, so P3M cannot override a version
@@ -430,6 +426,7 @@ renv_available_packages_latest <- function(package,
   # may only use those repositories must pass 'p3m = FALSE'
   methods <- list(
     renv_available_packages_latest_repos,
+    renv_available_packages_latest_cellar,
     if (p3m && renv_p3m_enabled(type))
       renv_available_packages_latest_p3m,
     if (crandb)
@@ -465,6 +462,13 @@ renv_available_packages_latest <- function(package,
 
   stopf("package '%s' is not available", package)
 
+}
+
+renv_available_packages_latest_cellar <- function(package,
+                                                  type = NULL,
+                                                  repos = NULL)
+{
+  renv_graph_description_cellar_find(package, type = type)
 }
 
 renv_available_packages_latest_p3m <- function(package,
