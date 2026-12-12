@@ -155,17 +155,9 @@ renv_graph_init <- function(remotes,
       # a strict record is upgraded within the repository it names. the latest
       # version there may be older than the one recorded, and is then only
       # worth taking if it satisfies the requirements
-      latest <- catch(renv_restore_strict_latest(package, desc))
+      latest <- catch(renv_restore_strict_latest(package, desc, reqs))
       if (inherits(latest, "error"))
         next
-
-      # the cellar is asked when the repositories don't have what is needed,
-      # and a version that satisfies these requirements is such a thing
-      if (!renv_graph_compatible(latest$Version, reqs)) {
-        cellar <- renv_graph_description_cellar_find(package)
-        if (!is.null(cellar) && renv_graph_compatible(cellar$Version, reqs))
-          latest <- cellar
-      }
 
       newer <- renv_version_gt(latest$Version, version)
       if (!newer && !renv_graph_compatible(latest$Version, reqs))

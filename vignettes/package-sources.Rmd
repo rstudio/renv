@@ -258,8 +258,11 @@ newest version in your package repositories, and consults the cellar only when
 none of them has the package. To install a version that only the cellar has,
 ask for that version, as in `renv::install("skeleton@1.0.0")`. The cellar is
 also used for a version that another package requires, such as
-`skeleton (>= 1.0.0)`, when your package repositories do not have one. A
-package that was installed from the cellar is updated from the cellar.
+`skeleton (>= 1.0.0)`, when your package repositories do not have one.
+
+For a package that was installed from the cellar, `renv::update()` looks for a
+newer version in the cellar only. When pak is enabled, it leaves such a package
+as it is.
 
 During restore, if a compatible package is located within the cellar, that copy
 of the package will be preferred even if that package might otherwise be

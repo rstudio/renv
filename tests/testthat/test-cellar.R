@@ -688,6 +688,11 @@ test_that("the cellar does not compete with a repository for the newest version"
   # only the cellar has mustard
   descriptions <- list(
     heredoc("
+      Package: hotdog
+      Version: 1.0.0
+      Imports: ketchup (>= 2.0.0)
+    "),
+    heredoc("
       Package: ketchup
       Version: 1.0.0
     "),
@@ -753,10 +758,49 @@ test_that("the cellar does not compete with a repository for the newest version"
   records <- install("mustard")
   expect_equal(records$mustard$Source, "Cellar")
 
+  # a source archive there does not answer a request for binaries
+  if (!identical(.Platform$pkgType, "source")) {
+    local({
+      renv_scope_options(pkgType = "binary")
+      expect_null(renv_available_packages_latest_cellar("mustard"))
+    })
+  }
+
   # as does a version that no repository has, when it is asked for
   records <- install("ketchup@2.0.0")
   expect_equal(renv_package_version("ketchup"), "2.0.0")
   expect_equal(records$ketchup$Source, "Cellar")
   expect_true(renv_package_installed("relish"))
+
+  # and a version that a requirement needs, which no repository has
+  remove("ketchup")
+  destdir <- renv_scope_tempfile("renv-destdir-2666-")
+  ensure_directory(destdir)
+  paths <- retrieve("hotdog", destdir = destdir)
+  expect_equal(basename(paths[["ketchup"]]), "ketchup_2.0.0.tar.gz")
+
+  install("hotdog")
+  expect_equal(renv_package_version("ketchup"), "2.0.0")
+
+  # for a strict record, that version still names the recorded repository
+  record <- list(
+    Package    = "ketchup",
+    Version    = "1.0.0",
+    Source     = "Repository",
+    Repository = getOption("repos")[["CRAN"]]
+  )
+
+  requirements <- data_frame(Require = ">=", Version = "2.0.0")
+
+  local({
+    renv_scope_restore(project = getwd(), strict = TRUE)
+    latest <- renv_restore_strict_latest("ketchup", record, requirements)
+    expect_equal(latest$Version, "2.0.0")
+    expect_equal(latest$Source, "Cellar")
+    expect_equal(
+      renv_restore_strict_repository(latest),
+      renv_restore_strict_repository(record)
+    )
+  })
 
 })

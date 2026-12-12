@@ -468,6 +468,7 @@ renv_available_packages_latest_cellar <- function(package,
                                                   type = NULL,
                                                   repos = NULL)
 {
+  type <- type %||% getOption("pkgType")
   renv_graph_description_cellar_find(package, type = type)
 }
 
