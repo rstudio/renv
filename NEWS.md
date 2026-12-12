@@ -316,6 +316,9 @@
   version, installed the version a repository had even when the cellar had
   a newer one. The newer version is now installed from the cellar, as it was
   with renv 1.1.7. (#2656)
+* Fixed an issue where a download taking less than a tenth of a second was
+  reported with its time in milliseconds but labelled as seconds; for
+  example, `[134 kB in 32s]` rather than `[134 kB in 32ms]`. (#2616)
 
 ## pak integration
 
@@ -329,10 +332,11 @@ configuration option).
 
 * `renv::snapshot()` now records the installed version of pak in the
   lockfile, as it does for renv itself, and `renv::restore()` installs and
-  uses that version of pak when possible. `renv::status()` reports a project
-  as out of sync until the installed version of pak is recorded. Add `pak`
-  to the `ignored.packages` project setting to keep it out of the lockfile.
-  (#2168)
+  uses that version of pak when possible. A lockfile that records pak keeps
+  the record when a collaborator who has not enabled pak calls
+  `renv::snapshot()`, and `renv::status()` expects pak to be installed for
+  them as well. Add `pak` to the `ignored.packages` project setting to keep
+  it out of the lockfile. (#2168, #2625)
 
 * Fixed an issue where `renv::restore()` did not install the pak recorded in
   the lockfile when a pak with the same version number was loaded from

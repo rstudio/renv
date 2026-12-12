@@ -919,6 +919,81 @@ test_that("bin/linux repository URLs that cannot be recreated are recorded, and 
 
 })
 
+# https://github.com/rstudio/renv/issues/2627
+test_that("bin/linux repository URLs that cannot be recreated are written back on every platform", {
+  skip_on_cran()
+
+  # both are cut down to the same host where Linux binaries are of no use
+  repos <- c(
+    noble = "https://packages.example.org/bin/linux/noble-x86_64/4.5",
+    jammy = "https://packages.example.org/bin/linux/jammy-x86_64/4.5",
+    CRAN  = "https://cloud.r-project.org"
+  )
+
+  renv_tests_scope()
+  renv_scope_envvars(RENV_PPM_PLATFORM = "noble")
+
+  renv_scope_options(repos = repos)
+  snapshot()
+
+  # the project is then loaded and snapshotted on each platform in turn
+  for (os in c("__macos__", "__windows__", "__linux__")) {
+
+    renv_scope_envvars(RENV_PPM_OS = os)
+
+    lockfile <- renv_lockfile_load(getwd())
+    renv_load_r_repos(lockfile$R$Repositories)
+    snapshot()
+
+    lockfile <- renv_lockfile_load(getwd())
+    actual <- convert(lockfile$R$Repositories, "character")
+    expect_identical(actual, repos, info = os)
+
+  }
+
+  # only a repository still as it was loaded stands for the lockfile's
+  renv_scope_envvars(RENV_PPM_OS = "__macos__")
+  renv_load_r_repos(lockfile$R$Repositories)
+
+  changed <- c(
+    noble = "https://packages.example.org",
+    jammy = "https://packages.example.org/jammy",
+    other = "https://packages.example.org"
+  )
+
+  options(repos = changed)
+  lockfile <- snapshot(lockfile = NULL)
+  actual <- convert(lockfile$R$Repositories, "character")
+  expect_identical(actual, replace(changed, "noble", repos[["noble"]]))
+
+  # and only for the project whose lockfile it is
+  project <- renv_scope_tempfile("renv-project-")
+  dir.create(project)
+
+  lockfile <- snapshot(project = project, lockfile = NULL)
+  expect_identical(convert(lockfile$R$Repositories, "character"), changed)
+
+  # a repository the session no longer uses isn't asked which binaries it has
+  requests <- 0L
+  renv_scope_binding(
+    envir       = asNamespace("renv"),
+    symbol      = "renv_ppm_status",
+    replacement = function(base) {
+      requests <<- requests + 1L
+      simpleError("no response")
+    }
+  )
+
+  renv_scope_envvars(RENV_PPM_OS = "__linux__")
+  options(repos = c(CRAN = "https://old.example.org/cran/latest"))
+  snapshot()
+
+  options(repos = c(CRAN = "https://new.example.org/cran/latest"))
+  snapshot()
+  expect_equal(requests, 0L)
+
+})
+
 test_that("binary repository URLs are kept on Linux when no other can be found", {
   skip_on_cran()
   skip_on_os("windows")
