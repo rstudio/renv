@@ -842,13 +842,19 @@ test_that("a binary in the cellar is used for a version a repository has as sour
 
   desc <- list(Package = "skeleton", Version = "1.0.1", Source = "Repository")
   info <- renv_graph_url_repository(desc)
-  expect_equal(info$type, "cellar")
+  expect_equal(info$pkgtype, "binary")
   expect_equal(basename(info$url), binary)
+
+  # a binary named for the version does not stand in for a commit
+  pinned <- c(desc, list(RemoteSha = "0123abc"))
+  info <- renv_graph_url_repository(pinned)
+  expect_equal(info$pkgtype, "source")
+  expect_equal(basename(info$url), "skeleton_1.0.1.tar.gz")
 
   # a request for source packages is for the repository's
   renv_scope_options(pkgType = "source")
   info <- renv_graph_url_repository(desc)
-  expect_equal(info$type, "repository")
+  expect_equal(info$pkgtype, "source")
   expect_equal(basename(info$url), "skeleton_1.0.1.tar.gz")
 
 })

@@ -1652,13 +1652,15 @@ renv_graph_url_repository <- function(desc) {
     return(NULL)
 
   # the repositories may only have this version as source, and the cellar a
-  # binary of it. the binary is used, so that the version need not be built
+  # binary of it. the binary is used, so that the version need not be built.
+  # a record pinned to a commit is matched by that commit and not by its
+  # version, as in renv_retrieve_cellar_find()
   source <- identical(attr(record, "type", exact = TRUE), "source")
   binaries <- "binary" %in% renv_graph_url_repository_types()
   if (source && binaries && identical(record$Version, version)) {
-    cellar <- renv_graph_description_cellar_find(package, version, type = "binary")
-    if (!is.null(cellar))
-      return(renv_graph_url_cellar(cellar))
+    key <- desc[["RemoteSha"]] %||% version
+    cellar <- renv_graph_description_cellar_find(package, key, type = "binary")
+    record <- cellar %||% record
   }
 
   # if the latest version matches, use it directly
