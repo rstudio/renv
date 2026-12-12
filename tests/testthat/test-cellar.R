@@ -402,6 +402,50 @@ test_that("update() uses the same binary preference as install() in the cellar",
 
 })
 
+test_that("update() reads dependencies from the selected cellar archive", {
+
+  skip_on_cran()
+  renv_tests_scope()
+  renv_tests_scope_repos_custom(c(
+    "Package: cellarmetadata\nVersion: 2.0.0",
+    "Package: cellarimport\nVersion: 1.0.0"
+  ))
+  renv_scope_options(renv.config.cache.enabled = FALSE)
+
+  cellar <- renv_paths_cellar()
+  ensure_directory(cellar)
+
+  local({
+    sources <- renv_scope_tempfile("renv-cellar-sources-2661-")
+    ensure_directory(sources)
+    renv_scope_wd(sources)
+    ensure_directory("cellarmetadata")
+
+    for (version in c("1.0.0", "2.0.0")) {
+      writeLines(
+        c(
+          "Package: cellarmetadata",
+          paste("Version:", version),
+          if (version == "2.0.0") "Imports: cellarimport"
+        ),
+        file.path("cellarmetadata", "DESCRIPTION")
+      )
+      archive <- sprintf("cellarmetadata_%s.tar.gz", version)
+      tar(file.path(cellar, archive), "cellarmetadata", compression = "gzip")
+    }
+  })
+
+  records <- install("cellarmetadata@1.0.0")
+  expect_identical(records$cellarmetadata$Source, "Cellar")
+  expect_false(renv_package_installed("cellarimport"))
+
+  update("cellarmetadata")
+  expect_identical(renv_package_version("cellarmetadata"), "2.0.0")
+  expect_identical(renv_description_read(package = "cellarmetadata")$Imports, "cellarimport")
+  expect_true(renv_package_installed("cellarimport"))
+
+})
+
 test_that("explicit binary installs and updates skip source-only cellar packages", {
 
   skip_on_cran()
