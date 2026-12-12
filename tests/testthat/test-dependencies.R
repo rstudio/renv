@@ -1843,3 +1843,23 @@ test_that("files in directories that are never scanned aren't followed", {
   expect_setequal(deps$Package, "E")
 
 })
+
+# https://github.com/rstudio/renv/issues/2665
+test_that("a file read from a skipped directory isn't followed without a root", {
+
+  # a temporary directory with no project markers: renv can't infer a root, so
+  # the directory of the file that reads another one stands in for it
+  dir <- renv_scope_tempfile("renv-deps-")
+  dir.create(file.path(dir, "vendor"), recursive = TRUE)
+
+  script <- file.path(dir, "main.R")
+  writeLines('source("vendor/helpers.R")', con = script)
+  writeLines("library(A)", con = file.path(dir, "vendor", "helpers.R"))
+
+  # the scan never reads the directory itself ...
+  expect_false("A" %in% dependencies(dir, follow = TRUE)$Package)
+
+  # ... so a file read from it isn't followed either
+  expect_false("A" %in% dependencies(script, follow = TRUE)$Package)
+
+})
