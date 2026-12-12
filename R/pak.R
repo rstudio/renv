@@ -663,9 +663,29 @@ renv_pak_restore <- function(lockfile,
     rebuild  = rebuild
   )
 
+  # Keep the cached installations reversible until pak finishes installing.
+  backup <- NULL
+  installed <- FALSE
+  if (config$install.transactional()) {
+    scope <- environment()
+    backup <- function(path) suspendInterrupts({
+      callback <- renv_file_backup(path)
+      defer({
+        if (!installed && (renv_file_exists(path) || renv_file_broken(path)))
+          renv_file_remove(path)
+
+        # Do not discard the backup if the replacement cannot be removed.
+        if (installed || !(renv_file_exists(path) || renv_file_broken(path)))
+          callback()
+        else
+          warningf("could not remove '%s' during pak rollback", renv_path_pretty(path))
+      }, scope = scope)
+    })
+  }
+
   # install what we can from the cache, and leave the rest to pak
   # https://github.com/rstudio/renv/issues/1846
-  restored <- renv_pak_restore_cache(records, packages, prompt, project)
+  restored <- renv_pak_restore_cache(records, packages, prompt, project, backup)
   requests <- records[restored$pak]
   records <- records[c(restored$cached, restored$pak)]
 
@@ -679,6 +699,7 @@ renv_pak_restore <- function(lockfile,
 
   # return early if there are zero remotes to restore
   if (length(remotes) == 0L) {
+    installed <- TRUE
     return(invisible(records))
   }
 
@@ -688,6 +709,7 @@ renv_pak_restore <- function(lockfile,
     pkg = remotes,
     ask = prompt
   )
+  installed <- TRUE
 
   renv_pak_augment(result, requests)
   renv_pak_cache_synchronize(result, requests, project)
@@ -754,7 +776,7 @@ renv_pak_augment <- function(result, records) {
 # install those of 'packages' which are available in the cache, using the
 # lockfile's 'records'. returns the names of the packages installed from the
 # cache ('cached'), and of those left for pak to install ('pak')
-renv_pak_restore_cache <- function(records, packages, prompt, project) {
+renv_pak_restore_cache <- function(records, packages, prompt, project, backup = NULL) {
 
   library <- renv_libpaths_active()
 
@@ -831,8 +853,11 @@ renv_pak_restore_cache <- function(records, packages, prompt, project) {
 
   linkable <- renv_cache_linkable(project = project, library = library)
   linker <- if (linkable) renv_file_link else renv_file_copy
-  for (package in pending)
+  for (package in pending) {
+    if (!is.null(backup))
+      backup(file.path(library, package))
     renv_install_package_cache(records[[package]], caches[[package]], linker)
+  }
 
   restored
 
