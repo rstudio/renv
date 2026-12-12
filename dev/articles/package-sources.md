@@ -258,6 +258,24 @@ attempts to restore your packages.
 You can install a package from the cellar like any other package,
 i.e. `renv::install("skeleton")`.
 
+The cellar is a fallback, and does not compete with your package
+repositories for the newest version of a package. When a package is
+requested without a version, as in `renv::install("skeleton")` or
+[`renv::update()`](https://rstudio.github.io/renv/dev/reference/update.md),
+renv looks in your package repositories, and consults the cellar only
+when none of them has the package. To install a version that only the
+cellar has, ask for that version, as in
+`renv::install("skeleton@1.0.0")`. The cellar is also used for a version
+that another package requires, such as `skeleton (>= 1.0.0)`, when your
+package repositories do not have one. And when your package repositories
+have a version only as a source package, a binary package of that same
+version in the cellar is used instead.
+
+Unless pak is enabled,
+[`renv::update()`](https://rstudio.github.io/renv/dev/reference/update.md)
+looks only in the cellar for a newer version of a package that was
+installed from the cellar.
+
 During restore, if a compatible package is located within the cellar,
 that copy of the package will be preferred even if that package might
 otherwise be accessible from its associated remote source. For example,
