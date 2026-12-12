@@ -372,6 +372,15 @@ renv_graph_description <- function(record, cache = FALSE) {
 
   source <- renv_record_source(record, normalize = TRUE)
 
+  # Read an explicit cellar record from the archive selected for retrieval
+  # before consulting a repository that might have a different build.
+  if (identical(source, "cellar")) {
+    path <- if (is.null(attr(record, "url", exact = TRUE)))
+      catch(renv_retrieve_cellar_find(record))
+    if (!inherits(path, "error"))
+      return(as.list(renv_graph_description_cellar(record, path = path)))
+  }
+
   case(
     source == "repository"   ~ renv_graph_description_repository(record, cache),
     source == "bioconductor" ~ renv_graph_description_bioconductor(record, cache),
@@ -748,23 +757,23 @@ renv_graph_description_cache <- function(record) {
 
 }
 
-renv_graph_description_cellar <- function(record) {
+renv_graph_description_cellar <- function(record, path = NULL) {
 
   # cellar metadata from available_packages only carries Package / Version,
   # so locate the package archive in the cellar and read its DESCRIPTION to
   # recover the dependency fields (Depends, Imports, LinkingTo) required for
   # graph resolution. without this, packages installed from the cellar have
   # their dependencies silently dropped (#2313)
-  url <- attr(record, "url", exact = TRUE)
-  if (is.null(url))
-    return(record)
+  if (is.null(path)) {
+    url <- attr(record, "url", exact = TRUE)
+    if (is.null(url))
+      return(record)
 
-  type <- attr(record, "type", exact = TRUE) %||% "source"
-  name <- renv_retrieve_repos_archive_name(as.list(record), type)
+    type <- attr(record, "type", exact = TRUE) %||% "source"
+    name <- renv_retrieve_repos_archive_name(as.list(record), type)
+    path <- file.path(renv_url_local_path(url), name)
+  }
 
-  # the url points to the cellar directory; convert the file URI to a
-  # local path and form the path to the package archive
-  path <- file.path(renv_url_local_path(url), name)
   if (!file.exists(path))
     return(record)
 

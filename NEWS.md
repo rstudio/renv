@@ -507,6 +507,9 @@ configuration option).
 
 ## Other improvements and fixes
 
+* `renv::update()` now resolves dependencies from the selected cellar archive
+  when a repository has a different build of the same version. (#2661)
+
 * `renv::status()` now says how to install the packages a project uses but
   does not have installed: with `renv::restore()` for packages recorded in
   the lockfile, and with `renv::install()` followed by `renv::snapshot()`
