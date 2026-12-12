@@ -316,6 +316,7 @@
   version, installed the version a repository had even when the cellar had
   a newer one. The newer version is now installed from the cellar, as it was
   with renv 1.1.7. (#2656)
+
 * Fixed an issue where a download taking less than a tenth of a second was
   reported with its time in milliseconds but labelled as seconds; for
   example, `[134 kB in 32s]` rather than `[134 kB in 32ms]`. (#2616)
