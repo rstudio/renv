@@ -533,10 +533,15 @@ renv_restore_strict_repository <- function(record) {
 }
 
 # the newest version of a package, to replace the version in 'record'. for a
-# strict record, that's the newest version in the repository it names or in
-# the cellar. the record returned names that repository in either case, so
-# that it stays strict: other repositories may have that version too
-renv_restore_strict_latest <- function(package, record) {
+# strict record, that's the newest version in the repository it names, or in
+# the cellar when that repository doesn't have the package. the record
+# returned names that repository in either case, so that it stays strict:
+# other repositories may have that version too
+#
+# 'requirements' are the version requirements the replacement is for, if any.
+# the cellar is asked when the repositories don't have what is needed, and a
+# version that satisfies these requirements is such a thing
+renv_restore_strict_latest <- function(package, record, requirements = NULL) {
 
   strict <- renv_restore_strict_repository(record)
 
@@ -546,6 +551,12 @@ renv_restore_strict_latest <- function(package, record) {
     crandb  = is.null(strict),
     p3m     = is.null(strict)
   )
+
+  if (!renv_graph_compatible(latest$Version, requirements)) {
+    cellar <- renv_available_packages_latest_cellar(package)
+    if (!is.null(cellar) && renv_graph_compatible(cellar$Version, requirements))
+      latest <- cellar
+  }
 
   if (!is.null(strict))
     latest[["Repository"]] <- strict
