@@ -440,6 +440,11 @@
   requires those headers.
   ([\#2637](https://github.com/rstudio/renv/issues/2637))
 
+- Fixed an issue where a download taking less than a tenth of a second
+  was reported with its time in milliseconds but labelled as seconds;
+  for example, `[134 kB in 32s]` rather than `[134 kB in 32ms]`.
+  ([\#2616](https://github.com/rstudio/renv/issues/2616))
+
 ### pak integration
 
 These changes apply when pak integration is enabled (the `pak.enabled`
