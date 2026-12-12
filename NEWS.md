@@ -312,6 +312,11 @@
   the same way. Use `renv::install("<package>@<version>")` to install an
   older version. (#2614)
 
+* Fixed an issue where `renv::install()`, asked for a package without a
+  version, installed the version a repository had even when the cellar had
+  a newer one. The newer version is now installed from the cellar, as it was
+  with renv 1.1.7. (#2656)
+
 ## pak integration
 
 These changes apply when pak integration is enabled (the `pak.enabled`

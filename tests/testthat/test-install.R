@@ -2007,6 +2007,60 @@ test_that("install() takes the newest version of a package in any repository", {
 
 })
 
+# https://github.com/rstudio/renv/issues/2656
+test_that("install() takes a version in the cellar that is newer than the repository's", {
+
+  renv_tests_scope()
+  renv_scope_envvars(RENV_PATHS_CACHE = renv_scope_tempfile("renv-cache-"))
+  init(bare = TRUE)
+
+  # guacamole 2.0.0 needs a package that guacamole 1.0.0 doesn't
+  descriptions <- list(
+    heredoc("
+      Package: avocado
+      Version: 1.0.0
+    "),
+    heredoc("
+      Package: guacamole
+      Version: 1.0.0
+    ")
+  )
+
+  renv_tests_scope_repos_custom(descriptions)
+
+  cellar <- renv_scope_tempfile("renv-cellar-")
+  ensure_directory(cellar)
+  renv_scope_envvars(RENV_PATHS_CELLAR = cellar)
+
+  sources <- renv_scope_tempfile("renv-cellar-sources-")
+  ensure_directory(file.path(sources, "guacamole"))
+  description <- heredoc("
+    Package: guacamole
+    Version: 2.0.0
+    Imports: avocado
+  ")
+  writeLines(description, con = file.path(sources, "guacamole/DESCRIPTION"))
+
+  local({
+    renv_scope_wd(sources)
+    tar(file.path(cellar, "guacamole_2.0.0.tar.gz"), "guacamole", compression = "gzip")
+  })
+
+  # a repository named in the request is still the one that is asked
+  install("CRAN::guacamole")
+  expect_equal(renv_package_version("guacamole"), "1.0.0")
+  expect_false(renv_package_installed("avocado"))
+
+  records <- install("guacamole")
+  expect_equal(renv_package_version("guacamole"), "2.0.0")
+  expect_equal(records$guacamole$Source, "Cellar")
+  expect_true(renv_package_installed("avocado"))
+
+  # the version found is the one update() looks for
+  expect_true(update(check = TRUE))
+
+})
+
 # https://github.com/rstudio/renv/issues/2614
 test_that("the newest version of a package is described when binaries are used", {
 

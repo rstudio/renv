@@ -523,6 +523,9 @@ renv_graph_description_repository <- function(record, cache = FALSE) {
 # - another repository has a newer version
 #   https://github.com/rstudio/renv/issues/2614
 #
+# - the cellar has a newer version than the repositories
+#   https://github.com/rstudio/renv/issues/2656
+#
 # - a binary older than the newest source is selected, as only binaries are
 #   wanted or the source cannot be built. it need not depend on the same
 #   packages as the source
@@ -566,6 +569,9 @@ renv_graph_description_repository_latest <- function(entry, repos, prefer) {
 
   }
 
+  if (identical(renv_record_source(latest, normalize = TRUE), "cellar"))
+    return(renv_graph_description_cellar(latest))
+
   selected <- catch(
     renv_available_packages_entry(
       package = package,
@@ -575,8 +581,6 @@ renv_graph_description_repository_latest <- function(entry, repos, prefer) {
     )
   )
 
-  # the package selected can be one that only the cellar has, which no
-  # repository lists. 'entry' is kept then, and is what gets installed
   if (inherits(selected, "error"))
     return(entry)
 
