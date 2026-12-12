@@ -311,6 +311,7 @@
   as `install.packages()` does, and the dependencies of a package are chosen
   the same way. Use `renv::install("<package>@<version>")` to install an
   older version. (#2614)
+
 * Fixed an issue where a download taking less than a tenth of a second was
   reported with its time in milliseconds but labelled as seconds; for
   example, `[134 kB in 32s]` rather than `[134 kB in 32ms]`. (#2616)
