@@ -403,6 +403,7 @@ renv_graph_description_repository <- function(record, cache = FALSE) {
   # a strict record is only looked for in the repository it names, here and
   # in the repository lookups below
   repos <- renv_restore_strict_repository(record)
+  prefer <- if (is.null(repos)) record[["Repository"]]
 
   entry <- catch(
     renv_available_packages_entry(
@@ -410,14 +411,14 @@ renv_graph_description_repository <- function(record, cache = FALSE) {
       type    = type,
       filter  = version,
       repos   = repos,
-      prefer  = if (is.null(repos)) record[["Repository"]]
+      prefer  = prefer
     )
   )
 
   if (!inherits(entry, "error")) {
 
     if (is.null(version))
-      entry <- renv_graph_description_repository_latest(entry, repos)
+      entry <- renv_graph_description_repository_latest(entry, repos, prefer)
 
     return(as.list(entry))
 
@@ -513,15 +514,23 @@ renv_graph_description_repository <- function(record, cache = FALSE) {
 
 }
 
-# 'entry' describes the latest version of a package, for a request without a
-# version. renv_graph_url_repository() chooses what is downloaded for such a
-# request, and can choose a binary older than the source described here: when
-# only binaries are wanted, or when the source cannot be built. the version
-# described is still the one downloaded when there is a binary of it. when
-# there is none, the binary that will be downloaded is described instead; it
-# need not depend on the same packages
-# https://github.com/rstudio/renv/issues/2608
-renv_graph_description_repository_latest <- function(entry, repos) {
+# 'entry' describes a package for a request without a version, and is the
+# newest version in the first repository that has the package. what such a
+# request installs is the package renv_available_packages_latest_repos()
+# selects: update() compares against it, and renv_graph_url_repository()
+# downloads it. that package is described instead when its version differs:
+#
+# - another repository has a newer version
+#   https://github.com/rstudio/renv/issues/2614
+#
+# - a binary older than the newest source is selected, as only binaries are
+#   wanted or the source cannot be built. it need not depend on the same
+#   packages as the source
+#   https://github.com/rstudio/renv/issues/2608
+#
+# 'prefer' is the repository named in the request, if any ("REPO::package").
+# the version it has is kept while it can be downloaded as the type selected
+renv_graph_description_repository_latest <- function(entry, repos, prefer) {
 
   package <- entry$Package
 
@@ -541,17 +550,21 @@ renv_graph_description_repository_latest <- function(entry, repos) {
 
   type <- attr(latest, "type", exact = TRUE)
 
-  described <- catch(
-    renv_available_packages_entry(
-      package = package,
-      type    = type,
-      repos   = repos,
-      filter  = entry$Version
-    )
-  )
+  if (!is.null(prefer)) {
 
-  if (!inherits(described, "error"))
-    return(entry)
+    described <- catch(
+      renv_available_packages_entry(
+        package = package,
+        type    = type,
+        repos   = repos,
+        filter  = entry$Version
+      )
+    )
+
+    if (!inherits(described, "error"))
+      return(entry)
+
+  }
 
   selected <- catch(
     renv_available_packages_entry(
@@ -562,6 +575,8 @@ renv_graph_description_repository_latest <- function(entry, repos) {
     )
   )
 
+  # the package selected can be one that only the cellar has, which no
+  # repository lists. 'entry' is kept then, and is what gets installed
   if (inherits(selected, "error"))
     return(entry)
 
