@@ -170,7 +170,8 @@ status <- function(project = NULL,
     libpaths = libpaths,
     type     = "all",
     prompt   = FALSE,
-    project  = project
+    project  = project,
+    existing = lockpath
   )
 
   # remove ignored packages
@@ -184,14 +185,13 @@ status <- function(project = NULL,
   renv_lockfile_records(lockfile) <- omit(renv_lockfile_records(lockfile), ignored)
   renv_lockfile_records(library) <- omit(renv_lockfile_records(library), ignored)
 
-  # a project whose lockfile records pak needs it installed, just as one
-  # which has it installed needs it recorded
-  known <- c(
-    names(renv_lockfile_records(library)),
-    names(renv_lockfile_records(lockfile))
-  )
-
-  packages <- union(packages, renv_pak_dependency("pak" %in% known))
+  # a project whose lockfile records pak needs it installed, whether or not
+  # pak is enabled for this user. a pak which isn't recorded yet doesn't put
+  # the project out of sync: renv installs pak itself when it's needed, as
+  # when restoring a lockfile without pak, and the next snapshot() records it
+  # https://github.com/rstudio/renv/issues/2625
+  if ("pak" %in% names(renv_lockfile_records(lockfile)))
+    packages <- union(packages, "pak")
 
   synchronized <- all(
     renv_status_check_consistent(lockfile, library, packages),
