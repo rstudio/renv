@@ -274,6 +274,8 @@ install <- function(packages = NULL,
 
   # build dependency graph; this resolves transitive dependencies
   # and fetches DESCRIPTION metadata without downloading tarballs
+  held <- the$update_held_records
+  records[names(held)] <- held
   descriptions <- renv_graph_init(
     packages,
     records  = records,
@@ -290,6 +292,22 @@ install <- function(packages = NULL,
   # renv_graph_install performs the same filtering internally
   library <- renv_libpaths_active()
   requirements <- renv_graph_requirements(descriptions, project = project)
+  for (package in intersect(names(held), names(descriptions))) {
+    reqs <- requirements[[package]]
+    if (is.null(reqs))
+      next
+
+    # A newly discovered dependency can require a held update even if the
+    # first pass over the installed packages did not find that requirement.
+    version <- descriptions[[package]]$Version
+    incompatible <- which(!reqs$Project & renv_graph_unsatisfied(version, reqs))
+    if (length(incompatible)) {
+      i <- incompatible[[1L]]
+      fmt <- "'%s' requires '%s %s %s', but the update to '%s' is held back by 'update.filter'"
+      stopf(fmt, reqs$RequiredBy[[i]], package, reqs$Require[[i]], reqs$Version[[i]], package)
+    }
+  }
+
   needed <- Filter(function(pkg) {
     renv_graph_needs_update(pkg, descriptions[[pkg]], requirements)
   }, names(descriptions))

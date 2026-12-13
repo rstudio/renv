@@ -477,11 +477,12 @@ update <- function(packages = NULL,
   # hold back the updates whose binaries are not yet available for each
   # of the platforms this project waits for
   held <- renv_update_binaries_held(updates, records, binaries)
-  renv_update_binaries_report(held, selected, updates)
-  updates <- updates[setdiff(names(updates), names(held))]
+  requested_held <- intersect(names(updates), names(held))
+  renv_update_binaries_report(held[requested_held], selected, updates)
+  updates <- updates[setdiff(names(updates), requested_held)]
 
   if (empty(updates)) {
-    fmt <- if (empty(held))
+    fmt <- if (empty(requested_held))
       "- All packages appear to be up-to-date."
     else
       "- No other updates are available."
@@ -512,6 +513,15 @@ update <- function(packages = NULL,
     renv_restore_report_actions(diff, old, new)
     cancel_if(prompt && !proceed())
   }
+
+  # Follow the dependencies of the installed versions of held packages.
+  # This includes held dependencies outside the user's selected updates.
+  installed <- records[intersect(names(records), names(held))]
+  held_records <- lapply(installed, function(record) {
+    attr(record, "update_held") <- TRUE
+    record
+  })
+  renv_scope_binding(the, "update_held_records", held_records)
 
   # perform the install
   install(
@@ -561,7 +571,7 @@ renv_update_binaries_held <- function(updates, installed, types) {
 
   }
 
-  held[intersect(names(updates), names(held))]
+  held
 
 }
 

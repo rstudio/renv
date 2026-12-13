@@ -142,7 +142,8 @@ renv_graph_init <- function(remotes,
       if (renv_graph_compatible(version, reqs))
         next
 
-      if (package %in% upgraded)
+      held <- isTRUE(attr(records[[package]], "update_held", exact = TRUE))
+      if (package %in% upgraded || held)
         next
 
       # only a repository package can be upgraded by swapping in the latest
@@ -292,9 +293,16 @@ renv_graph_resolve <- function(remote,
   # reserve the slot to prevent re-processing via dependency cycles
   assign(package, NULL, envir = envir)
 
-  # fetch DESCRIPTION-level metadata for this record;
-  # renv_graph_description_repository asks the cellar as well
-  desc <- catch(renv_graph_description(record, cache = TRUE))
+  # For a held update, the installed DESCRIPTION describes what stays in use.
+  # For other records, resolve DESCRIPTION-level metadata from their source.
+  desc <- catch(if (isTRUE(attr(record, "update_held", exact = TRUE))) {
+    path <- renv_restore_find(record$Package, record)
+    if (!nzchar(path))
+      stopf("held package '%s' is no longer installed", record$Package)
+    as.list(renv_description_read(path))
+  } else {
+    renv_graph_description(record, cache = TRUE)
+  })
   if (inherits(desc, "error")) {
     desc <- structure(list(),
       resolution_failed = TRUE,

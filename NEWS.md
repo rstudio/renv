@@ -106,6 +106,9 @@
   `renv::update(type = "binary")` now fail early when the build of R only
   supports source packages. (#1945)
 
+* `renv::update()` uses the installed versions of packages held back by
+  `update.filter` to resolve their dependencies. (#2658)
+
 * When a project uses Bioconductor and BiocManager is not yet installed,
   `renv::restore()` and `renv::load()` now install the version of BiocManager
   recorded in the lockfile, if any, rather than the latest version from the

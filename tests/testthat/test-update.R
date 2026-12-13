@@ -335,6 +335,99 @@ test_that("update() waits for binaries of the types a project names", {
 
 })
 
+test_that("update() resolves dependencies of held packages from their installed versions", {
+
+  skip_on_cran()
+  renv_tests_scope()
+  renv_scope_envvars(RENV_PATHS_CACHE = renv_scope_tempfile("renv-cache-"))
+  renv_scope_options(renv.index.enabled = FALSE)
+  init(bare = TRUE)
+
+  type <- if (renv_platform_windows()) "mac.binary.big-sur-arm64" else "win.binary"
+  descriptions <- list(
+    heredoc("
+      Package: tahini
+      Version: 1.0.0
+      NeedsCompilation: yes
+    "),
+    heredoc("
+      Package: tahini
+      Version: 2.0.0
+      NeedsCompilation: yes
+    "),
+    heredoc("
+      Package: hummus
+      Version: 1.0.0
+      Imports: tahini
+      NeedsCompilation: no
+    "),
+    heredoc("
+      Package: hummus
+      Version: 2.0.0
+      Imports: tahini (>= 2.0.0)
+      NeedsCompilation: no
+    "),
+    heredoc("
+      Package: baba
+      Version: 1.0.0
+      Imports: hummus
+      NeedsCompilation: no
+    "),
+    heredoc("
+      Package: baba
+      Version: 2.0.0
+      Imports: hummus
+      NeedsCompilation: no
+    ")
+  )
+
+  renv_tests_scope_repos_custom(descriptions)
+  original <- c("tahini@1.0.0", "hummus@1.0.0", "baba@1.0.0")
+  install(original)
+  settings$update.filter(type)
+  index <- heredoc("
+    Package: tahini
+    Version: 1.0.0
+  ")
+  renv_tests_update_binary_index(type, index)
+
+  expect_identical(names(update(check = TRUE)$new), "baba")
+
+  update(prompt = FALSE)
+  expect_equal(renv_package_version("baba"), "2.0.0")
+  expect_equal(renv_package_version("hummus"), "1.0.0")
+  expect_equal(renv_package_version("tahini"), "1.0.0")
+
+  install(original)
+  update("baba", prompt = FALSE)
+  expect_equal(renv_package_version("baba"), "2.0.0")
+  expect_equal(renv_package_version("hummus"), "1.0.0")
+  expect_equal(renv_package_version("tahini"), "1.0.0")
+
+  # A newly discovered dependency requires a version that is held back.
+  descriptions <- c(descriptions, list(
+    heredoc("
+      Package: baba
+      Version: 3.0.0
+      Imports: hummus, cumin
+      NeedsCompilation: no
+    "),
+    heredoc("
+      Package: cumin
+      Version: 1.0.0
+      Imports: tahini (>= 2.0.0)
+      NeedsCompilation: no
+    ")
+  ))
+  renv_tests_scope_repos_custom(descriptions)
+  renv_tests_update_binary_index(type, index)
+  expect_error(update("baba", prompt = FALSE), "'cumin' requires 'tahini >= 2.0.0'", fixed = TRUE)
+  expect_equal(renv_package_version("baba"), "2.0.0")
+  expect_equal(renv_package_version("tahini"), "1.0.0")
+  expect_equal(unname(renv_package_find("cumin")), "")
+
+})
+
 # https://github.com/rstudio/renv/issues/2631
 test_that("update() says how to install the updates it holds back", {
 
