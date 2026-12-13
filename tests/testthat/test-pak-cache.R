@@ -1,0 +1,46 @@
+test_that("restore() rejects incompatible lockfile versions before installing cached packages (#2660)", {
+
+  skip_on_cran()
+  skip_if_not_installed("pak")
+
+  cache <- renv_scope_tempfile("renv-tempcache-")
+  ensure_directory(cache)
+  renv_scope_envvars(RENV_PATHS_CACHE = cache)
+  renv_scope_options(renv.config.cache.symlinks = FALSE)
+
+  renv_tests_scope("kevin")
+  quietly(init())
+  library <- renv_paths_library()
+  path <- file.path(getwd(), "renv.lock")
+  valid <- renv_lockfile_read(path)
+  expect_equal(valid$Packages$phone$Version, "1.0.0")
+
+  unlink(list.files(library, full.names = TRUE), recursive = TRUE)
+  quietly(install("phone@0.1.0", prompt = FALSE))
+  invalid <- valid
+  invalid$Packages$phone <- renv_snapshot_description(file.path(library, "phone"))
+  expect_equal(invalid$Packages$phone$Version, "0.1.0")
+  expect_true(length(renv_cache_list(packages = "phone")) >= 2L)
+  unlink(list.files(library, full.names = TRUE), recursive = TRUE)
+  quietly(renv_lockfile_write(invalid, file = path))
+
+  renv_scope_options(renv.config.pak.enabled = TRUE)
+  local_mocked_bindings(
+    .package = "pak",
+    pkg_install = function(...) stop("unexpected call to pkg_install()")
+  )
+
+  expect_error(quietly(restore(prompt = FALSE)), "kevin.*phone.*1[.]0[.]0.*0[.]1[.]0")
+  expect_length(list.files(library), 0L)
+  expect_error(
+    quietly(restore(packages = "kevin", prompt = FALSE)),
+    "kevin.*phone.*1[.]0[.]0.*0[.]1[.]0"
+  )
+  expect_length(list.files(library), 0L)
+
+  quietly(renv_lockfile_write(valid, file = path))
+  quietly(restore(prompt = FALSE))
+  expect_setequal(list.files(library), c("kevin", "phone"))
+  expect_equal(renv_package_version("phone"), "1.0.0")
+
+})

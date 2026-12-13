@@ -759,6 +759,7 @@ renv_pak_restore_cache <- function(records, packages, prompt, project) {
   library <- renv_libpaths_active()
 
   caches <- list()
+  descriptions <- list()
   pending <- character()
   remaining <- character()
 
@@ -804,6 +805,7 @@ renv_pak_restore_cache <- function(records, packages, prompt, project) {
     }
 
     caches[[package]] <- cache
+    descriptions[[package]] <- desc
 
     # the library may have this cache entry already, as a link to it or
     # (without symlinks) as a copy, which shouldn't be made again each time
@@ -816,6 +818,21 @@ renv_pak_restore_cache <- function(records, packages, prompt, project) {
     if (!current)
       pending <- c(pending, package)
 
+  }
+
+  # check the full plan before changing the library. a dependency may have
+  # been explicitly requested or added to the queue by another cached package.
+  requirements <- renv_graph_requirements(descriptions)
+  restoring <- c(names(caches), remaining)
+  for (package in intersect(restoring, names(requirements))) {
+    reqs <- requirements[[package]]
+    version <- records[[package]]$Version
+    conflicts <- which(renv_graph_unsatisfied(version, reqs))
+    if (empty(conflicts))
+      next
+    i <- conflicts[[1L]]
+    fmt <- "cannot restore: '%s' requires '%s %s %s', but the lockfile records version '%s'"
+    stopf(fmt, reqs$RequiredBy[[i]], package, reqs$Require[[i]], reqs$Version[[i]], version)
   }
 
   restored <- list(cached = names(caches), pak = remaining)

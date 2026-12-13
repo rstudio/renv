@@ -319,6 +319,9 @@
 
 ## pak integration
 
+* `renv::restore()` with pak reports incompatible locked dependency versions
+  for cached packages before installing them. (#2660)
+
 These changes apply when pak integration is enabled (the `pak.enabled`
 configuration option).
 
