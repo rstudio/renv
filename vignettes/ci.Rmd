@@ -29,8 +29,7 @@ The general idea is:
 
 3. Cache the project library and global renv cache on the CI service.
 
-Note that this workflow is not generally a good fit for CRAN packages, because 
-CRAN itself runs `R CMD check` using the latest version of all dependencies.
+For package development, you can also [check against current dependencies](#checking-an-r-package-against-current-dependencies).
 
 ## GitHub actions
 
@@ -90,6 +89,30 @@ steps:
 ```
 
 See also the [example][github-actions-renv] on GitHub actions.
+
+## Checking an R package against current dependencies
+
+Use a separate check job to test an R package against the current versions of its dependencies. Keep the renv files in version control for local development and for jobs that restore `renv.lock`.
+
+Set `RENV_CONFIG_AUTOLOADER_ENABLED` to `"false"` for the check job. R still reads the project's `.Rprofile`, and renv skips activation. The dependency step then installs the dependencies declared in `DESCRIPTION` into the job's R library.
+
+```yaml
+jobs:
+  package-check:
+    runs-on: ubuntu-latest
+    env:
+      RENV_CONFIG_AUTOLOADER_ENABLED: "false"
+    steps:
+      - uses: actions/checkout@v6
+      - uses: r-lib/actions/setup-r@v2
+      - uses: r-lib/actions/setup-r-dependencies@v2
+        with:
+          extra-packages: any::rcmdcheck
+          needs: check
+      - uses: r-lib/actions/check-r-package@v2
+```
+
+The [r-lib package check workflow][r-lib-actions-check] shows a larger matrix for testing multiple R versions and operating systems.
 
 ## Generating a lockfile in CI
 
@@ -155,3 +178,4 @@ before_script:
 [github-actions]: https://github.com/features/actions
 [github-actions-renv]: https://github.com/actions/cache/blob/main/examples.md#r---renv
 [r-lib-actions-renv]: https://github.com/r-lib/actions/tree/v2-branch/setup-renv
+[r-lib-actions-check]: https://github.com/r-lib/actions/blob/v2-branch/examples/check-standard.yaml
