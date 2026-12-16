@@ -727,7 +727,20 @@ renv_pak_scope_staging <- function(staging, scope = parent.frame()) {
 # unlink() on older R expands wildcards in the parent directory.
 renv_pak_discard <- function(path) {
   renv_scope_wd(dirname(path))
-  unlink(basename(path), recursive = TRUE)
+  name <- basename(path)
+  if (unlink(name, recursive = TRUE) == 0L)
+    return(invisible(NULL))
+
+  # A private copy can retain a read-only cache mode. Forced removal
+  # can alter link targets, so only retry for unshared files.
+  if (renv_platform_unix()) {
+    args <- c(renv_shell_path(name), "-type", "l", "-o", "-type", "f", "-links", "+1")
+    links <- catchall(system2("find", args, stdout = TRUE, stderr = FALSE))
+    if (identical(links, character()))
+      catchall(renv_file_remove(name))
+  }
+  if (renv_file_exists(name))
+    warningf("could not remove pak staging files in %s", renv_path_pretty(path))
 }
 
 # file.info() follows links. Compare the entry's own inode on Unix.
@@ -791,15 +804,21 @@ renv_pak_restore_publish <- function(packages, staging, library, links) {
   ensure_directory(file.path(private, ".undo"))
 
   # Moving a read-only directory across parents can require writing
-  # its ".." entry. Prepare that copy alongside its final destination.
+  # its ".." entry. Keep such copies and backups beside the destination.
   prepared <- file.path(private, packages)
-  names(prepared) <- packages
+  backups <- file.path(private, ".old", packages)
+  names(prepared) <- names(backups) <- packages
   if (renv_platform_unix()) {
-    readonly <- renv_file_type(sources) == "directory" & file.access(sources, 2L) != 0L
-    prepared[readonly] <- paste(private, packages[readonly], sep = "-")
+    readonly <- function(paths) {
+      renv_file_type(paths) == "directory" & file.access(paths, 2L) != 0L
+    }
+    incoming <- readonly(sources)
+    existing <- readonly(file.path(library, packages))
+    prepared[incoming] <- paste(private, "new", packages[incoming], sep = "-")
+    backups[existing] <- paste(private, "old", packages[existing], sep = "-")
     defer({
       if (!keep)
-        for (path in prepared[readonly])
+        for (path in c(prepared[incoming], backups[existing]))
           renv_pak_discard(path)
     })
   }
@@ -847,7 +866,7 @@ renv_pak_restore_publish <- function(packages, staging, library, links) {
   publish <- function(package) {
 
     path <- prepared[[package]]
-    backup <- file.path(private, ".old", package)
+    backup <- backups[[package]]
     candidate <- if (dirname(path) == library) path else file.path(private, ".undo", package)
     target <- file.path(library, package)
     original <- renv_file_exists(target)
@@ -922,7 +941,8 @@ renv_pak_restore_publish <- function(packages, staging, library, links) {
         keep <<- TRUE
         action <- if (committed) "finalize" else "roll back"
         fmt <- "could not %s '%s', recovery files retained in %s"
-        warningf(fmt, action, package, renv_path_pretty(private))
+        location <- if (dirname(backup) == library) backup else private
+        warningf(fmt, action, package, renv_path_pretty(location))
       }
     }, scope = scope)
     if (!renv_pak_restore_entry(path, target))

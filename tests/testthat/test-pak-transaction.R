@@ -289,19 +289,60 @@ test_that("transactional restore rolls back cache changes on pak errors (#2659)"
     }
   })
 
-  # A copy that preserved a read-only cache mode needs no writable marker.
+  # A copy can preserve a read-only cache mode. Both that copy and a
+  # previous installation need to be movable without changing their mode.
   if (renv_platform_unix()) local({
     library <- create_library()
-    stage <- renv_scope_tempfile("renv-readonly-")
-    path <- write_package(stage, "bread", "2.0.0")
     target <- file.path(library, "bread")
-    defer(Sys.chmod(c(path, target), "0755"))
-    expect_true(Sys.chmod(path, "0555"))
-    mode <- file.info(path)$mode
-    expect_no_error(renv_pak_restore_publish("bread", stage, library, NULL))
+    paths <- c(cached$bread, target)
+    defer(Sys.chmod(paths, "0755"))
+    expect_true(all(Sys.chmod(paths, "0555")))
+    mode <- file.info(paths)$mode
+    renv_scope_options(renv.config.copy.method = "cp")
+
+    expect_error(quietly(restore_library(library)), "mock pak failure")
+    expect_length(packages(staging), 0L)
+
+    local({
+      entry <- renv_pak_restore_entry
+      local_mocked_bindings(renv_pak_restore_entry = function(source, target) {
+        if (target == file.path(library, "biscuit"))
+          return(FALSE)
+        entry(source, target)
+      })
+      expect_error(
+        quietly(restore_library(library, names(cached))),
+        "could not install .*biscuit"
+      )
+    })
+    expect_equal(version(library), "1.0.0")
+    expect_equal(file.info(paths)$mode, mode)
+    expect_equal(packages(library), "bread")
+    expect_length(packages(staging), 0L)
+
+    expect_no_error(quietly(restore_library(library, "bread")))
     expect_equal(version(library), "2.0.0")
-    expect_equal(file.info(target)$mode, mode)
-    expect_equal(packages(target), "DESCRIPTION")
+    expect_equal(file.info(paths)$mode, mode)
+    expect_equal(packages(library), "bread")
+    expect_length(packages(staging), 0L)
+  })
+
+  if (renv_platform_unix()) local({
+    # A read-only tree containing a link must not expose its target to
+    # forced removal, even if the tree itself cannot be discarded.
+    root <- renv_scope_tempfile("renv-readonly-")
+    shared <- file.path(root, "shared")
+    stage <- file.path(root, "stage")
+    paths <- c(shared, stage)
+    ensure_directory(shared)
+    ensure_directory(stage)
+    expect_true(file.symlink(shared, file.path(stage, "link")))
+    defer(Sys.chmod(paths, "0755"))
+    expect_true(all(Sys.chmod(paths, "0555")))
+    mode <- file.info(shared)$mode
+    if (file.access(stage, 2L) != 0L)
+      expect_warning(renv_pak_discard(stage), "could not remove")
+    expect_equal(file.info(shared)$mode, mode)
   })
 
   # A separate copy or link to the same cache entry belongs to another session.
