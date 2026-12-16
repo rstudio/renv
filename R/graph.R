@@ -798,6 +798,12 @@ renv_graph_description_cellar <- function(record) {
   if (inherits(desc, "error"))
     return(record)
 
+  # For an update we just read the top-level package. A RemoteSubdir
+  # inside its DESCRIPTION belongs to the original repository. Leave it
+  # in the archive and install the same top-level package we resolved.
+  if (renv_graph_cellar_selected(record))
+    desc$RemoteSubdir <- NULL
+
   # merge dependency (and any other) fields from the DESCRIPTION into the
   # resolved record, keeping the record's Source and cellar tags so the
   # package continues to be installed from the cellar
@@ -3304,13 +3310,6 @@ renv_graph_install_unpack_and_prepare <- function(record, type, staging, library
     # caller (parent.frame()); move the result into the staging directory
     # so it persists after this function returns
     unpacked <- renv_package_unpack(package, path, subdir = subdir)
-
-    # A repacked archive can retain its original RemoteSubdir. In that
-    # case unpack() returns the archive itself. Extract its top-level
-    # package so we never move the archive into temporary staging.
-    if (identical(unpacked, path))
-      unpacked <- renv_package_unpack(package, path, force = TRUE)
-
     dest <- file.path(staging, package)
     renv_file_move(unpacked, dest)
     path <- dest

@@ -439,6 +439,14 @@ test_that("update() reads dependencies from the selected cellar archive", {
     ensure_directory("cellarmetadata")
 
     for (version in c("1.0.0", "2.0.0")) {
+      # A repacked source can retain its old RemoteSubdir, even when
+      # that name now identifies an unrelated example inside the package.
+      if (version == "2.0.0") {
+        example <- file.path("cellarmetadata", "inst", "examples", "upstream", "pkg")
+        ensure_directory(example)
+        writeLines(c("Package: example", "Version: 0.1.0"), file.path(example, "DESCRIPTION"))
+      }
+
       writeLines(
         c(
           "Package: cellarmetadata",
@@ -502,6 +510,7 @@ test_that("update() reads dependencies from the selected cellar archive", {
 
   updated <- update("cellarmetadata")
   expect_true(replaced)
+  expect_false(renv_package_installed("example"))
   expect_identical(attr(updated$cellarmetadata, "type"), "source")
   expect_identical(renv_description_read(shared)$Title, "Other build")
   expect_false(renv_package_installed("repoimport"))
