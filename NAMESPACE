@@ -2,6 +2,7 @@
 
 export(activate)
 export(autoload)
+export(cache_list)
 export(checkout)
 export(clean)
 export(config)

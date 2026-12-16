@@ -1,4 +1,91 @@
 
+test_that("cache_list reports distinct package versions from the configured caches", {
+  roots <- c(renv_scope_tempfile(), renv_scope_tempfile())
+  renv_scope_binding(the, "prefix", NULL)
+  renv_scope_envvars(
+    RENV_PATHS_CACHE = paste(roots, collapse = ";"),
+    RENV_PATHS_PREFIX = "test-prefix",
+    RENV_PATHS_VERSION = "R-current"
+  )
+
+  empty <- data_frame(Package = character(), Version = character())
+  expect_identical(cache_list(), empty)
+  expect_identical(cache_list(all = TRUE), empty)
+
+  paths <- renv_paths_cache()
+  other <- file.path(dirname(dirname(paths[[2L]])), "R-older", R.version$platform)
+  entries <- c(
+    file.path(paths, "bread/2.0/hash1/bread"),
+    file.path(paths[[1L]], "bread/2.0/hash2/bread"),
+    file.path(paths[[1L]], "bread/2.1/hash7/bread"),
+    file.path(paths[[2L]], "bread/2.2/hash8/bread"),
+    file.path(other, "bread/1.0/hash3/bread"),
+    file.path(roots[[1L]], renv_cache_version(), "R-older",
+              R.version$platform, "bread/0.9/hash5/bread")
+  )
+  for (entry in entries) {
+    ensure_directory(entry)
+    writeLines("Package: bread", file.path(entry, "DESCRIPTION"))
+  }
+
+  partial <- file.path(paths[[1L]], "toast/1.0/hash4/toast")
+  ensure_directory(partial)
+
+  current <- cache_list()
+  expect_identical(current$Package, rep("bread", 3L))
+  expect_setequal(current$Version, c("2.0", "2.1", "2.2"))
+  inventory <- cache_list(all = TRUE)
+  expect_identical(inventory$Package, rep("bread", 4L))
+  expect_setequal(inventory$Version, c("1.0", "2.0", "2.1", "2.2"))
+
+  # A prefix already used in this session should not leak into a new one.
+  renv_scope_envvars(RENV_PATHS_PREFIX = "other-prefix")
+  entry <- file.path(
+    roots[[1L]],
+    renv_cache_version(),
+    "other-prefix",
+    renv_bootstrap_platform_prefix_default(),
+    R.version$platform,
+    "toast/1.0/hash6/toast"
+  )
+  ensure_directory(entry)
+  writeLines("Package: toast", file.path(entry, "DESCRIPTION"))
+  expected <- data_frame(Package = "toast", Version = "1.0")
+  expect_identical(cache_list(), expected)
+  expect_identical(cache_list(all = TRUE), expected)
+})
+
+test_that("cache_list includes unprefixed entries when the prefix is automatic", {
+  root <- renv_scope_tempfile()
+  renv_scope_binding(the, "prefix", NULL)
+  renv_scope_envvars(
+    RENV_PATHS_CACHE = root,
+    RENV_PATHS_PREFIX = NULL,
+    RENV_PATHS_PREFIX_AUTO = "TRUE",
+    RENV_PATHS_VERSION = "R-current"
+  )
+  local_mocked_bindings(renv_bootstrap_platform_prefix_auto = function() "test-os")
+
+  entries <- c(
+    renv_paths_cache("bread/2.0/hash1/bread"),
+    file.path(root, renv_cache_version(), "test-os/R-older",
+              "other-platform", "toast/2.0/hash3/toast"),
+    file.path(root, renv_cache_version(), "R-older",
+              R.version$platform, "bread/1.0/hash2/bread")
+  )
+  for (entry in entries) {
+    ensure_directory(entry)
+    writeLines(paste("Package:", basename(entry)), file.path(entry, "DESCRIPTION"))
+  }
+
+  expect_identical(cache_list(), data_frame(Package = "bread", Version = "2.0"))
+  inventory <- cache_list(all = TRUE)
+  expect_setequal(
+    paste(inventory$Package, inventory$Version),
+    c("bread 1.0", "bread 2.0", "toast 2.0")
+  )
+})
+
 test_that("issues within the cache are reported", {
   skip_on_cran()
 
@@ -36,6 +123,10 @@ test_that("issues within the cache are reported", {
   desc <- renv_description_read(descpath)
   desc$Version <- "2.0.0"
   renv_dcf_write(desc, file = descpath)
+
+  # Neither the missing nor the inconsistent DESCRIPTION can be listed.
+  inventory <- cache_list()
+  expect_false(any(inventory$Package %in% c("bread", "breakfast")))
 
   # check problems explicitly
   problems <- renv_cache_diagnose(verbose = FALSE)
@@ -233,6 +324,17 @@ test_that("a cache entry containing the wrong package is not installed", {
 
   expect_warning(valid <- renv_cache_package_validate(path))
   expect_false(valid)
+
+  inventory <- cache_list()
+  expect_false(any(inventory$Package %in% c("bread", "toast")))
+
+  # A valid copy in a different slot should still be listed exactly once.
+  duplicate <- file.path(dirname(dirname(path)), "another-hash", "bread")
+  ensure_directory(duplicate)
+  desc$Package <- "bread"
+  renv_dcf_write(desc, file = file.path(duplicate, "DESCRIPTION"))
+  inventory <- cache_list(all = TRUE)
+  expect_identical(inventory$Version[inventory$Package == "bread"], "1.0.0")
 
 })
 
