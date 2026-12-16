@@ -52,7 +52,8 @@ renv_graph_init <- function(remotes,
   state <- renv_restore_state()
   metadata <- new.env(parent = emptyenv())
   choices <- seen <- list()
-  satisfied <- NULL
+  best <- NULL
+  conflicts <- Inf
   repeat {
 
     envir <- new.env(parent = emptyenv())
@@ -121,8 +122,10 @@ renv_graph_init <- function(remotes,
     for (package in intersect(candidates, names(descriptions))) {
 
       desc <- descriptions[[package]]
-      if (!is.null(attr(desc, "record_error", exact = TRUE)))
+      if (!is.null(attr(desc, "record_error", exact = TRUE))) {
+        required <- c(required, package)
         next
+      }
       record <- attr(desc, "record")
       choice <- choices[[package]]
       if (!identical(record, choice$record))
@@ -149,10 +152,11 @@ renv_graph_init <- function(remotes,
         next
       }
 
-      if (renv_graph_pinned(package, records, candidate, pinned)) {
+      if (renv_graph_pinned(package, records, candidate, pinned))
         attr(desc, "pinned") <- TRUE
-        descriptions[[package]] <- desc
-      }
+      if (!is.null(choice$base))
+        attr(desc, "upgraded") <- TRUE
+      descriptions[[package]] <- desc
 
       reqs <- renv_graph_requirements_active(requirements[[package]], desc)
       if (!is.null(desc$Version) && !renv_graph_compatible(desc$Version, reqs))
@@ -172,30 +176,31 @@ renv_graph_init <- function(remotes,
     # while we are still resolving the new version's imports.
     changes <- union(names(choices), names(needed))
     changes <- Filter(function(pkg) !identical(choices[[pkg]], needed[[pkg]]), changes)
-    if (!length(changes))
-      break
-
     urgent <- intersect(changes, required)
     if (length(urgent)) {
       for (pkg in setdiff(changes, urgent))
         needed[[pkg]] <- choices[[pkg]]
-    } else if (!length(required)) {
-      satisfied <- descriptions
+    } else if (length(required) <= conflicts) {
+      # A preferred version may introduce an unsatisfiable requirement,
+      # or bring back the one that ruled it out. Keep it only if the
+      # resulting graph does at least as well as the previous one.
+      best <- descriptions
+      conflicts <- length(required)
     }
 
-    # Reverting to a preferred version may bring back a requirement that
-    # rules it out. Keep the last working graph if the choices cycle.
     if (length(needed))
       needed <- needed[sort(names(needed))]
-    if (any(map_lgl(seen, identical, needed))) {
-      descriptions <- satisfied %||% descriptions
-      requirements <- renv_graph_requirements(descriptions, project = project)
+    if (!length(changes) || any(map_lgl(seen, identical, needed)))
       break
-    }
 
     seen <- c(seen, list(choices))
     choices <- needed
 
+  }
+
+  if (!is.null(best) && !identical(descriptions, best)) {
+    descriptions <- best
+    requirements <- renv_graph_requirements(descriptions, project = project)
   }
 
   # A lazy record on a discarded path needn't be available. Propagate
@@ -1526,6 +1531,11 @@ renv_graph_needs_update <- function(pkg, record, requirements) {
   path <- renv_restore_find(pkg, record)
   if (nzchar(path))
     return(FALSE)
+
+  # An upgrade can remove the very dependency that required it. Do not
+  # undo the graph's decision using only the remaining requirements.
+  if (isTRUE(attr(record, "upgraded", exact = TRUE)))
+    return(TRUE)
 
   # for transitive dependencies that are already installed in an active
   # library path, check whether the installed version satisfies dependency

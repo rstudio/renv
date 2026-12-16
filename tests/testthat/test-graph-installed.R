@@ -317,6 +317,23 @@ test_that("a compatible upgrade survives a change in its own Suggests", {
   expect_false("garnish" %in% names(graph))
   expect_equal(reads, 1L)
 
+  # Spice 2 either has an impossible requirement of its own, or brings
+  # back garnish while an unrelated requirement can't be met.
+  for (independent in c(FALSE, TRUE)) {
+    extra <- if (independent) "Suggests: garnish" else "Imports: herb (>= 2.0.0)"
+    renv_tests_scope_repos_custom(list(
+      "Package: spice\nVersion: 1.0.0\nSuggests: garnish",
+      paste0("Package: spice\nVersion: 2.0.0\n", extra),
+      "Package: garnish\nVersion: 1.0.0\nImports: spice (>= 3.0.0)",
+      "Package: herb\nVersion: 1.0.0",
+      "Package: side\nVersion: 1.0.0\nImports: herb (>= 2.0.0)"
+    ))
+    roots <- c("spice", "dish", if (independent) "side")
+    graph <- renv_graph_init(roots, records, project)
+    expect_equal(graph$spice$Version, "3.0.0")
+    expect_false("garnish" %in% names(graph))
+  }
+
 })
 
 test_that("an upgrade can remove the only requirement on its own version", {
@@ -437,5 +454,29 @@ test_that("rebuilding the graph reuses a resolved remote specification", {
   graph <- renv_graph_init(dish, project = project)
   expect_equal(graph$spice$RemoteSha, "abc123")
   expect_equal(calls, 1L)
+
+})
+
+test_that("the installer applies the upgrade that broke a Suggests cycle", {
+
+  skip_on_cran()
+  renv_tests_scope("spice", isolated = TRUE)
+  init(bare = TRUE)
+  settings$use.cache(FALSE)
+  renv_tests_scope_repos_custom(list(
+    "Package: sesame\nVersion: 1.0.0",
+    "Package: cumin\nVersion: 1.0.0",
+    "Package: spice\nVersion: 1.0.0\nImports: sesame\nSuggests: garnish",
+    "Package: spice\nVersion: 2.0.0\nImports: cumin",
+    "Package: garnish\nVersion: 1.0.0\nImports: spice (>= 2.0.0)"
+  ))
+
+  install("spice@1.0.0")
+  remove("sesame")
+  install(dependencies = TRUE)
+  expect_equal(renv_package_version("spice"), "2.0.0")
+  expect_true(renv_package_installed("cumin"))
+  expect_false(renv_package_installed("garnish"))
+  expect_false(renv_package_installed("sesame"))
 
 })
