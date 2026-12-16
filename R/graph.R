@@ -371,7 +371,9 @@ renv_graph_resolve <- function(remote,
   } else if (is.function(record)) {
     record <- renv_graph_project_record(remote, record, metadata)
     if (inherits(record, "error")) {
-      if (!reuse)
+      # Transitive dependencies can disappear on the next pass, even
+      # when a clean restore prevents reuse of the installed package.
+      if (!reuse && !is.null(fields))
         stop(record)
       envir[[remote]] <- structure(list(Package = remote), record_error = record)
       return(character())
@@ -416,7 +418,8 @@ renv_graph_resolve <- function(remote,
   # Only replace the record that prompted the choice. Its source can
   # change between passes as other packages gain or drop Remotes (#2520).
   choice <- choices[[package]]
-  if (identical(record, choice$original)) {
+  # A previously late source may now precede the package in the queue.
+  if (identical(record, choice$original) || identical(record, choice$record)) {
     record <- choice$record
     reuse <- reuse && is.null(choice$base)
   }
@@ -1285,6 +1288,19 @@ renv_graph_description_url_archive <- function(record, path) {
 
 }
 
+# Direct LinkingTo dependencies must be installed before we compile.
+# Only runtime dependencies need their own imports loaded as well.
+renv_graph_build_deps <- function(desc, external) {
+
+  deps <- renv_graph_deps(desc)
+  if (!length(external))
+    return(deps)
+
+  desc$LinkingTo <- NULL
+  union(deps, renv_graph_deps_expand(renv_graph_deps(desc), external))
+
+}
+
 # add the dependencies of the packages in 'deps' that are described in
 # 'external', recursively. 'external' describes packages left out of the
 # install graph (e.g. linked from the cache): they are put in the library
@@ -1632,8 +1648,7 @@ renv_graph_adjacency <- function(descriptions, external = NULL) {
   # outside the set (e.g. linked from the cache) is followed when 'external'
   # describes it, since loading it still needs its own dependencies from the set
   adj <- lapply(descriptions, function(desc) {
-    deps <- renv_graph_deps(desc)
-    deps <- renv_graph_deps_expand(deps, external)
+    deps <- renv_graph_build_deps(desc, external)
     intersect(deps, packages)
   })
   names(adj) <- packages
@@ -3349,8 +3364,7 @@ renv_graph_install_reasons <- function(errors, failed, descriptions, external = 
   # the packages in 'external', as in renv_graph_adjacency()
   skipped <- setdiff(failed, names(reasons))
   for (pkg in skipped) {
-    deps <- renv_graph_deps(descriptions[[pkg]])
-    deps <- renv_graph_deps_expand(deps, external)
+    deps <- renv_graph_build_deps(descriptions[[pkg]], external)
     deps_failed <- intersect(deps, failed)
     reasons[[pkg]] <- sprintf("dependency failed (%s)", paste(deps_failed, collapse = ", "))
   }

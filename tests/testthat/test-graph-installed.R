@@ -112,6 +112,28 @@ test_that("a later remote can replace an installed dependency and its imports", 
   expect_equal(graph$sauce$Version, "2.0.0")
   expect_setequal(names(graph), c("dish", "sauce", "garnish"))
 
+  # The replacement also supplies a source previously seen only via
+  # garnish. Visiting it earlier must still apply the selected upgrade.
+  spice <- file.path(renv_libpaths_active(), "spice")
+  source <- file.path(project, "spice")
+  ensure_directory(c(spice, source))
+  desc <- list(Package = "spice", Version = "1.0.0")
+  renv_dcf_write(desc, file = file.path(spice, "DESCRIPTION"))
+  desc$Version <- "2.0.0"
+  renv_dcf_write(desc, file = file.path(source, "DESCRIPTION"))
+  desc <- list(Package = "sauce", Version = "2.0.0", Remotes = source)
+  renv_dcf_write(desc, file = file.path(remote, "DESCRIPTION"))
+  desc <- list(Package = "garnish", Version = "1.0.0", Remotes = paste(remote, source, sep = ", "))
+  renv_dcf_write(desc, file = file.path(garnish, "DESCRIPTION"))
+  for (deps in c("spice (>= 2.0.0), garnish", "garnish, spice (>= 2.0.0)")) {
+    renv_tests_scope_repos_custom(list(
+      "Package: herb\nVersion: 1.0.0",
+      paste0("Package: dish\nVersion: 1.0.0\nImports: sauce (>= 2.0.0), ", deps)
+    ))
+    graph <- renv_graph_init("dish", records, project)
+    expect_equal(graph$spice$Version, "2.0.0")
+  }
+
 })
 
 test_that("a versioned remote is checked against requirements in either order", {
@@ -433,6 +455,13 @@ test_that("a failed lazy project remote is reported only if still needed", {
   expect_setequal(names(graph), c("dish", "sauce"))
   expect_error(renv_graph_init("herb", project = project), "unavailable herb")
 
+  # Clean restore may schedule herb for removal before the graph drops it.
+  local({
+    renv_scope_restore(project = project, packages = c("dish", "herb"))
+    graph <- renv_graph_init("dish", project = project)
+    expect_setequal(names(graph), c("dish", "sauce"))
+  })
+
   herb <- file.path(renv_libpaths_active(), "herb")
   ensure_directory(herb)
   writeLines(c("Package: herb", "Version: 1.0.0"), file.path(herb, "DESCRIPTION"))
@@ -645,6 +674,12 @@ test_that("loading a retained dependency does not need its build dependencies", 
   expect_equal(graph$indegree[["dish"]], 2L)
   expect_equal(graph$indegree[["herb"]], 0L)
 
+  graph <- renv_graph_adjacency(
+    list(dish = list(LinkingTo = "sauce")),
+    external = list(sauce = list(Imports = "dish"))
+  )
+  expect_equal(graph$indegree[["dish"]], 0L)
+
 })
 
 test_that("a selected replacement can change source at the same version", {
@@ -669,5 +704,32 @@ test_that("a selected replacement can change source at the same version", {
   expect_null(graph$garnish)
   expect_equal(graph$spice$RemoteUrl, local)
   expect_true(renv_graph_needs_update("spice", graph$spice, renv_graph_requirements(graph)))
+
+})
+
+test_that("a failed clean restore keeps a still-required package", {
+
+  skip_on_cran()
+  project <- renv_tests_scope(isolated = TRUE)
+  init(bare = TRUE)
+  settings$use.cache(FALSE)
+  renv_scope_options(renv.config.install.transactional = TRUE)
+  renv_tests_scope_repos_custom(list(
+    "Package: dish\nVersion: 1.0.0\nImports: sauce",
+    "Package: sauce\nVersion: 1.0.0\nImports: herb",
+    "Package: herb\nVersion: 1.0.0"
+  ))
+  install("dish")
+  lockfile <- snapshot(type = "all", lockfile = NULL)
+  lockfile$Packages$herb <- NULL
+  lockfile$Packages$sauce$Imports <- NULL
+  renv_lockfile_write(lockfile, "renv.lock")
+
+  local_mocked_bindings(renv_graph_install_prepare = function(...) stop("cannot prepare herb"))
+  expect_error(
+    restore(packages = "dish", exclude = "sauce", clean = TRUE, prompt = FALSE, retry = FALSE),
+    "failed to install .herb."
+  )
+  expect_equal(renv_package_version("herb"), "1.0.0")
 
 })
