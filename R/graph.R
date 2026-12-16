@@ -12,13 +12,7 @@ renv_graph_init <- function(remotes,
   # requested type = "source" (#2303)
   renv_graph_scope_setup(scope = scope)
 
-  # create an environment to track resolved descriptions (avoids cycles/dupes)
   project <- project %||% renv_project_resolve()
-  envir <- new.env(parent = emptyenv())
-
-  # Remotes supply sources for dependencies, but don't select packages for
-  # installation. Keep these records separate from the resolved graph.
-  sources <- new.env(parent = emptyenv())
 
   # when the user passes dependencies = TRUE/FALSE, install() sets
   # the$install_dependency_fields; apply extended fields (e.g. Suggests)
@@ -51,41 +45,45 @@ renv_graph_init <- function(remotes,
   # an exact version requirement in the project
   fixed <- union(pinned, exact)
 
-  # phase 1: resolve top-level remotes with extended dependency fields;
-  # BFS ensures explicit user requests take priority over implicit lookups
-  queue <- list()
-  for (remote in remotes) {
-    deps <- renv_graph_resolve(
-      remote   = remote,
-      envir    = envir,
-      sources  = sources,
-      records  = records,
-      fields   = fields,
-      pinned   = fixed,
-      excluded = excluded
-    )
-    queue <- c(queue, as.list(deps))
-  }
-
-  # if any resolved description indicates Bioconductor is needed (via Source
-  # or Bioconductor provenance), activate Bioconductor repos for the rest of
-  # resolution -- unless Bioconductor is disabled for this project
-  bioproject <- renv_restore_state(key = "project") %||% project
-  resolved <- as.list(envir)
-  bioc <- renv_bioconductor_enabled(project = bioproject) && any(map_lgl(resolved, function(desc) {
-    source <- renv_record_source(desc, normalize = TRUE)
-    identical(source, "bioconductor") || renv_description_bioconductor(desc)
-  }))
-
-  if (bioc)
-    renv_scope_bioconductor(project = bioproject, scope = scope)
-
-  # an upgrade in phase 3 brings in the dependencies and the version
-  # requirements of the new version, so phases 2 and 3 are repeated until
-  # nothing more is upgraded. each package is upgraded at most once
-  upgraded <- character()
-
+  # A replacement can drop requirements and Remotes as well as add them.
+  # Start each pass at the original requests, carrying over only the
+  # replacements that are still needed. Usually one pass suffices.
+  choices <- list()
+  seen <- list()
   repeat {
+
+    envir <- new.env(parent = emptyenv())
+    sources <- new.env(parent = emptyenv())
+
+    # phase 1: resolve top-level remotes with extended dependency fields;
+    # BFS ensures explicit user requests take priority over implicit lookups
+    queue <- list()
+    for (remote in remotes) {
+      deps <- renv_graph_resolve(
+        remote   = remote,
+        envir    = envir,
+        sources  = sources,
+        records  = records,
+        fields   = fields,
+        choices  = choices,
+        pinned   = fixed,
+        excluded = excluded
+      )
+      queue <- c(queue, as.list(deps))
+    }
+
+    # if any resolved description indicates Bioconductor is needed (via Source
+    # or Bioconductor provenance), activate Bioconductor repos for the rest of
+    # resolution -- unless Bioconductor is disabled for this project
+    bioproject <- renv_restore_state(key = "project") %||% project
+    resolved <- as.list(envir)
+    bioc <- renv_bioconductor_enabled(project = bioproject) && any(map_lgl(resolved, function(desc) {
+      source <- renv_record_source(desc, normalize = TRUE)
+      identical(source, "bioconductor") || renv_description_bioconductor(desc)
+    }))
+
+    if (bioc)
+      renv_scope_bioconductor(project = bioproject, scope = scope)
 
     # phase 2: resolve transitive dependencies with default fields
     idx <- 1L
@@ -99,75 +97,67 @@ renv_graph_init <- function(remotes,
         records  = records,
         pinned   = fixed,
         reuse    = TRUE,
+        choices  = choices,
         excluded = excluded
       )
       queue <- c(queue, as.list(deps))
     }
 
-    # An upgrade can drop dependencies. Only those still reachable from
-    # the original requests contribute requirements or get installed. Keep
-    # the others in 'envir' in case a later upgrade needs them again.
+    # phase 3: choose replacements for the next pass. A later Remotes
+    # entry can supply a source for a package we already visited. An
+    # upgrade is needed only while the original version is unsuitable.
     descriptions <- as.list(envir)
-    if (length(upgraded)) {
-      roots <- names(resolved)
-      direct <- lapply(descriptions[roots], renv_graph_deps, fields, excluded)
-      deps <- renv_graph_deps_expand(unique(unlist(direct)), descriptions)
-      descriptions <- keep(descriptions, c(roots, deps))
-    }
-
-    # phase 3: check version requirements; if a resolved package
-    # doesn't satisfy constraints from other packages in the graph,
-    # try to upgrade it to the latest available version
     requirements <- renv_graph_requirements(descriptions, project = project)
+    candidates <- union(ls(envir = requirements), ls(envir = sources))
+    needed <- list()
+    for (package in intersect(candidates, names(descriptions))) {
 
-    queue <- list()
-    count <- length(upgraded)
+      desc <- descriptions[[package]]
+      record <- attr(desc, "record")
+      choice <- choices[[package]]
+      if (!identical(record, choice$record))
+        choice <- NULL
 
-    for (package in intersect(ls(envir = requirements), names(descriptions))) {
-
-      # read the description from the graph, as resolving a package upgraded
-      # earlier in this pass can replace other packages through its Remotes
-      desc <- envir[[package]]
-      version <- desc$Version
-      if (is.null(version))
+      # A remote encountered before the package has already been used.
+      # A later one can replace a default repository record, but never a
+      # caller pin (those were excluded when registering the sources).
+      original <- choice$original %||% record
+      remote <- sources[[package]]
+      if (!is.null(remote) && !identical(remote, original) &&
+          identical(renv_record_source(original, normalize = TRUE), "repository")) {
+        needed[[package]] <- list(original = original, record = remote)
         next
+      }
 
-      # the project's own constraints shouldn't override a version pinned by
-      # the caller -- a lockfile record during restore(), an explicit
-      # 'pkg@version' request, or a Remotes entry; those are only reported
-      # below. record the decision on the description so that later checks
-      # (e.g. renv_graph_needs_update()) apply the same filter.
-      #
-      # a package upgraded here wasn't pinned by where it came from, and
-      # isn't by where its new version comes from either, e.g. the cellar
-      ispinned <- if (package %in% upgraded)
-        renv_graph_pinned_record(package, records, pinned)
-      else
+      # Project constraints don't override caller pins. An upgrade obtained
+      # from the cellar isn't itself a pin, so consult the original record.
+      ispinned <- if (is.null(choice$version))
         renv_graph_pinned(package, records, desc, pinned)
+      else
+        renv_graph_pinned_record(package, records, pinned)
 
       if (ispinned) {
         attr(desc, "pinned") <- TRUE
         descriptions[[package]] <- desc
-        assign(package, desc, envir = envir)
       }
 
+      version <- choice$version %||% desc$Version
       reqs <- renv_graph_requirements_active(requirements[[package]], desc)
-      if (renv_graph_compatible(version, reqs))
+      if (is.null(version) || renv_graph_compatible(version, reqs))
         next
 
-      if (package %in% upgraded)
+      if (!is.null(choice$version)) {
+        needed[[package]] <- choice
         next
+      }
 
-      # only a repository package can be upgraded by swapping in the latest
-      # repository version; for other sources, the unsatisfied requirement is
-      # reported below instead
+      # Only repository packages can be upgraded this way. For a strict
+      # record, the latest version in its repository can be older than the
+      # recorded version, and is only worth taking if it satisfies the request.
       source <- renv_record_source(desc, normalize = TRUE)
       if (!source %in% c("repository", "bioconductor"))
         next
 
-      # a strict record is upgraded within the repository it names. the latest
-      # version there may be older than the one recorded, and is then only
-      # worth taking if it satisfies the requirements
       latest <- catch(renv_restore_strict_latest(package, desc, reqs))
       if (inherits(latest, "error"))
         next
@@ -176,29 +166,21 @@ renv_graph_init <- function(remotes,
       if (!newer && !renv_graph_compatible(latest$Version, reqs))
         next
 
-      # the package now comes from the repositories at the latest version, so
-      # resolve it again from that record: the dependencies of that version
-      # can differ from those of the version it replaces, and a fallback
-      # retrieval must use that record rather than the caller's
-      # https://github.com/rstudio/renv/issues/2520
-      rm(list = package, envir = envir)
-      deps <- renv_graph_resolve(
-        remote   = latest,
-        envir    = envir,
-        sources  = sources,
-        records  = records,
-        fields   = attr(desc, "dependency_fields", exact = TRUE),
-        pinned   = fixed,
-        excluded = excluded
+      needed[[package]] <- list(
+        original = record,
+        version  = version,
+        record   = latest
       )
-
-      queue <- c(queue, as.list(deps))
-      upgraded <- c(upgraded, package)
 
     }
 
-    if (length(upgraded) == count)
+    # Conflicting requirements can cycle. Stop on a repeated choice and
+    # report any unsatisfied requirements of the graph we actually have.
+    if (identical(needed, choices) || any(map_lgl(seen, identical, needed)))
       break
+
+    seen <- c(seen, list(choices))
+    choices <- needed
 
   }
 
@@ -216,6 +198,7 @@ renv_graph_resolve <- function(remote,
                                fields = NULL,
                                override = FALSE,
                                reuse = FALSE,
+                               choices = NULL,
                                pinned = character(),
                                excluded = NULL)
 {
@@ -262,48 +245,27 @@ renv_graph_resolve <- function(remote,
   if (renv_record_ostype_incompatible(record))
     return(character())
 
+  # Register the first source without traversing it. An unused Suggests
+  # remote must not enter the graph (#2415). If we already visited this
+  # package, the next pass resolves it with its original dependency fields.
   if (override) {
-
-    # Record the source without traversing its dependencies. In particular,
-    # an unused Suggests remote must not enter the graph (#2415). Retain the
-    # first source, as we do for already-resolved non-repository packages.
-    if (!is.null(sources[[package]]))
-      return(character())
-    sources[[package]] <- record
-
-    # A later Remotes entry can still replace a repository package already
-    # selected by another root. Preserve that package's dependency fields
-    # so explicitly requested Suggests are also read from its replacement.
-    if (!exists(package, envir = envir, inherits = FALSE))
-      return(character())
-    fields <- attr(envir[[package]], "dependency_fields", exact = TRUE)
-
+    if (is.null(sources[[package]]))
+      sources[[package]] <- record
+    return(character())
   }
 
-  # skip if already resolved; because we use BFS, top-level remotes
-  # are always resolved before transitive dependencies, so the first
-  # resolution for a given package name wins.
-  #
-  # when override is TRUE (called from Remotes processing), allow
-  # replacing default repository records with the Remotes-specified
-  # source -- e.g. a GitHub remote should win over a CRAN record
-  if (exists(package, envir = envir, inherits = FALSE)) {
+  # Breadth-first traversal gives explicit requests priority over implicit
+  # lookups. A package is resolved at most once per pass, even in a cycle.
+  if (exists(package, envir = envir, inherits = FALSE))
+    return(character())
 
-    if (!override)
-      return(character())
-
-    existing <- get(package, envir = envir, inherits = FALSE)
-    if (is.null(existing))
-      return(character())
-
-    source <- renv_record_source(existing, normalize = TRUE)
-    if (!identical(source, "repository"))
-      return(character())
-
+  # Only replace the record that prompted the choice. Its source can
+  # change between passes as other packages gain or drop Remotes (#2520).
+  choice <- choices[[package]]
+  if (identical(record, choice$original)) {
+    record <- choice$record
+    reuse <- FALSE
   }
-
-  # reserve the slot to prevent re-processing via dependency cycles
-  assign(package, NULL, envir = envir)
 
   # For an unpinned dependency, start with the copy we would keep. If
   # another package needs a newer version, phase 3 will resolve it again
@@ -367,36 +329,27 @@ renv_graph_resolve <- function(remote,
   # retrieved from the same record; the caller's record can differ, e.g. when
   # a dependency's Remotes replaced it or the project's Remotes supplied it
   attr(desc, "record") <- record
-  attr(desc, "dependency_fields") <- fields
 
   # store the resolved description
   assign(package, desc, envir = envir)
 
-  # return dependencies for the caller to enqueue
-  deps <- renv_graph_deps(desc, fields = fields, excluded = excluded)
-
-  # Register Remotes as sources for later dependency lookups, including
-  # indirect dependencies. Only packages already selected for installation
-  # are resolved here, to replace their default repository sources.
+  # Register Remotes for direct and indirect dependencies.
   if (config$install.remotes()) {
     remotes <- paste(exclude(desc[["Remotes"]], NA), collapse = ", ")
     specs <- strsplit(remotes, "\\s*,\\s*")[[1L]]
     for (spec in specs) {
-      rdeps <- catch(renv_graph_resolve(
+      catch(renv_graph_resolve(
         remote   = spec,
         envir    = envir,
         sources  = sources,
         records  = records,
         override = TRUE,
-        pinned   = pinned,
-        excluded = excluded
+        pinned   = pinned
       ))
-      if (!inherits(rdeps, "error"))
-        deps <- c(deps, rdeps)
     }
   }
 
-  deps
+  renv_graph_deps(desc, fields = fields, excluded = excluded)
 
 }
 

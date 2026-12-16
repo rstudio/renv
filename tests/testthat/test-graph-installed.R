@@ -47,3 +47,64 @@ test_that("install() follows the dependencies of the version it keeps", {
   expect_true(renv_package_installed("cumin"))
 
 })
+
+test_that("an upgrade drops the old version's requirements and Remotes", {
+
+  project <- renv_tests_scope()
+  renv_tests_scope_repos_custom(list(
+    "Package: spice\nVersion: 1.0.0",
+    "Package: spice\nVersion: 2.0.0",
+    "Package: sauce\nVersion: 2.0.0\nImports: spice",
+    "Package: dish\nVersion: 1.0.0\nImports: sauce (>= 2.0.0)"
+  ))
+
+  # Only the installed sauce needs the newer spice. That requirement
+  # mustn't override the version the caller requested.
+  sauce <- file.path(renv_libpaths_active(), "sauce")
+  ensure_directory(sauce)
+  desc <- list(Package = "sauce", Version = "1.0.0", Imports = "spice (>= 2.0.0)")
+  renv_dcf_write(desc, file = file.path(sauce, "DESCRIPTION"))
+  records <- list(spice = renv_remotes_resolve("spice@1.0.0"))
+  graph <- renv_graph_init(c("dish", "spice"), records, project)
+  expect_equal(graph$sauce$Version, "2.0.0")
+  expect_equal(graph$spice$Version, "1.0.0")
+
+  # A remote supplied by the old sauce mustn't replace the repository
+  # spice after sauce is upgraded, either.
+  path <- file.path(project, "spice")
+  ensure_directory(path)
+  renv_dcf_write(list(Package = "spice", Version = "1.0.0"), file = file.path(path, "DESCRIPTION"))
+  desc$Remotes <- path
+  desc$Imports <- "spice"
+  renv_dcf_write(desc, file = file.path(sauce, "DESCRIPTION"))
+  graph <- renv_graph_init("dish", project = project)
+  expect_equal(graph$spice$Version, "2.0.0")
+  expect_null(graph$spice$RemoteUrl)
+
+})
+
+test_that("a later remote can replace an installed dependency and its imports", {
+
+  project <- renv_tests_scope()
+  sauce <- file.path(renv_libpaths_active(), "sauce")
+  remote <- file.path(project, "sauce")
+  garnish <- file.path(project, "garnish")
+  ensure_directory(c(sauce, remote, garnish))
+  desc <- list(Package = "sauce", Version = "1.0.0", Imports = "herb")
+  renv_dcf_write(desc, file = file.path(sauce, "DESCRIPTION"))
+  desc <- list(Package = "sauce", Version = "2.0.0")
+  renv_dcf_write(desc, file = file.path(remote, "DESCRIPTION"))
+  desc <- list(Package = "garnish", Version = "1.0.0", Remotes = remote)
+  renv_dcf_write(desc, file = file.path(garnish, "DESCRIPTION"))
+
+  renv_tests_scope_repos_custom(list(
+    "Package: herb\nVersion: 1.0.0",
+    "Package: dish\nVersion: 1.0.0\nImports: sauce (>= 2.0.0), garnish"
+  ))
+
+  records <- list(garnish = renv_remotes_resolve(garnish))
+  graph <- renv_graph_init("dish", records, project)
+  expect_equal(graph$sauce$Version, "2.0.0")
+  expect_setequal(names(graph), c("dish", "sauce", "garnish"))
+
+})
