@@ -41,21 +41,6 @@ renv_cache_find <- function(record) {
   hashes <- list.files(root, full.names = TRUE)
   packages <- list.files(hashes, full.names = TRUE)
 
-  # A repository may supply another build of the same version. Only reuse
-  # a cached build matching the selected cellar archive's DESCRIPTION.
-  hash <- NULL
-  if (length(packages) && identical(renv_record_source(record), "cellar")) {
-    hash <- catch({
-      path <- if (renv_record_tagged(record))
-        renv_url_local_path(renv_graph_url_cellar(record)$url)
-      else
-        renv_retrieve_declared(record) %||% renv_retrieve_cellar_find(record)
-      renv_hash_record(renv_description_read(path))
-    })
-    if (inherits(hash, "error"))
-      return("")
-  }
-
   # iterate over package paths, read DESCRIPTION, and look
   # for something compatible with the requested record
   for (package in packages) {
@@ -63,9 +48,6 @@ renv_cache_find <- function(record) {
     # try to read the DESCRIPTION file
     dcf <- catch(as.list(renv_description_read(package)))
     if (inherits(dcf, "error"))
-      next
-
-    if (!is.null(hash) && !identical(hash, renv_hash_record(dcf)))
       next
 
     # if we're requesting an install from an R package repository,

@@ -465,19 +465,19 @@ test_that("update() reads dependencies from the selected cellar archive", {
   expect_identical(records$cellarmetadata$Source, "Cellar")
   expect_false(renv_package_installed("cellarimport"))
 
-  # A lockfile can also describe the other build of this version.
+  # The update carries the exact archive, even with a competing repository.
+  selected <- renv_update_find_cellar_impl(records$cellarmetadata)
+  expect_true(renv_record_tagged(selected))
+  expect_identical(renv_graph_description(selected)$Imports, "cellarimport")
+
+  # An older archive has no Imports at all. Don't restore an obsolete field
+  # when the repository has no entry and the cellar supplies the description.
   stale <- list(
     Package = "cellarmetadata",
-    Version = "2.0.0",
+    Version = "1.0.0",
     Source = "Cellar",
     Imports = "repoimport"
   )
-  desc <- renv_graph_description(stale)
-  expect_identical(desc$Imports, "cellarimport")
-  expect_true(renv_record_tagged(desc))
-
-  # Version 1 has no Imports at all. Don't fill them from a stale lockfile.
-  stale$Version <- "1.0.0"
   graph <- renv_graph_init("cellarmetadata", records = list(cellarmetadata = stale))
   expect_identical(names(graph), "cellarmetadata")
   expect_null(graph$cellarmetadata$Imports)

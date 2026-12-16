@@ -305,7 +305,7 @@ renv_graph_resolve <- function(remote,
   # Merge provenance from the record, but don't reintroduce dependencies
   # that the selected cellar build no longer declares.
   metadata <- names(record)
-  if (identical(renv_record_source(record), "cellar") && !is.null(desc$Package)) {
+  if (identical(renv_record_source(record), "cellar") && renv_record_tagged(desc)) {
     deps <- c("Depends", "Imports", "LinkingTo", "Suggests", "Enhances", "Remotes")
     metadata <- setdiff(metadata, deps)
   }
@@ -379,21 +379,10 @@ renv_graph_description <- function(record, cache = FALSE) {
 
   source <- renv_record_source(record, normalize = TRUE)
 
-  # A cellar update can name a version also available in a repository.
-  # Use the selected archive for both dependencies and retrieval, just as
-  # when falling back to the cellar for a version no repository has.
-  if (identical(source, "cellar")) {
-    # An exact cached build may predate the current cellar archive.
-    if (cache && !is.null(record$Hash)) {
-      cached <- catch(renv_graph_description_cache(record))
-      if (!inherits(cached, "error"))
-        return(cached)
-    }
-
-    cellar <- renv_graph_cellar_record(record)
-    if (!is.null(cellar))
-      return(as.list(renv_graph_description_cellar(cellar)))
-  }
+  # update() has already selected the exact cellar archive. Read its
+  # dependencies before asking a repository for the same version.
+  if (identical(source, "cellar") && renv_record_tagged(record))
+    return(as.list(renv_graph_description_cellar(record)))
 
   case(
     source == "repository"   ~ renv_graph_description_repository(record, cache),
@@ -784,14 +773,6 @@ renv_graph_description_cache <- function(record) {
 
   desc
 
-}
-
-renv_graph_cellar_record <- function(record) {
-  if (renv_record_tagged(record))
-    return(record)
-
-  key <- record$RemoteSha %||% record$Version
-  renv_graph_description_cellar_find(record$Package, key)
 }
 
 renv_graph_description_cellar <- function(record) {
@@ -2245,7 +2226,7 @@ renv_graph_install <- function(descriptions) {
         # Retry the same cellar archive even if another type is available.
         # As for parallel retrieval, work on a copy of the original.
         info <- urlinfo[[pkg]]
-        if (identical(info$type, "cellar")) {
+        if (identical(info$type, "cellar") && renv_record_tagged(restore$records[[pkg]])) {
           path <- renv_url_local_path(info$url)
           copy <- file.path(staging, basename(path))
           renv_file_copy(path, copy)

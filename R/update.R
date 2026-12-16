@@ -190,9 +190,11 @@ renv_update_find_cellar_impl <- function(record) {
   if (is.null(latest) || !renv_version_gt(latest$Version, record$Version))
     return(NULL)
 
-  # only the cellar is searched, so that a package kept there is never
-  # replaced by a package of the same name from a package repository
-  list(Package = record$Package, Version = latest$Version, Source = "Cellar")
+  # Keep the selected filename, URL and package type through installation.
+  # A repository build of this version may have different dependencies, so
+  # use the selected archive directly, as for a local package.
+  latest$Cacheable <- FALSE
+  latest
 
 }
 
