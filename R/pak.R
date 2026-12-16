@@ -627,8 +627,6 @@ renv_pak_restore <- function(lockfile,
                              project = NULL,
                              cleanup = NULL)
 {
-  pak <- renv_namespace_load("pak")
-
   # transform repositories
   if (renv_ppm_enabled()) {
     repos <- getOption("repos")
@@ -665,10 +663,12 @@ renv_pak_restore <- function(lockfile,
   )
   state <- renv_restore_state()
   state$cleanup <- cleanup
+  state$lockfile <- lockfile
 
   # install what we can from the cache, and leave the rest to pak
   # https://github.com/rstudio/renv/issues/1846
   restored <- renv_pak_restore_cache(records, packages, prompt, project)
+  pak <- renv_namespace_load("pak")
   requests <- records[restored$pak]
   records <- records[c(restored$cached, restored$pak)]
 
@@ -844,8 +844,15 @@ renv_pak_restore_cache <- function(records, packages, prompt, project) {
     stopf(fmt, reqs$RequiredBy[[i]], package, reqs$Require[[i]], reqs$Version[[i]], version)
   }
 
-  for (package in cleanup$packages)
+  # initializing pak may itself replace a package in the target library
+  renv_pak_init(lockfile = renv_restore_state("lockfile"), project = project)
+
+  for (package in cleanup$packages) {
     renv_restore_remove(library, package, cleanup$current)
+    path <- file.path(library, package)
+    if (renv_file_exists(path))
+      stopf("could not remove %s during pak restore", renv_path_pretty(path))
+  }
 
   restored <- list(cached = names(caches), pak = remaining)
   if (empty(pending))

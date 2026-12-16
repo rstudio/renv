@@ -164,8 +164,6 @@ restore <- function(project = NULL,
   # if users have requested the use of pak, delegate there
   if (config$pak.enabled() && !recursing()) {
 
-    renv_pak_init(lockfile = lockfile, project = project)
-
     # pak doesn't handle package removals. plan them now, but only remove
     # packages once the cache plan has been checked
     cleanup <- if (clean)

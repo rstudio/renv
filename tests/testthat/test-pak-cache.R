@@ -15,6 +15,8 @@ test_that("restore() rejects incompatible lockfile versions before installing ca
   valid <- renv_lockfile_read(path)
   expect_equal(valid$Packages$phone$Version, "1.0.0")
 
+  quietly(install("jamie", prompt = FALSE))
+  jamie <- renv_snapshot_description(file.path(library, "jamie"))
   unlink(list.files(library, full.names = TRUE), recursive = TRUE)
   quietly(install(c("phone@0.1.0", "bread"), prompt = FALSE))
   invalid <- valid
@@ -47,12 +49,39 @@ test_that("restore() rejects incompatible lockfile versions before installing ca
   )
   expect_length(list.files(library), 0L)
 
+  # jamie's lower requirement is met, but kevin's is not
+  shared <- invalid
+  shared$Packages$jamie <- jamie
+  expect_error(
+    quietly(restore(lockfile = shared, packages = "jamie", prompt = FALSE)),
+    "kevin.*phone.*1[.]0[.]0.*0[.]1[.]0"
+  )
+  expect_length(list.files(library), 0L)
+
   # a cache miss delegates phone to pak, but its version is still known
   expect_error(
     quietly(restore(rebuild = "phone", prompt = FALSE)),
     "kevin.*phone.*1[.]0[.]0.*0[.]1[.]0"
   )
   expect_length(list.files(library), 0L)
+
+  # a pinned pak is initialized only after validation succeeds
+  local({
+    initialized <- NULL
+    local_mocked_bindings(renv_pak_init_record = function(record, ...) {
+      initialized <<- record$Version
+    })
+    pinned <- invalid
+    pinned$Packages$pak <- list(Package = "pak", Version = "0.10.0", Source = "Repository")
+    expect_error(
+      quietly(restore(lockfile = pinned, prompt = FALSE)),
+      "kevin.*phone.*1[.]0[.]0.*0[.]1[.]0"
+    )
+    expect_null(initialized)
+    pinned$Packages$phone <- valid$Packages$phone
+    quietly(restore(lockfile = pinned, prompt = FALSE))
+    expect_equal(initialized, "0.10.0")
+  })
 
   quietly(renv_lockfile_write(valid, file = path))
   quietly(restore(prompt = FALSE))
@@ -69,6 +98,14 @@ test_that("restore() rejects incompatible lockfile versions before installing ca
   # a dependency about to be removed cannot satisfy a cached package
   missing <- valid
   missing$Packages$phone <- NULL
+  local({
+    local_mocked_bindings(renv_restore_remove = function(...) TRUE)
+    expect_error(
+      quietly(restore(lockfile = missing, clean = TRUE, prompt = FALSE)),
+      "could not remove .*phone"
+    )
+    expect_equal(renv_package_version("phone"), "1.0.0")
+  })
   expect_error(
     quietly(restore(lockfile = missing, clean = TRUE, prompt = FALSE)),
     "pak called for kevin"
