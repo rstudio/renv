@@ -385,12 +385,22 @@ test_that("update() only upgrades dependencies to versions allowed by update.fil
   # Now baba itself needs cumin. The initial check can't see the
   # requirement, as cumin isn't installed.
   descriptions <- c(descriptions, list(
-    "Package: baba\nVersion: 3.0.0\nImports: cumin\nNeedsCompilation: no"
+    "Package: baba\nVersion: 3.0.0\nImports: cumin\nNeedsCompilation: no",
+    "Package: pita\nVersion: 1.0.0\nNeedsCompilation: no",
+    "Package: pita\nVersion: 2.0.0\nNeedsCompilation: no"
   ))
   renv_tests_scope_repos_custom(descriptions)
   renv_tests_update_binary_index(type, index)
 
-  expect_error(update("baba", prompt = FALSE), "'cumin' requires 'tahini >= 2.0.0'", fixed = TRUE)
+  # A conflict discovered after the update plan has been confirmed must
+  # leave the library unchanged, including independent updates in the plan.
+  install("pita@1.0.0")
+  expect_error(
+    update(c("baba", "pita"), prompt = FALSE),
+    "'cumin' requires 'tahini >= 2.0.0'",
+    fixed = TRUE
+  )
+  expect_equal(renv_package_version("pita"), "1.0.0")
   expect_equal(renv_package_version("baba"), "2.0.0")
   expect_equal(renv_package_version("tahini"), "1.0.0")
   expect_false(renv_package_installed("cumin"))
@@ -443,6 +453,61 @@ test_that("update.filter checks the version selected by the project", {
   update("baba", prompt = FALSE)
   expect_equal(renv_package_version("baba"), "2.0.0")
   expect_equal(renv_package_version("tahini"), "1.1.0")
+
+})
+
+test_that("update.filter checks repository dependencies of a Git update", {
+
+  skip_on_cran()
+  skip_if(!nzchar(Sys.which("git")), "git is not installed")
+  renv_tests_scope(isolated = TRUE)
+  renv_scope_options(renv.index.enabled = FALSE)
+  init(bare = TRUE)
+
+  type <- if (renv_platform_windows()) "mac.binary.big-sur-arm64" else "win.binary"
+  settings$update.filter(type)
+  renv_tests_scope_repos_custom(list(
+    "Package: flour\nVersion: 1.0.0\nNeedsCompilation: yes",
+    "Package: flour\nVersion: 2.0.0\nNeedsCompilation: yes"
+  ))
+
+  repo <- renv_tests_git_init()
+  url <- paste0("file://", renv_path_normalize(repo))
+  renv_tests_git_scope_spec("baker/bread", list(url = url, repo = "bread"))
+  renv_tests_git_commit(repo, "1.0.0", depends = "flour")
+  install(c("baker/bread", "flour@1.0.0"))
+  renv_tests_git_commit(repo, "2.0.0", depends = "flour (>= 2.0.0)")
+
+  renv_tests_update_binary_index(type, "Package: flour\nVersion: 1.0.0")
+  expect_error(update("bread", prompt = FALSE), "'bread' requires 'flour >= 2.0.0'", fixed = TRUE)
+  expect_equal(renv_package_version("bread"), "1.0.0")
+  expect_equal(renv_package_version("flour"), "1.0.0")
+
+  renv_tests_update_binary_index(type, "Package: flour\nVersion: 2.0.0")
+  update("bread", prompt = FALSE)
+  expect_equal(renv_package_version("bread"), "2.0.0")
+  expect_equal(renv_package_version("flour"), "2.0.0")
+
+})
+
+test_that("update() checks and installs from the overriding repository", {
+
+  skip_on_cran()
+  renv_tests_scope(isolated = TRUE)
+  init(bare = TRUE)
+
+  renv_tests_scope_repos_custom(list(
+    "Package: bread\nVersion: 1.0.0",
+    "Package: bread\nVersion: 2.0.0"
+  ))
+  install("bread@1.0.0")
+  repos <- getOption("repos")
+
+  renv_tests_scope_repos_custom(list("Package: bread\nVersion: 1.1.0"))
+  renv_scope_options(renv.config.repos.override = getOption("repos"), repos = repos)
+  expect_equal(update("bread", check = TRUE)$new$bread$Version, "1.1.0")
+  update("bread", prompt = FALSE)
+  expect_equal(renv_package_version("bread"), "1.1.0")
 
 })
 

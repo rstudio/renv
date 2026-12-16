@@ -29,7 +29,12 @@ test_that("install() follows the dependencies of the version it keeps", {
   db[row, "Imports"] <- "cumin"
   saveRDS(db, index)
 
+  # Only the installed hummus mentions sesame. Reinstalling it shows
+  # that we traversed those imports.
+  remove("sesame")
+  expect_false(renv_package_installed("sesame"))
   install("baba@1.0.0")
+  expect_true(renv_package_installed("sesame"))
   expect_equal(renv_package_version("hummus"), "1.0.0")
   expect_equal(renv_package_version("tahini"), "1.0.0")
   expect_false(renv_package_installed("cumin"))
