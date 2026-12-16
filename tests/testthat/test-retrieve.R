@@ -446,6 +446,14 @@ test_that("tagged archive records fall back to later repositories", {
   expect_equal(attr(retrieved, "name"), "SECOND")
   expect_equal(attr(retrieved, "type"), "source")
 
+  # a recorded URL prepended to named repositories has an empty name.
+  # use the URL itself, so it cannot become an empty RemoteReposName
+  record$Repository <- second$url
+  renv_scope_restore(project = getwd(), library = library, packages = "bread")
+  expect_true(renv_retrieve_repos_archive(record))
+  retrieved <- renv_restore_state()$install$get("bread")
+  expect_equal(attr(retrieved, "name"), second$url)
+
 })
 
 test_that("download errors are reported when all retrieval candidates fail", {

@@ -823,7 +823,13 @@ renv_graph_description_archive <- function(record) {
       next
 
     url <- file.path(root, name)
-    path <- catch(renv_retrieve_download(url, destfile, type = "source", quiet = TRUE))
+    path <- catch(renv_retrieve_download(
+      url      = url,
+      path     = destfile,
+      type     = "source",
+      quiet    = TRUE,
+      expected = record
+    ))
     if (inherits(path, "error"))
       next
 
@@ -2188,7 +2194,12 @@ renv_graph_install <- function(descriptions) {
     # guard and retrieved records only within this pass, so an earlier
     # attempt cannot suppress a new retrieval or supply its install record
     if (length(fallbacks)) {
-      renv_scope_binding(restore, "descriptions", descriptions)
+      # check replacements for failed transfers and archives selected at
+      # resolution. other sequential-only sources handle their own retrieval
+      checked <- Filter(function(pkg) {
+        !is.null(urlinfo[[pkg]]) || renv_record_archived(descriptions[[pkg]])
+      }, fallbacks)
+      renv_scope_binding(restore, "descriptions", descriptions[checked])
       renv_scope_binding(restore, "retrieved", new.env(parent = emptyenv()))
       renv_scope_binding(restore, "install", mapping())
       renv_scope_binding(restore, "requirements", new.env(parent = emptyenv()))
@@ -2202,7 +2213,7 @@ renv_graph_install <- function(descriptions) {
 
       # a request without a version has already been resolved. retry the
       # repository download at that version, which the graph describes
-      version <- descriptions[[pkg]]$Version
+      version <- restore$descriptions[[pkg]]$Version
       repository <- identical(urlinfo[[pkg]]$type, "repository")
       if (repository && !is.null(version) && is.null(restore$records[[pkg]]$Version))
         restore$records[[pkg]]$Version <- version

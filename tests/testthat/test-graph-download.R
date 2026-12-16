@@ -254,3 +254,23 @@ test_that("a binary installs without its unavailable build-only headers", {
   expect_equal(names(records), "egg")
   expect_equal(attr(records, "failed"), "bread")
 })
+
+test_that("archive enrichment uses the dependencies of the requested version", {
+  renv_tests_scope(isolated = TRUE)
+  repo <- renv_tests_scope_repos_custom(c(
+    "Package: bread\nVersion: 1.0.0\nImports: flour",
+    "Package: bread\nVersion: 2.0.0\nImports: salt"
+  ))
+
+  # both archives advertise 1.0.0 but only the second actually serves it
+  contrib <- file.path(repo, "src/contrib")
+  first <- renv_tests_archive_repo("bread", "1.0.0", file.path(contrib, "bread_2.0.0.tar.gz"))
+  second <- renv_tests_archive_repo("bread", "1.0.0", file.path(contrib, "bread_1.0.0.tar.gz"))
+  repos <- c(FIRST = first$url, SECOND = second$url)
+  renv_scope_options(repos = repos)
+
+  record <- renv_available_packages_latest_archive("bread", type = "source", repos = repos)
+  desc <- renv_graph_description_archive_enrich(record)
+  expect_equal(desc$Imports, "flour")
+  expect_equal(renv_description_read(renv_retrieve_path(record))$Version, "1.0.0")
+})

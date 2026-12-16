@@ -1346,7 +1346,7 @@ renv_retrieve_repos_p3m <- function(record) {
     Repository = "P3M"
   ))
 
-  # attempt to retrieve
+  record <- renv_record_tag(record, "binary", base, "P3M")
   renv_retrieve_package(record, url, path, defer = TRUE)
 
 }
@@ -1362,7 +1362,7 @@ renv_retrieve_repos_binary_fallback <- function(record) {
     repo <- repos[[i]]
     if (renv_nexus_enabled(repo)) {
       repourl <- contrib.url(repo, type = "binary")
-      candidate <- renv_record_tag(record, "binary", repo, names(repos)[[i]])
+      candidate <- renv_record_tag(record, "binary", repo, renv_repos_names(repos[i]))
       status <- catch(renv_retrieve_repos_impl(candidate, "binary", repo = repourl, defer = TRUE))
       if (!inherits(status, "error"))
         return(status)
@@ -1384,7 +1384,7 @@ renv_retrieve_repos_source_fallback <- function(record, repo) {
     repo <- repos[[i]]
     if (renv_nexus_enabled(repo)) {
       repourl <- contrib.url(repo, type = "source")
-      candidate <- renv_record_tag(record, "source", repo, names(repos)[[i]])
+      candidate <- renv_record_tag(record, "source", repo, renv_repos_names(repos[i]))
       status <- catch(renv_retrieve_repos_impl(candidate, "source", repo = repourl, defer = TRUE))
       if (!inherits(status, "error"))
         return(status)
@@ -1437,7 +1437,7 @@ renv_retrieve_repos_archive <- function(record) {
     # attempt download; report errors via condition handler,
     # unless they were already signaled during retrieval
     name <- renv_retrieve_repos_archive_name(record, type = "source")
-    candidate <- renv_record_tag(record, "source", repo, names(repos)[[i]])
+    candidate <- renv_record_tag(record, "source", repo, renv_repos_names(repos[i]))
     status <- catch(renv_retrieve_repos_impl(candidate, "source", name, root, defer = TRUE))
 
     signal <-

@@ -777,6 +777,13 @@ test_that("renv_graph_url_repository prefers a P3M binary over the source archiv
   expect_match(info$url, "2024-01-15", fixed = TRUE)
   expect_true(endsWith(info$url, renv_package_ext("binary")))
 
+  # the sequential fallback records the same repository as the graph
+  local_mocked_bindings(renv_retrieve_package = function(record, ...) record)
+  retrieved <- renv_retrieve_repos_p3m(desc)
+  expect_equal(attr(retrieved, "url"), info$repourl)
+  expect_equal(attr(retrieved, "name"), info$reponame)
+  expect_equal(attr(retrieved, "type"), info$pkgtype)
+
   # without a P3M binary, the source archive is used
   local_mocked_bindings(renv_retrieve_repos_p3m_date = function(record) NULL)
   info <- renv_graph_url_repository(desc)
