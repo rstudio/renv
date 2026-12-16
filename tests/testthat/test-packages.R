@@ -84,3 +84,23 @@ test_that("the package extension pattern matches every known extension", {
   expect_true(renv_package_ext("binary") %in% renv_package_extensions("binary"))
 
 })
+
+test_that("package types are read from tarballs without running tar", {
+
+  renv_scope_tempdir()
+
+  # untar() would fail to list either archive
+  renv_scope_envvars(TAR = "renv-no-such-tar")
+
+  dir.create("pkg/Meta", recursive = TRUE)
+  writeLines("Package: pkg", "pkg/DESCRIPTION")
+  saveRDS(list(), "pkg/Meta/package.rds")
+  tar("binary.tar.gz", files = "pkg", compression = "gzip", tar = "internal")
+
+  unlink("pkg/Meta", recursive = TRUE)
+  tar("source.tar.gz", files = "pkg", compression = "gzip", tar = "internal")
+
+  expect_equal(renv_package_type("binary.tar.gz"), "binary")
+  expect_equal(renv_package_type("source.tar.gz"), "source")
+
+})

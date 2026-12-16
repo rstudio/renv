@@ -299,3 +299,69 @@ test_that("zstd tarballs are detected from their contents", {
   expect_false(renv_download_check_archive("database.rds"))
 
 })
+
+test_that("tarball entries are found by reading the archive's headers", {
+
+  renv_scope_tempdir()
+
+  # Meta comes after a long name and a file filling several blocks
+  long <- file.path("pkg", strrep("A", 120L))
+  dir.create(long, recursive = TRUE)
+  writeLines("Package: pkg", "pkg/DESCRIPTION")
+  writeLines(strrep("x", 2000L), "pkg/LICENSE")
+  writeLines("data", file.path(long, "file"))
+  suppressWarnings(tar("source.tar.gz", files = "pkg", compression = "gzip", tar = "internal"))
+
+  dir.create("pkg/Meta")
+  saveRDS(list(), "pkg/Meta/package.rds")
+  suppressWarnings(tar("binary.tar.gz", files = "pkg", compression = "gzip", tar = "internal"))
+  suppressWarnings(tar("binary.tar", files = "pkg", compression = "none", tar = "internal"))
+
+  pattern <- "^[^/]+/Meta/?$"
+  expect_true(renv_archive_tar_contains("binary.tar.gz", pattern))
+  expect_true(renv_archive_tar_contains("binary.tar", pattern))
+  expect_false(renv_archive_tar_contains("source.tar.gz", pattern))
+
+  # a compressed file that isn't a tarball can't be read this way
+  con <- gzfile("text.gz", open = "wb")
+  writeLines("oh no", con = con)
+  close(con)
+  expect_null(renv_archive_tar_contains("text.gz", pattern))
+
+  # nor can a tarball with a header that doesn't match its checksum
+  bytes <- readBin("binary.tar", what = "raw", n = file.size("binary.tar"))
+  bytes[[1L]] <- as.raw(bitwXor(as.integer(bytes[[1L]]), 1L))
+  writeBin(bytes, "corrupt.tar")
+  expect_null(renv_archive_tar_contains("corrupt.tar", pattern))
+
+  # or one which ends in the middle of an entry
+  writeBin(bytes[1:5000], "truncated.tar")
+  expect_null(renv_archive_tar_contains("truncated.tar", pattern))
+
+})
+
+test_that("tarball entries are found in pax archives made by system tar", {
+
+  skip_on_cran()
+  tar <- Sys.which("tar")
+  skip_if(!nzchar(tar), "tar is not available")
+
+  renv_scope_tempdir()
+
+  long <- file.path("pkg", strrep("A", 120L))
+  dir.create(long, recursive = TRUE)
+  writeLines("data", file.path(long, "file"))
+  writeLines("Package: pkg", "pkg/DESCRIPTION")
+
+  status <- system2(tar, c("--format=pax", "-czf", "source.tar.gz", "pkg"))
+  skip_if(status != 0L, "tar can't write pax archives")
+
+  dir.create("pkg/Meta")
+  saveRDS(list(), "pkg/Meta/package.rds")
+  system2(tar, c("--format=pax", "-czf", "binary.tar.gz", "pkg"))
+
+  pattern <- "^[^/]+/Meta/?$"
+  expect_true(renv_archive_tar_contains("binary.tar.gz", pattern))
+  expect_false(renv_archive_tar_contains("source.tar.gz", pattern))
+
+})

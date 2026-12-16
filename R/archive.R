@@ -65,6 +65,107 @@ renv_archive_type_sniff <- function(archive) {
 
 }
 
+# report whether a tarball has an entry whose name matches 'pattern', by
+# reading its headers in this process and stopping at the first match. having
+# tar list the archive instead costs a process for each archive checked, which
+# is most of the time it takes; returns NULL when the archive can't be read
+# this way, for the caller to list it with tar instead
+renv_archive_tar_contains <- function(archive, pattern) {
+
+  con <- gzfile(archive, open = "rb")
+  defer(close(con))
+
+  repeat {
+
+    # an archive ends with blocks of zeroes, or just after an entry
+    header <- readBin(con, what = "raw", n = 512L)
+    if (length(header) == 0L || all(header == 0L))
+      return(FALSE)
+
+    if (length(header) < 512L || !renv_archive_tar_header_valid(header))
+      return(NULL)
+
+    # entries holding pax headers or GNU long names describe the entry that
+    # follows them. names are only matched as given in each entry's own
+    # header, where long names are cut short
+    if (!header[[157L]] %in% charToRaw("xgLK")) {
+      name <- renv_archive_tar_header_name(header)
+      if (grepl(pattern, name, useBytes = TRUE))
+        return(TRUE)
+    }
+
+    size <- renv_archive_tar_header_octal(header[125:136])
+    if (is.null(size))
+      return(NULL)
+
+    # skip the entry's contents, which fill whole blocks
+    remaining <- 512 * ceiling(size / 512)
+    while (remaining > 0) {
+      n <- length(readBin(con, what = "raw", n = min(remaining, 1048576)))
+      if (n == 0L)
+        return(NULL)
+      remaining <- remaining - n
+    }
+
+  }
+
+}
+
+renv_archive_tar_header_valid <- function(header) {
+
+  stored <- renv_archive_tar_header_octal(header[149:156])
+  if (is.null(stored))
+    return(FALSE)
+
+  # the checksum sums the header's bytes, counting its own field as spaces;
+  # some old writers summed them as signed bytes
+  bytes <- as.integer(header[-(149:156)])
+  unsigned <- sum(bytes) + 8L * 32L
+  signed <- unsigned - 256L * sum(bytes > 127L)
+  stored %in% c(unsigned, signed)
+
+}
+
+renv_archive_tar_header_name <- function(header) {
+
+  name <- renv_archive_tar_header_string(header[1:100])
+
+  # a POSIX header holds the start of a longer name in its prefix field;
+  # GNU headers use those bytes for other things
+  magic <- c(charToRaw("ustar"), as.raw(0L))
+  if (!identical(header[258:263], magic))
+    return(name)
+
+  prefix <- renv_archive_tar_header_string(header[346:500])
+  if (!nzchar(prefix))
+    return(name)
+
+  paste(prefix, name, sep = "/")
+
+}
+
+# numeric fields hold octal digits, padded with spaces or ended by a NUL.
+# GNU tar writes values too large for that in binary, which isn't handled
+renv_archive_tar_header_octal <- function(bytes) {
+
+  text <- trimws(renv_archive_tar_header_string(bytes))
+  if (!grepl("^[0-7]+$", text))
+    return(NULL)
+
+  value <- strtoi(text, base = 8L)
+  if (is.na(value))
+    return(NULL)
+
+  value
+
+}
+
+# a string field ends at its first NUL, or fills the field
+renv_archive_tar_header_string <- function(bytes) {
+  end <- match(as.raw(0L), bytes, nomatch = length(bytes) + 1L)
+  rawToChar(bytes[seq_len(end - 1L)])
+}
+
 renv_archive_list <- function(archive) {
   suppressWarnings(renv_archive_list_impl(archive))
 }

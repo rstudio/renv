@@ -9,6 +9,11 @@
   very long path may need `RENV_PATHS_LIBRARY_STAGING` set to a shorter
   location.
 
+* `renv::install()` and `renv::restore()` now tell binary packages from
+  source packages by reading each downloaded tarball's headers, rather than
+  by starting `tar` to list the whole archive. On macOS, this makes
+  installing 100 binary packages about 2 seconds faster.
+
 * `renv::install()` and `renv::restore()` now report, before installing
   anything, which packages are not available as binaries and so will be
   compiled from source. On Windows, when Rtools is not installed, the report
