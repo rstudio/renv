@@ -754,6 +754,10 @@ configuration option).
 
 ### Other improvements and fixes
 
+- On Unix-like systems, renv now drops broken links to removed system
+  packages from the default library sandbox when loading a project.
+  ([\#1800](https://github.com/rstudio/renv/issues/1800))
+
 - Bootstrap now uses the `.zip` archive extension for Windows ARM64
   binaries when the repository index omits the filename.
   ([\#2663](https://github.com/rstudio/renv/issues/2663))
