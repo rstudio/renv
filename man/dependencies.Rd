@@ -104,6 +104,10 @@ In some cases, renv can infer these indirect dependencies. For example,
 connection. By default, renv infers \code{dbplyr} if your project uses \code{dplyr}
 and \code{DBI} or a database backend such as \code{RSQLite}, and calls \code{tbl()} or
 \code{copy_to()}. The call and the connection can be in different files.
+renv also recognizes some indirect calls, such as
+\code{lapply(connections, dplyr::tbl, "cars")}. If the call is hidden inside
+a wrapper or the function is chosen dynamically, you may need to declare
+\code{dbplyr} explicitly.
 
 If the inference relies on a development dependency or a call in your
 user profile, the inferred package is also a development dependency.

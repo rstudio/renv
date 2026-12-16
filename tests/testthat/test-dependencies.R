@@ -1176,17 +1176,27 @@ test_that("quoted package and function names count for dbplyr inference", {
 
 })
 
-test_that("do.call() with a known dplyr target can imply dbplyr", {
+test_that("base callbacks with a known dplyr target can imply dbplyr", {
 
-  renv_tests_scope("DBI")
-  writeLines("do.call(dplyr::tbl, list(con, 'cars'))", con = "read.R")
-  writeLines(c("library(dplyr)", "base::do.call(list(con, cars), what = 'copy_to')"), con = "write.R")
-  writeLines(c("library(dplyr)", "do.call(other::tbl, list(con, 'cars'))"), con = "other.R")
-
-  for (file in c("read.R", "write.R", "other.R")) {
+  renv_tests_scope(c("DBI", "dplyr"))
+  check <- function(code) {
+    file <- renv_scope_tempfile(fileext = ".R")
+    writeLines(code, con = file)
     deps <- dependencies(c(file, "dependencies.R"), dev = TRUE, quiet = TRUE)
-    expect_identical("dbplyr" %in% deps$Package, file != "other.R")
+    "dbplyr" %in% deps$Package
   }
+
+  expect_true(check('do.call(dplyr::tbl, list(con, "cars"))'))
+  expect_true(check('base::do.call(list(con, cars), what = "copy_to")'))
+  expect_true(check('base::"do.call"(dplyr::tbl, list(con, "cars"))'))
+  expect_true(check('"base"::do.call(dplyr::tbl, list(con, "cars"))'))
+  expect_true(check('lapply(connections, dplyr::tbl, "cars")'))
+  expect_true(check('base::lapply(FUN = copy_to, X = connections, df = cars)'))
+  expect_false(check('do.call(other::tbl, list(con, "cars"))'))
+  expect_false(check('lapply(connections, other::tbl, "cars")'))
+  expect_false(check('lapply(connections, fun, what = "tbl")'))
+  expect_false(check('other::lapply(connections, dplyr::tbl, "cars")'))
+  expect_false(check('lapply(connections, fun, "cars")'))
 
 })
 

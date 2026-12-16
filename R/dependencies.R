@@ -43,6 +43,10 @@
 #' connection. By default, renv infers `dbplyr` if your project uses `dplyr`
 #' and `DBI` or a database backend such as `RSQLite`, and calls `tbl()` or
 #' `copy_to()`. The call and the connection can be in different files.
+#' renv also recognizes some indirect calls, such as
+#' `lapply(connections, dplyr::tbl, "cars")`. If the call is hidden inside
+#' a wrapper or the function is chosen dynamically, you may need to declare
+#' `dbplyr` explicitly.
 #'
 #' If the inference relies on a development dependency or a call in your
 #' user profile, the inferred package is also a development dependency.
@@ -1595,6 +1599,7 @@ renv_dependencies_discover_r_dispatch <- function() {
   database <- unlist(lapply(db, names))
   database <- database[nzchar(database)]
 
+  callbacks <- c("do.call", "apply", "lapply", "sapply", "vapply", "mapply", "tapply", "Map")
   entries <- list(
     list(renv_dependencies_discover_r_methods,           c("setClass", "setGeneric")),
     list(renv_dependencies_discover_r_xfun,              c("pkg_attach", "pkg_attach2")),
@@ -1613,7 +1618,7 @@ renv_dependencies_discover_r_dispatch <- function() {
     list(renv_dependencies_discover_r_targets,           "tar_option_set"),
     list(renv_dependencies_discover_r_glue,              "glue"),
     list(renv_dependencies_discover_r_dbplyr,            c("tbl", "copy_to")),
-    list(renv_dependencies_discover_r_do_call,           "do.call"),
+    list(renv_dependencies_discover_r_callback,          callbacks),
     list(renv_dependencies_discover_r_ggplot2,           "ggsave"),
     list(renv_dependencies_discover_r_parsnip,           "set_engine"),
     list(renv_dependencies_discover_r_testthat,          testthat),
@@ -2572,19 +2577,21 @@ renv_dependencies_discover_r_dbplyr <- function(node, envir) {
 
 }
 
-# Recognize a literal do.call() target without evaluating the target or
-# the arguments. Leave the original call intact for normal recursion.
-renv_dependencies_discover_r_do_call <- function(node, envir) {
+# Match literal callbacks passed to the base functions in the dispatch
+# table. Read only their formal arguments, without running project code.
+renv_dependencies_discover_r_callback <- function(node, envir) {
 
-  node <- renv_call_expect(node, "base", "do.call")
-  if (is.null(node))
+  name <- renv_dependencies_discover_r_head(node)
+  head <- renv_dependencies_eval_unqualify(node[[1L]], name)
+  if (!is.symbol(head))
     return(FALSE)
 
-  matched <- catch(match.call(base::do.call, node))
+  matched <- catch(match.call(baseenv()[[name]], node))
   if (inherits(matched, "error"))
     return(FALSE)
 
-  what <- matched[["what"]]
+  field <- switch(name, do.call = "what", Map = "f", "FUN")
+  what <- matched[[field]]
   if (pstring(what)) {
     what <- catch(as.symbol(what))
     if (!is.symbol(what))
