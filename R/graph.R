@@ -2102,7 +2102,7 @@ renv_graph_install <- function(descriptions) {
       for (pkg in names(downloadable)) {
         destfile <- downloadable[[pkg]]$destfile
         destinations[[pkg]] <- destfile
-        alternates[[pkg]] <- renv_retrieve_path_candidates(destfile)
+        alternates[[pkg]] <- renv_retrieve_download_candidates(destfile, descriptions[[pkg]])
         downloadable[[pkg]]$destfile <- staged_downloads[[pkg]]
       }
 

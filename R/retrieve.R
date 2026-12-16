@@ -520,6 +520,20 @@ renv_retrieve_path_publish_impl <- function(file, target) {
 
 }
 
+# a size match cannot tell which of several repositories supplied a
+# cached archive. fetch a fresh copy before crediting one of them
+renv_retrieve_download_candidates <- function(path, expected) {
+  if (!is.null(expected)) {
+    source <- renv_record_source(expected, normalize = TRUE)
+    if (source %in% c("repository", "bioconductor")) {
+      repos <- renv_retrieve_repos_archive_repos(expected)
+      if (length(unique(renv_repos_baseurl(repos))) > 1L)
+        return(character())
+    }
+  }
+  renv_retrieve_path_candidates(path)
+}
+
 # download the package archive at 'url' to 'path' -- or, if its type can
 # only be told from its contents, to the path for whichever type of package
 # it turns out to contain. returns the path to the archive, which is that of
@@ -533,7 +547,7 @@ renv_retrieve_download <- function(url, path, ..., expected = NULL) {
   staging <- renv_retrieve_path_staging(path)
   defer(unlink(staging))
 
-  candidates <- renv_retrieve_path_candidates(path)
+  candidates <- renv_retrieve_download_candidates(path, expected)
   file <- download(url, destfile = staging, alternates = candidates, ...)
 
   # a fallback must supply the package the graph describes. check before
@@ -1123,9 +1137,14 @@ renv_retrieve_repos <- function(record) {
   # figure out what package sources are okay to use here
   pkgtype <- getOption("pkgType", default = "source")
 
+  # install(type = "binary") rules out a source fallback, even when
+  # the graph has pinned a version for a previously unversioned request
+  binaryonly <- !identical(.Platform$pkgType, "source") &&
+    grepl("\\bbinary\\b", the$install_pkg_type %||% "")
+
   srcok <-
     pkgtype %in% c("both", "source") ||
-    getOption("install.packages.check.source", default = "yes") %in% "yes"
+    (!binaryonly && getOption("install.packages.check.source", default = "yes") %in% "yes")
 
   binok <-
     pkgtype %in% c("both", "binary") ||

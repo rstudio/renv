@@ -286,10 +286,20 @@ test_that("installation keeps the version resolved from a later archive", {
   cached <- renv_retrieve_path(record)
   expect_equal(renv_description_read(cached)$Version, "1.0.0")
 
+  # simulate HTTP repositories reporting the same Content-Length. the
+  # validated copy from SECOND must not count as a transfer from FIRST
+  local_mocked_bindings(
+    renv_download_local = function(...) FALSE,
+    renv_download_size = function(...) file.size(cached),
+    renv_download_impl = function(url, destfile, ...) {
+      if (file.copy(renv_url_local_path(url), destfile)) 0L else 1L
+    }
+  )
   records <- renv_graph_install(descriptions)
   expect_equal(records$bread$Version, "1.0.0")
   expect_equal(renv_package_version("bread"), "1.0.0")
   expect_equal(renv_description_read(cached)$Version, "1.0.0")
+  expect_equal(renv_description_read(package = "bread")$RemoteReposName, "SECOND")
 })
 
 test_that("a rejected archive cannot be reselected at installation", {
@@ -328,4 +338,43 @@ test_that("a rejected archive cannot be reselected at installation", {
   records <- renv_graph_install(descriptions)
   expect_equal(attr(records, "failed"), "bread")
   expect_equal(renv_description_read(cached)$Version, "0.1.0")
+})
+
+test_that("binary-only retries do not build a source package", {
+  skip_on_cran()
+  skip_if(identical(.Platform$pkgType, "source"))
+  renv_tests_scope(isolated = TRUE)
+  repo <- renv_tests_scope_repos_custom("Package: bread\nVersion: 1.0.0")
+  bincontrib <- paste0(repo, contrib.url("", type = "binary"))
+  ensure_directory(bincontrib)
+  files <- list.files(
+    paste0(renv_tests_repopath(), contrib.url("", type = "binary")),
+    pattern = "^(PACKAGES|bread_)",
+    full.names = TRUE
+  )
+  expect_true(all(file.copy(files, bincontrib)))
+  binary <- grep("^bread_", basename(files), value = TRUE)
+  expect_length(binary, 1L)
+  writeLines("broken", file.path(bincontrib, binary))
+  renv_scope_options(
+    renv.config.cache.enabled = FALSE,
+    install.packages.check.source = "yes"
+  )
+
+  request <- list(Package = "bread", Source = "Repository")
+  for (type in list("binary", "both", NULL)) local({
+    renv_scope_binding(the, "install_pkg_type", type)
+    renv_scope_options(pkgType = type %||% "both")
+    descriptions <- renv_graph_init("bread", records = list(bread = request))
+    expect_equal(renv_graph_urls(descriptions)$bread$pkgtype, "binary")
+    records <- renv_graph_install(descriptions)
+    if (identical(type, "binary")) {
+      expect_equal(attr(records, "failed"), "bread")
+      expect_false(renv_package_installed("bread"))
+    } else {
+      expect_equal(names(records), "bread")
+      expect_equal(renv_package_version("bread"), "1.0.0")
+      remove("bread")
+    }
+  })
 })
