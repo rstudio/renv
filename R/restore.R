@@ -164,13 +164,11 @@ restore <- function(project = NULL,
   # if users have requested the use of pak, delegate there
   if (config$pak.enabled() && !recursing()) {
 
-    renv_pak_init(lockfile = lockfile, project = project)
-
-    # pak doesn't handle package removals, so when clean = TRUE we drop
-    # unused packages from the target library ourselves before delegating
-    # the install to pak
-    if (clean)
+    # pak doesn't handle package removals. run cleanup after validating
+    # cached packages, with the original package selection
+    cleanup <- if (clean) function() {
       renv_pak_restore_clean(lockfile, libpaths, library, project, packages, exclude, prompt)
+    }
 
     records <- renv_pak_restore(
       lockfile = lockfile,
@@ -178,7 +176,8 @@ restore <- function(project = NULL,
       exclude  = exclude,
       rebuild  = rebuild,
       prompt   = prompt,
-      project  = project
+      project  = project,
+      cleanup  = cleanup
     )
 
     return(renv_restore_successful(records, prompt, project))

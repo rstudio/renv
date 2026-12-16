@@ -624,10 +624,9 @@ renv_pak_restore <- function(lockfile,
                              exclude = NULL,
                              rebuild = FALSE,
                              prompt = FALSE,
-                             project = NULL)
+                             project = NULL,
+                             cleanup = NULL)
 {
-  pak <- renv_namespace_load("pak")
-
   # transform repositories
   if (renv_ppm_enabled()) {
     repos <- getOption("repos")
@@ -663,9 +662,20 @@ renv_pak_restore <- function(lockfile,
     rebuild  = rebuild
   )
 
+  # preflight before initializing pak, which can itself install a package
+  plan <- renv_pak_restore_plan(records, packages, project)
+  renv_pak_restore_check(records, plan)
+  renv_pak_init(lockfile = lockfile, project = project)
+  pak <- renv_namespace_load("pak")
+
+  # cleanup may change which dependencies are available. look up what
+  # is actually installed, including any packages that couldn't be removed
+  if (!is.null(cleanup) && length(cleanup()))
+    plan <- renv_pak_restore_plan(records, packages, project)
+
   # install what we can from the cache, and leave the rest to pak
   # https://github.com/rstudio/renv/issues/1846
-  restored <- renv_pak_restore_cache(records, packages, prompt, project)
+  restored <- renv_pak_restore_cache(records, plan, prompt, project)
   requests <- records[restored$pak]
   records <- records[c(restored$cached, restored$pak)]
 
@@ -751,14 +761,13 @@ renv_pak_augment <- function(result, records) {
 
 }
 
-# install those of 'packages' which are available in the cache, using the
-# lockfile's 'records'. returns the names of the packages installed from the
-# cache ('cached'), and of those left for pak to install ('pak')
-renv_pak_restore_cache <- function(records, packages, prompt, project) {
+# decide which packages to restore from the cache without changing the library
+renv_pak_restore_plan <- function(records, packages, project) {
 
   library <- renv_libpaths_active()
 
   caches <- list()
+  descriptions <- list()
   pending <- character()
   remaining <- character()
 
@@ -804,6 +813,7 @@ renv_pak_restore_cache <- function(records, packages, prompt, project) {
     }
 
     caches[[package]] <- cache
+    descriptions[[package]] <- desc
 
     # the library may have this cache entry already, as a link to it or
     # (without symlinks) as a copy, which shouldn't be made again each time
@@ -818,6 +828,69 @@ renv_pak_restore_cache <- function(records, packages, prompt, project) {
 
   }
 
+  list(
+    caches = caches,
+    pending = pending,
+    remaining = remaining,
+    requirements = renv_graph_requirements(descriptions)
+  )
+
+}
+
+# A cache entry has a known version. For requests delegated to pak, only
+# a versioned repository request or a fixed commit pins the version. Paths,
+# URLs and branches can have changed since the lockfile was written.
+renv_pak_restore_version <- function(record, cache) {
+
+  if (!is.null(cache))
+    return(renv_description_read(cache)$Version)
+
+  source <- renv_record_source(record, normalize = TRUE)
+  if (source %in% c("repository", "standard", "bioconductor")) {
+    ref <- record$RemotePkgRef
+    if (is.null(ref) || endsWith(ref, paste0("@", record$Version)))
+      return(record$Version)
+  }
+
+  if (source %in% c("git", "github", "gitlab", "bitbucket")) {
+    sha <- record$RemoteSha %||% ""
+    ref <- renv_git_ref(record)
+    if (nzchar(sha) || (nchar(ref) >= 40L && renv_git_ref_is_commit(ref, sha)))
+      return(record$Version)
+  }
+
+  NULL
+
+}
+
+# a dependency may have been requested or added by another cached package
+renv_pak_restore_check <- function(records, plan) {
+
+  requirements <- plan$requirements
+  restoring <- c(names(plan$caches), plan$remaining)
+  for (package in intersect(restoring, names(requirements))) {
+    reqs <- requirements[[package]]
+    version <- renv_pak_restore_version(records[[package]], plan$caches[[package]])
+    if (is.null(version))
+      next
+
+    conflicts <- which(renv_graph_unsatisfied(version, reqs))
+    if (empty(conflicts))
+      next
+    i <- conflicts[[1L]]
+    fmt <- "cannot restore: '%s' requires '%s %s %s', but the lockfile records version '%s'"
+    stopf(fmt, reqs$RequiredBy[[i]], package, reqs$Require[[i]], reqs$Version[[i]], version)
+  }
+
+}
+
+# install the planned cache entries and leave the remaining packages to pak
+renv_pak_restore_cache <- function(records, plan, prompt, project) {
+
+  library <- renv_libpaths_active()
+  caches <- plan$caches
+  pending <- plan$pending
+  remaining <- plan$remaining
   restored <- list(cached = names(caches), pak = remaining)
   if (empty(pending))
     return(restored)
