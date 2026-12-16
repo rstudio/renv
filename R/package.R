@@ -124,7 +124,7 @@ renv_package_type <- function(path, quiet = FALSE, default = "source") {
   # a binary has its Meta directory near the start of its tarball, so reading
   # up to it is far quicker than having tar list the whole archive
   if (identical(type, "tar")) {
-    binary <- catch(renv_archive_tar_contains(path, "^[^/]+/Meta/?$"))
+    binary <- catch(suppressWarnings(renv_archive_tar_contains(path, "^[^/]+/Meta/?$")))
     if (isTRUE(binary))
       return("binary")
     else if (identical(binary, FALSE))

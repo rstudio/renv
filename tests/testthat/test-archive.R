@@ -311,6 +311,7 @@ test_that("tarball entries are found by reading the archive's headers", {
   writeLines(strrep("x", 2000L), "pkg/LICENSE")
   writeLines("data", file.path(long, "file"))
   suppressWarnings(tar("source.tar.gz", files = "pkg", compression = "gzip", tar = "internal"))
+  suppressWarnings(tar("source.tar", files = "pkg", compression = "none", tar = "internal"))
 
   dir.create("pkg/Meta")
   saveRDS(list(), "pkg/Meta/package.rds")
@@ -335,8 +336,19 @@ test_that("tarball entries are found by reading the archive's headers", {
   expect_null(renv_archive_tar_contains("corrupt.tar", pattern))
 
   # or one which ends in the middle of an entry
+  bytes <- readBin("binary.tar", what = "raw", n = file.size("binary.tar"))
   writeBin(bytes[1:5000], "truncated.tar")
   expect_null(renv_archive_tar_contains("truncated.tar", pattern))
+
+  # or after its last entry, without the blocks of zeroes that end an archive
+  expect_false(renv_archive_tar_contains("source.tar", pattern))
+  bytes <- readBin("source.tar", what = "raw", n = file.size("source.tar"))
+  end <- 512L * ceiling(max(which(bytes != 0L)) / 512L)
+  writeBin(bytes[1:end], "truncated.tar")
+  expect_null(renv_archive_tar_contains("truncated.tar", pattern))
+
+  # or one with more entries before a match than are read
+  expect_null(renv_archive_tar_contains("binary.tar.gz", pattern, limit = 3L))
 
 })
 

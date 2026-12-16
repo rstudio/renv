@@ -65,21 +65,22 @@ renv_archive_type_sniff <- function(archive) {
 
 }
 
-# report whether a tarball has an entry whose name matches 'pattern', by
-# reading its headers in this process and stopping at the first match. having
-# tar list the archive instead costs a process for each archive checked, which
-# is most of the time it takes; returns NULL when the archive can't be read
-# this way, for the caller to list it with tar instead
-renv_archive_tar_contains <- function(archive, pattern) {
+# report whether one of the first 'limit' entries of a tarball has a name
+# matching 'pattern', by reading its headers in this process. that saves
+# starting tar, which is most of the time tar takes to list a small archive;
+# but reading headers in R is slower than tar past a few hundred entries. so,
+# NULL is returned for an archive with more entries than 'limit', as for one
+# that can't be read this way, for the caller to list it with tar instead
+renv_archive_tar_contains <- function(archive, pattern, limit = 100L) {
 
   con <- gzfile(archive, open = "rb")
   defer(close(con))
 
-  repeat {
+  for (i in seq_len(limit)) {
 
-    # an archive ends with blocks of zeroes, or just after an entry
+    # an archive ends with blocks of zeroes; without them, it was cut short
     header <- readBin(con, what = "raw", n = 512L)
-    if (length(header) == 0L || all(header == 0L))
+    if (length(header) == 512L && all(header == 0L))
       return(FALSE)
 
     if (length(header) < 512L || !renv_archive_tar_header_valid(header))
@@ -108,6 +109,8 @@ renv_archive_tar_contains <- function(archive, pattern) {
     }
 
   }
+
+  NULL
 
 }
 
@@ -144,15 +147,12 @@ renv_archive_tar_header_name <- function(header) {
 
 }
 
-# numeric fields hold octal digits, padded with spaces or ended by a NUL.
-# GNU tar writes values too large for that in binary, which isn't handled
+# numeric fields hold octal digits, padded with spaces and NULs. GNU tar
+# writes values too large for that in binary, which strtoi() rejects
 renv_archive_tar_header_octal <- function(bytes) {
 
-  text <- trimws(renv_archive_tar_header_string(bytes))
-  if (!grepl("^[0-7]+$", text))
-    return(NULL)
-
-  value <- strtoi(text, base = 8L)
+  digits <- bytes[bytes != as.raw(0x00) & bytes != as.raw(0x20)]
+  value <- strtoi(rawToChar(digits), base = 8L)
   if (is.na(value))
     return(NULL)
 

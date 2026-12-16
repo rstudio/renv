@@ -104,3 +104,22 @@ test_that("package types are read from tarballs without running tar", {
   expect_equal(renv_package_type("source.tar.gz"), "source")
 
 })
+
+test_that("package types are reported for damaged tarballs without warnings", {
+
+  skip_if_tar_lacks("xz")
+  renv_scope_tempdir()
+
+  # the archive is cut short within a large file, before Meta
+  dir.create("pkg/Meta", recursive = TRUE)
+  writeLines("Package: pkg", "pkg/DESCRIPTION")
+  writeBin(serialize(runif(1E5), NULL), "pkg/AAAA.bin")
+  saveRDS(list(), "pkg/Meta/package.rds")
+  tar("binary.tar.xz", files = "pkg", compression = "xz", tar = "internal")
+
+  bytes <- readBin("binary.tar.xz", what = "raw", n = file.size("binary.tar.xz"))
+  writeBin(bytes[seq_len(length(bytes) %/% 2L)], "truncated.tar.xz")
+
+  expect_no_warning(renv_package_type("truncated.tar.xz", quiet = TRUE))
+
+})
