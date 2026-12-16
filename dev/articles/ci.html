@@ -254,6 +254,43 @@ CI</a>:</p>
 <span id="cb6-11"><a href="#cb6-11" tabindex="-1"></a><span class="at">  </span><span class="kw">-</span><span class="at"> Rscript -e "if (!requireNamespace('renv', quietly = TRUE)) install.packages('renv')"</span></span>
 <span id="cb6-12"><a href="#cb6-12" tabindex="-1"></a><span class="at">  </span><span class="kw">-</span><span class="at"> Rscript -e "renv::restore()"</span></span></code></pre></div>
 </div>
+<div class="section level2">
+<h2 id="bitbucket-pipelines">Bitbucket Pipelines<a class="anchor" aria-label="anchor" href="#bitbucket-pipelines"></a>
+</h2>
+<p>Save the following as <code>bitbucket-pipelines.yml</code> in your
+repository root. Choose a <a href="https://rocker-project.org/images/versioned/r-ver.html" class="external-link">versioned
+R image</a> that matches the R version in <code>renv.lock</code>. Commit
+<code>renv.lock</code>, <code>.Rprofile</code>,
+<code>renv/activate.R</code>, and <code>renv/settings.json</code> so R
+can load the project’s version of renv and use its settings during
+restore. This example assumes the <code>use.cache</code> project setting
+is enabled.</p>
+<div class="sourceCode" id="cb7"><pre class="sourceCode yaml"><code class="sourceCode yaml"><span id="cb7-1"><a href="#cb7-1" tabindex="-1"></a><span class="fu">image</span><span class="kw">:</span><span class="at"> rocker/r-ver:4.6.1</span></span>
+<span id="cb7-2"><a href="#cb7-2" tabindex="-1"></a></span>
+<span id="cb7-3"><a href="#cb7-3" tabindex="-1"></a><span class="fu">pipelines</span><span class="kw">:</span></span>
+<span id="cb7-4"><a href="#cb7-4" tabindex="-1"></a><span class="at">  </span><span class="fu">default</span><span class="kw">:</span></span>
+<span id="cb7-5"><a href="#cb7-5" tabindex="-1"></a><span class="at">    </span><span class="kw">-</span><span class="at"> </span><span class="fu">step</span><span class="kw">:</span></span>
+<span id="cb7-6"><a href="#cb7-6" tabindex="-1"></a><span class="at">        </span><span class="fu">name</span><span class="kw">:</span><span class="at"> Restore R packages</span></span>
+<span id="cb7-7"><a href="#cb7-7" tabindex="-1"></a><span class="at">        </span><span class="fu">caches</span><span class="kw">:</span></span>
+<span id="cb7-8"><a href="#cb7-8" tabindex="-1"></a><span class="at">          </span><span class="kw">-</span><span class="at"> renv</span></span>
+<span id="cb7-9"><a href="#cb7-9" tabindex="-1"></a><span class="at">        </span><span class="fu">script</span><span class="kw">:</span></span>
+<span id="cb7-10"><a href="#cb7-10" tabindex="-1"></a><span class="at">          </span><span class="kw">-</span><span class="at"> cd "$BITBUCKET_CLONE_DIR"</span></span>
+<span id="cb7-11"><a href="#cb7-11" tabindex="-1"></a><span class="at">          </span><span class="kw">-</span><span class="at"> export RENV_PATHS_CACHE="$BITBUCKET_CLONE_DIR/renv/cache"</span></span>
+<span id="cb7-12"><a href="#cb7-12" tabindex="-1"></a><span class="at">          </span><span class="kw">-</span><span class="at"> Rscript -e 'renv::restore()'</span></span>
+<span id="cb7-13"><a href="#cb7-13" tabindex="-1"></a></span>
+<span id="cb7-14"><a href="#cb7-14" tabindex="-1"></a><span class="fu">definitions</span><span class="kw">:</span></span>
+<span id="cb7-15"><a href="#cb7-15" tabindex="-1"></a><span class="at">  </span><span class="fu">caches</span><span class="kw">:</span></span>
+<span id="cb7-16"><a href="#cb7-16" tabindex="-1"></a><span class="at">    </span><span class="fu">renv</span><span class="kw">:</span></span>
+<span id="cb7-17"><a href="#cb7-17" tabindex="-1"></a><span class="at">      </span><span class="fu">key</span><span class="kw">:</span></span>
+<span id="cb7-18"><a href="#cb7-18" tabindex="-1"></a><span class="at">        </span><span class="fu">files</span><span class="kw">:</span></span>
+<span id="cb7-19"><a href="#cb7-19" tabindex="-1"></a><span class="at">          </span><span class="kw">-</span><span class="at"> renv.lock</span></span>
+<span id="cb7-20"><a href="#cb7-20" tabindex="-1"></a><span class="at">      </span><span class="fu">path</span><span class="kw">:</span><span class="at"> renv/cache</span></span></code></pre></div>
+<p><a href="https://support.atlassian.com/bitbucket-cloud/docs/get-started-with-bitbucket-pipelines/" class="external-link">Bitbucket
+Pipelines</a> uses <code>renv.lock</code> as the key for this <a href="https://support.atlassian.com/bitbucket-cloud/docs/cache-dependencies/" class="external-link">custom
+cache</a>. It excludes symlinks from caches, so this example caches
+installed packages and lets <code><a href="../reference/restore.html">renv::restore()</a></code> recreate the
+project library on each build.</p>
+</div>
   </main><aside class="col-md-3"><nav id="toc" aria-label="Table of contents"><h2>On this page</h2>
     </nav></aside>
 </div>
