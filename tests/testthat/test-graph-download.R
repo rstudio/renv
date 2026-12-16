@@ -140,3 +140,60 @@ test_that("a failed fallback corrects streamed progress and blocks dependents", 
   expect_setequal(attr(records, "failed"), c("bread", "toast", "breakfast"))
   expect_setequal(attr(records, "blocked"), c("toast", "breakfast"))
 })
+
+test_that("a repository fallback keeps the selected version and repository", {
+  skip_on_cran()
+  renv_tests_scope(isolated = TRUE)
+  renv_scope_options(renv.config.cache.enabled = FALSE)
+  first <- renv_tests_scope_repos_custom("Package: bread\nVersion: 1.0.0")
+  firsturl <- unname(getOption("repos"))
+  second <- renv_tests_scope_repos_custom("Package: bread\nVersion: 2.0.0")
+  secondurl <- unname(getOption("repos"))
+  renv_scope_options(repos = c(FIRST = firsturl, SECOND = secondurl))
+
+  # the request pins a repository but leaves the version to the graph
+  request <- list(Package = "bread", Source = "Repository", Repository = "FIRST")
+  descriptions <- renv_graph_init("bread", records = list(bread = request))
+  expect_equal(descriptions$bread$Version, "1.0.0")
+
+  # the parallel transfer fails. a new lookup for the latest version
+  # across all repositories would now return 2.0.0
+  writeLines("broken", file.path(first, "broken.tar.gz"))
+  plan <- renv_graph_urls(descriptions)
+  plan$bread$url <- file.path(firsturl, "broken.tar.gz")
+  renv_scope_binding(asNamespace("renv"), "renv_graph_urls", function(descriptions) plan)
+
+  records <- renv_graph_install(descriptions)
+  expect_equal(records$bread$Version, "1.0.0")
+  desc <- renv_description_read(package = "bread")
+  expect_equal(desc$Version, "1.0.0")
+  expect_equal(desc$RemoteRepos, firsturl)
+  expect_equal(desc$RemoteReposName, "FIRST")
+
+  # even a version-specific URL can return an unexpected package version
+  remove("bread")
+  file.copy(
+    file.path(second, "src/contrib/bread_2.0.0.tar.gz"),
+    file.path(first, "src/contrib/bread_1.0.0.tar.gz"),
+    overwrite = TRUE
+  )
+  records <- renv_graph_install(descriptions)
+  expect_equal(attr(records, "failed"), "bread")
+  expect_false(renv_package_installed("bread"))
+})
+
+test_that("an installed cache hit needs only its runtime dependencies", {
+  descriptions <- list(
+    breakfast = list(Package = "breakfast", Imports = "toast"),
+    bread = list(Package = "bread")
+  )
+
+  # bread failed to download. breakfast can still be built if only the
+  # cached toast needed bread's headers when it was built
+  cached <- list(toast = list(Package = "toast", LinkingTo = "bread"))
+  graph <- renv_graph_adjacency(descriptions, external = cached)
+  expect_equal(graph$indegree[["breakfast"]], 0L)
+  cached$toast$Imports <- "bread"
+  graph <- renv_graph_adjacency(descriptions, external = cached)
+  expect_equal(graph$indegree[["breakfast"]], 1L)
+})

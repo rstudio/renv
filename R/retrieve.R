@@ -1543,8 +1543,9 @@ renv_retrieve_repos_impl <- function(record,
       return(FALSE)
     }
 
-    # get repository path
+    # remember which repository actually supplied this version
     repo <- entry$Repository
+    record <- renv_record_tag(record, type, repo, entry$Name)
 
     # add in the path if available
     path <- entry$Path

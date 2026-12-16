@@ -1132,7 +1132,8 @@ renv_graph_deps_expand <- function(deps, external) {
     if (package %in% seen)
       next
     seen <- c(seen, package)
-    more <- renv_graph_deps(external[[package]])
+    # an already-built package no longer needs its LinkingTo headers
+    more <- renv_graph_deps(external[[package]][c("Depends", "Imports")])
     deps <- union(deps, more)
     queue <- c(queue, setdiff(intersect(more, names(external)), seen))
   }
@@ -2197,6 +2198,13 @@ renv_graph_install <- function(descriptions) {
     downloaderrors <- list()
     for (pkg in fallbacks) {
 
+      # a request without a version has already been resolved. retry the
+      # repository download at that version, which the graph describes
+      version <- if (identical(urlinfo[[pkg]]$type, "repository"))
+        descriptions[[pkg]]$Version
+      if (!is.null(version) && is.null(restore$records[[pkg]]$Version))
+        restore$records[[pkg]]$Version <- version
+
       # sequential retrieval publishes the archive itself
       destinations[[pkg]] <- NULL
       downloadable[[pkg]] <- NULL
@@ -2215,10 +2223,18 @@ renv_graph_install <- function(descriptions) {
       if (is.null(rec))
         next
 
+      if (!is.null(version) && !identical(rec$Version, version)) {
+        fmt <- "expected version %s, but retrieved %s"
+        downloaderrors[[pkg]] <- sprintf(fmt, version, rec$Version %||% "an unknown version")
+        next
+      }
+
+      # tag the installation with the repository that supplied the fallback
       downloadable[[pkg]] <- list(
-        url      = "",
         destfile = rec$Path,
-        type     = renv_record_source(rec, normalize = TRUE)
+        pkgtype  = attr(rec, "type", exact = TRUE),
+        repourl  = attr(rec, "url", exact = TRUE),
+        reponame = attr(rec, "name", exact = TRUE)
       )
 
     }
