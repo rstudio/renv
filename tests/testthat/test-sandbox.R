@@ -55,6 +55,38 @@ test_that("multiple attempts to activate sandbox are handled", {
 
 })
 
+test_that("the sandbox drops links to removed system packages", {
+  skip_on_os("windows")
+
+  sandbox <- renv_scope_tempfile()
+  system <- renv_scope_tempfile()
+  retired <- file.path(system, "retired")
+  kept <- file.path(system, "kept")
+  unlisted <- file.path(system, "unlisted")
+  ensure_directory(c(retired, kept, unlisted, file.path(sandbox, "local")))
+
+  packages <- c("retired", "kept", "unlisted")
+  local_mocked_bindings(
+    renv_libpaths_system = function() system,
+    installed_packages = function(...) data.frame(
+      LibPath = system,
+      Package = packages
+    )
+  )
+
+  renv_sandbox_generate(sandbox)
+  unlink(retired, recursive = TRUE)
+  packages <- "kept"
+  skip_if_not(
+    renv_file_broken(file.path(sandbox, "retired")),
+    "sandbox did not create a symbolic link"
+  )
+
+  renv_sandbox_generate(sandbox)
+  expect_setequal(list.files(sandbox), c("kept", "local", "unlisted"))
+  expect_identical(Sys.readlink(file.path(sandbox, "unlisted")), unlisted)
+})
+
 test_that(".Library.site isn't used even when sandbox is disabled", {
 
   skip_if(renv_platform_windows() || empty(.Library.site))
