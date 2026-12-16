@@ -171,6 +171,8 @@ test_that("a repository fallback keeps the selected version and repository", {
   expect_equal(desc$RemoteReposName, "FIRST")
 
   # even a version-specific URL can return an unexpected package version
+  cached <- records$bread$Path
+  before <- tools::md5sum(cached)
   remove("bread")
   file.copy(
     file.path(second, "src/contrib/bread_2.0.0.tar.gz"),
@@ -180,6 +182,8 @@ test_that("a repository fallback keeps the selected version and repository", {
   records <- renv_graph_install(descriptions)
   expect_equal(attr(records, "failed"), "bread")
   expect_false(renv_package_installed("bread"))
+  expect_identical(tools::md5sum(cached), before)
+  expect_equal(renv_description_read(cached)$Version, "1.0.0")
 })
 
 test_that("an installed cache hit needs only its runtime dependencies", {
@@ -196,4 +200,57 @@ test_that("an installed cache hit needs only its runtime dependencies", {
   cached$toast$Imports <- "bread"
   graph <- renv_graph_adjacency(descriptions, external = cached)
   expect_equal(graph$indegree[["breakfast"]], 1L)
+
+  # needing only toast's headers does not require loading toast
+  descriptions$breakfast <- list(Package = "breakfast", LinkingTo = "toast")
+  graph <- renv_graph_adjacency(descriptions, external = cached)
+  expect_equal(graph$indegree[["breakfast"]], 0L)
+  descriptions$toast <- cached$toast
+  graph <- renv_graph_adjacency(descriptions)
+  expect_equal(graph$indegree[["breakfast"]], 1L)
+})
+
+test_that("URL fallback cannot replace a locked version with another version", {
+  skip_on_cran()
+  renv_tests_scope(isolated = TRUE)
+  renv_scope_options(renv.config.cache.enabled = FALSE)
+  repo <- renv_tests_scope_repos_custom("Package: bread\nVersion: 2.0.0")
+  url <- file.path(unname(getOption("repos")), "src/contrib/bread_2.0.0.tar.gz")
+  record <- list(Package = "bread", Version = "1.0.0", Source = "URL", RemoteUrl = url)
+  descriptions <- list(bread = record)
+  plan <- renv_graph_urls(descriptions)
+  writeLines("broken", file.path(repo, "broken.tar.gz"))
+  plan$bread$url <- file.path(unname(getOption("repos")), "broken.tar.gz")
+  renv_scope_binding(asNamespace("renv"), "renv_graph_urls", function(descriptions) plan)
+
+  records <- renv_graph_install(descriptions)
+  expect_equal(attr(records, "failed"), "bread")
+  expect_false(renv_package_installed("bread"))
+  expect_false(file.exists(plan$bread$destfile))
+})
+
+test_that("a binary installs without its unavailable build-only headers", {
+  skip_on_cran()
+  skip_if(getRversion() < "4.0")
+  skip_if(identical(.Platform$pkgType, "source"))
+  renv_tests_scope(isolated = TRUE)
+  renv_scope_binding(the, "install_pkg_type", "binary")
+  renv_scope_options(
+    pkgType = .Platform$pkgType,
+    renv.config.cache.enabled = FALSE,
+    renv.config.install.transactional = FALSE
+  )
+
+  descriptions <- renv_graph_init(c("bread", "egg"))
+  descriptions$egg$LinkingTo <- "bread"
+  plan <- renv_graph_urls(descriptions)
+  plan$bread <- NULL
+  renv_scope_binding(asNamespace("renv"), "renv_graph_urls", function(descriptions) plan)
+  renv_scope_binding(asNamespace("renv"), "renv_retrieve_impl_one", function(package) {
+    stop("headers unavailable")
+  })
+
+  records <- renv_graph_install(descriptions)
+  expect_equal(names(records), "egg")
+  expect_equal(attr(records, "failed"), "bread")
 })

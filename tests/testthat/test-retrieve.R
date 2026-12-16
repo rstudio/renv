@@ -441,6 +441,10 @@ test_that("tagged archive records fall back to later repositories", {
   )
 
   expect_true(renv_retrieve_repos(record))
+  retrieved <- renv_restore_state()$install$get("bread")
+  expect_equal(attr(retrieved, "url"), second$url)
+  expect_equal(attr(retrieved, "name"), "SECOND")
+  expect_equal(attr(retrieved, "type"), "source")
 
 })
 

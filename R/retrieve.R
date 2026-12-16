@@ -525,9 +525,9 @@ renv_retrieve_path_publish_impl <- function(file, target) {
 # it turns out to contain. returns the path to the archive, which is that of
 # an earlier download if one is still up to date. '...' is passed on to
 # download()
-renv_retrieve_download <- function(url, path, ...) {
+renv_retrieve_download <- function(url, path, ..., expected = NULL) {
 
-  if (!renv_retrieve_path_staged(path))
+  if (is.null(expected$Version) && !renv_retrieve_path_staged(path))
     return(download(url, destfile = path, ...))
 
   staging <- renv_retrieve_path_staging(path)
@@ -535,6 +535,17 @@ renv_retrieve_download <- function(url, path, ...) {
 
   candidates <- renv_retrieve_path_candidates(path)
   file <- download(url, destfile = staging, alternates = candidates, ...)
+
+  # a fallback must supply the package the graph describes. check before
+  # replacing any existing download with the retrieved file
+  if (!is.null(expected$Version)) {
+    desc <- renv_description_read(file, subdir = expected$RemoteSubdir)
+    if (!identical(desc$Package, expected$Package) || !identical(desc$Version, expected$Version)) {
+      fmt <- "expected %s %s, but retrieved %s %s"
+      stopf(fmt, expected$Package, expected$Version, desc$Package, desc$Version)
+    }
+  }
+
   if (file %in% candidates)
     return(file)
 
@@ -1251,6 +1262,14 @@ renv_retrieve_url_resolve <- function(record) {
 
 renv_retrieve_url <- function(record) {
   url <- renv_retrieve_url_resolve(record)
+  expected <- renv_restore_state("descriptions")[[record$Package]]
+  if (!is.null(expected$Version)) {
+    path <- renv_graph_url_url(record)$destfile
+    ensure_parent_directory(path)
+    file <- renv_retrieve_download(url, path, expected = expected)
+    return(renv_retrieve_successful(record, file))
+  }
+
   resolved <- renv_remotes_resolve_url(url, quiet = FALSE)
   renv_retrieve_successful(record, resolved$Path)
 }
@@ -1339,10 +1358,12 @@ renv_retrieve_repos_binary <- function(record) {
 renv_retrieve_repos_binary_fallback <- function(record) {
 
   repos <- renv_restore_strict_repository(record) %||% getOption("repos")
-  for (repo in repos) {
+  for (i in seq_along(repos)) {
+    repo <- repos[[i]]
     if (renv_nexus_enabled(repo)) {
       repourl <- contrib.url(repo, type = "binary")
-      status <- catch(renv_retrieve_repos_impl(record, "binary", repo = repourl, defer = TRUE))
+      candidate <- renv_record_tag(record, "binary", repo, names(repos)[[i]])
+      status <- catch(renv_retrieve_repos_impl(candidate, "binary", repo = repourl, defer = TRUE))
       if (!inherits(status, "error"))
         return(status)
     }
@@ -1359,10 +1380,12 @@ renv_retrieve_repos_source <- function(record) {
 renv_retrieve_repos_source_fallback <- function(record, repo) {
 
   repos <- renv_restore_strict_repository(record) %||% getOption("repos")
-  for (repo in repos) {
+  for (i in seq_along(repos)) {
+    repo <- repos[[i]]
     if (renv_nexus_enabled(repo)) {
       repourl <- contrib.url(repo, type = "source")
-      status <- catch(renv_retrieve_repos_impl(record, "source", repo = repourl, defer = TRUE))
+      candidate <- renv_record_tag(record, "source", repo, names(repos)[[i]])
+      status <- catch(renv_retrieve_repos_impl(candidate, "source", repo = repourl, defer = TRUE))
       if (!inherits(status, "error"))
         return(status)
     }
@@ -1402,7 +1425,9 @@ renv_retrieve_repos_archive <- function(record) {
 
   repos <- renv_retrieve_repos_archive_repos(record)
 
-  for (repo in repos) {
+  for (i in seq_along(repos)) {
+
+    repo <- repos[[i]]
 
     # try to determine path to package in archive
     root <- renv_retrieve_repos_archive_root(repo, record)
@@ -1412,7 +1437,8 @@ renv_retrieve_repos_archive <- function(record) {
     # attempt download; report errors via condition handler,
     # unless they were already signaled during retrieval
     name <- renv_retrieve_repos_archive_name(record, type = "source")
-    status <- catch(renv_retrieve_repos_impl(record, "source", name, root, defer = TRUE))
+    candidate <- renv_record_tag(record, "source", repo, names(repos)[[i]])
+    status <- catch(renv_retrieve_repos_impl(candidate, "source", name, root, defer = TRUE))
 
     signal <-
       inherits(status, "error") &&
@@ -1590,7 +1616,8 @@ renv_retrieve_package <- function(record, url, path, defer = FALSE) {
 
   status <- local({
     renv_scope_auth(record)
-    catch(renv_retrieve_download(url, path, preamble = preamble, type = type))
+    expected <- renv_restore_state("descriptions")[[record$Package]]
+    catch(renv_retrieve_download(url, path, preamble = preamble, type = type, expected = expected))
   })
 
   # collect the deferred download status, clearing it eagerly so that

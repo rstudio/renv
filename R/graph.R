@@ -1114,26 +1114,28 @@ renv_graph_description_url_archive <- function(record, path) {
 
 }
 
-# add the dependencies of the packages in 'deps' that are described in
+# add the runtime dependencies of the packages in 'desc' that are described in
 # 'external', recursively. 'external' describes packages left out of the
 # install graph (e.g. linked from the cache): they are put in the library
 # without waiting for their own dependencies, so the packages depending on
 # them have to wait instead. this restores the edges lost by leaving them out
-renv_graph_deps_expand <- function(deps, external) {
+renv_graph_deps_expand <- function(desc, external) {
 
+  deps <- renv_graph_deps(desc)
   if (length(external) == 0L)
     return(deps)
 
+  # linking against installed headers doesn't require loading the package
+  runtime <- c("Depends", "Imports")
   seen <- character()
-  queue <- intersect(deps, names(external))
+  queue <- intersect(renv_graph_deps(desc[runtime]), names(external))
   while (length(queue) > 0L) {
     package <- queue[[1L]]
     queue <- queue[-1L]
     if (package %in% seen)
       next
     seen <- c(seen, package)
-    # an already-built package no longer needs its LinkingTo headers
-    more <- renv_graph_deps(external[[package]][c("Depends", "Imports")])
+    more <- renv_graph_deps(external[[package]][runtime])
     deps <- union(deps, more)
     queue <- c(queue, setdiff(intersect(more, names(external)), seen))
   }
@@ -1460,8 +1462,7 @@ renv_graph_adjacency <- function(descriptions, external = NULL) {
   # outside the set (e.g. linked from the cache) is followed when 'external'
   # describes it, since loading it still needs its own dependencies from the set
   adj <- lapply(descriptions, function(desc) {
-    deps <- renv_graph_deps(desc)
-    deps <- renv_graph_deps_expand(deps, external)
+    deps <- renv_graph_deps_expand(desc, external)
     intersect(deps, packages)
   })
   names(adj) <- packages
@@ -2187,6 +2188,7 @@ renv_graph_install <- function(descriptions) {
     # guard and retrieved records only within this pass, so an earlier
     # attempt cannot suppress a new retrieval or supply its install record
     if (length(fallbacks)) {
+      renv_scope_binding(restore, "descriptions", descriptions)
       renv_scope_binding(restore, "retrieved", new.env(parent = emptyenv()))
       renv_scope_binding(restore, "install", mapping())
       renv_scope_binding(restore, "requirements", new.env(parent = emptyenv()))
@@ -2200,9 +2202,9 @@ renv_graph_install <- function(descriptions) {
 
       # a request without a version has already been resolved. retry the
       # repository download at that version, which the graph describes
-      version <- if (identical(urlinfo[[pkg]]$type, "repository"))
-        descriptions[[pkg]]$Version
-      if (!is.null(version) && is.null(restore$records[[pkg]]$Version))
+      version <- descriptions[[pkg]]$Version
+      repository <- identical(urlinfo[[pkg]]$type, "repository")
+      if (repository && !is.null(version) && is.null(restore$records[[pkg]]$Version))
         restore$records[[pkg]]$Version <- version
 
       # sequential retrieval publishes the archive itself
@@ -2327,6 +2329,10 @@ renv_graph_install <- function(descriptions) {
       if (!inherits(published, "error"))
         record$Path <- published
     }
+
+    # a binary only needs its runtime dependencies for the load test
+    if (identical(type, "binary"))
+      descriptions[[package]]$LinkingTo <- NULL
 
     entries[[package]] <- list(record = record, type = type)
 
@@ -3190,8 +3196,7 @@ renv_graph_install_reasons <- function(errors, failed, descriptions, external = 
   # the packages in 'external', as in renv_graph_adjacency()
   skipped <- setdiff(failed, names(reasons))
   for (pkg in skipped) {
-    deps <- renv_graph_deps(descriptions[[pkg]])
-    deps <- renv_graph_deps_expand(deps, external)
+    deps <- renv_graph_deps_expand(descriptions[[pkg]], external)
     deps_failed <- intersect(deps, failed)
     reasons[[pkg]] <- sprintf("dependency failed (%s)", paste(deps_failed, collapse = ", "))
   }
