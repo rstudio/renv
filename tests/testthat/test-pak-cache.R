@@ -16,12 +16,12 @@ test_that("restore() rejects incompatible lockfile versions before installing ca
   expect_equal(valid$Packages$phone$Version, "1.0.0")
 
   unlink(list.files(library, full.names = TRUE), recursive = TRUE)
-  quietly(install("phone@0.1.0", prompt = FALSE))
+  quietly(install(c("phone@0.1.0", "bread"), prompt = FALSE))
   invalid <- valid
   invalid$Packages$phone <- renv_snapshot_description(file.path(library, "phone"))
   expect_equal(invalid$Packages$phone$Version, "0.1.0")
   expect_true(length(renv_cache_list(packages = "phone")) >= 2L)
-  unlink(list.files(library, full.names = TRUE), recursive = TRUE)
+  unlink(file.path(library, "phone"), recursive = TRUE)
   quietly(renv_lockfile_write(invalid, file = path))
 
   renv_scope_options(renv.config.pak.enabled = TRUE)
@@ -29,6 +29,15 @@ test_that("restore() rejects incompatible lockfile versions before installing ca
     .package = "pak",
     pkg_install = function(pkg, ...) stop("pak called for ", pkg)
   )
+
+  # validate the cache plan before removing an unrelated package
+  expect_setequal(list.files(library), "bread")
+  expect_error(
+    quietly(restore(clean = TRUE, transactional = TRUE, prompt = FALSE)),
+    "kevin.*phone.*1[.]0[.]0.*0[.]1[.]0"
+  )
+  expect_setequal(list.files(library), "bread")
+  unlink(file.path(library, "bread"), recursive = TRUE)
 
   expect_error(quietly(restore(prompt = FALSE)), "kevin.*phone.*1[.]0[.]0.*0[.]1[.]0")
   expect_length(list.files(library), 0L)
@@ -49,6 +58,21 @@ test_that("restore() rejects incompatible lockfile versions before installing ca
   quietly(restore(prompt = FALSE))
   expect_setequal(list.files(library), c("kevin", "phone"))
   expect_equal(renv_package_version("phone"), "1.0.0")
+
+  # the dependent is current, so there are no pending cache installs
+  expect_error(
+    quietly(restore(lockfile = invalid, rebuild = "phone", prompt = FALSE)),
+    "kevin.*phone.*1[.]0[.]0.*0[.]1[.]0"
+  )
+  expect_equal(renv_package_version("phone"), "1.0.0")
+
+  # a dependency about to be removed cannot satisfy a cached package
+  missing <- valid
+  missing$Packages$phone <- NULL
+  expect_error(
+    quietly(restore(lockfile = missing, clean = TRUE, prompt = FALSE)),
+    "pak called for kevin"
+  )
 
   # a remote without a recorded version needs to be resolved by pak
   unlink(list.files(library, full.names = TRUE), recursive = TRUE)

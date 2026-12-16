@@ -624,7 +624,8 @@ renv_pak_restore <- function(lockfile,
                              exclude = NULL,
                              rebuild = FALSE,
                              prompt = FALSE,
-                             project = NULL)
+                             project = NULL,
+                             cleanup = NULL)
 {
   pak <- renv_namespace_load("pak")
 
@@ -662,6 +663,8 @@ renv_pak_restore <- function(lockfile,
     packages = packages,
     rebuild  = rebuild
   )
+  state <- renv_restore_state()
+  state$cleanup <- cleanup
 
   # install what we can from the cache, and leave the rest to pak
   # https://github.com/rstudio/renv/issues/1846
@@ -757,6 +760,7 @@ renv_pak_augment <- function(result, records) {
 renv_pak_restore_cache <- function(records, packages, prompt, project) {
 
   library <- renv_libpaths_active()
+  cleanup <- renv_restore_state("cleanup")
 
   caches <- list()
   descriptions <- list()
@@ -790,7 +794,8 @@ renv_pak_restore_cache <- function(records, packages, prompt, project) {
     usable <- map_lgl(
       deps,
       renv_pak_dependency_usable,
-      requirements = requirements
+      requirements = requirements,
+      removing = cleanup$packages
     )
 
     needed <- deps[!usable]
@@ -838,6 +843,9 @@ renv_pak_restore_cache <- function(records, packages, prompt, project) {
     fmt <- "cannot restore: '%s' requires '%s %s %s', but the lockfile records version '%s'"
     stopf(fmt, reqs$RequiredBy[[i]], package, reqs$Require[[i]], reqs$Version[[i]], version)
   }
+
+  for (package in cleanup$packages)
+    renv_restore_remove(library, package, cleanup$current)
 
   restored <- list(cached = names(caches), pak = remaining)
   if (empty(pending))
@@ -887,9 +895,14 @@ renv_pak_installed <- function(result) {
 
 # is 'package' installed, at a version satisfying the 'requirements' (from
 # renv_graph_requirements()) of the package which depends on it?
-renv_pak_dependency_usable <- function(package, requirements) {
+renv_pak_dependency_usable <- function(package, requirements, removing = NULL) {
 
-  path <- renv_package_find(package, lib.loc = renv_libpaths_all())
+  # a package slated for removal may still be available in a later library
+  libpaths <- renv_libpaths_all()
+  if (package %in% removing)
+    libpaths <- libpaths[-1L]
+
+  path <- renv_package_find(package, lib.loc = libpaths)
   if (!nzchar(path))
     return(FALSE)
 
@@ -939,13 +952,13 @@ renv_pak_cache_synchronize <- function(result, records = NULL, project = NULL) {
 
 }
 
-renv_pak_restore_clean <- function(lockfile,
-                                   libpaths,
-                                   library,
-                                   project,
-                                   packages,
-                                   exclude,
-                                   prompt)
+renv_pak_restore_clean_plan <- function(lockfile,
+                                        libpaths,
+                                        library,
+                                        project,
+                                        packages,
+                                        exclude,
+                                        prompt)
 {
   current <- snapshot(
     project  = project,
@@ -986,9 +999,5 @@ renv_pak_restore_clean <- function(lockfile,
     cancel_if(prompt && !proceed())
   }
 
-  enumerate(removes, function(package, action) {
-    renv_restore_remove(library, package, current)
-  })
-
-  invisible(removes)
+  list(packages = names(removes), current = current)
 }
