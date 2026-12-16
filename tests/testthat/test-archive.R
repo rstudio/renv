@@ -285,6 +285,7 @@ test_that("zstd tarballs are detected from their contents", {
   # tar() only writes zstd when R (>= 4.5) was built with zstd support
   status <- catch(tar("pkg.tar.zst", files = "pkg", compression = "zstd", tar = "internal"))
   skip_if(inherits(status, "error"), "R was built without zstd support")
+  expect_true(renv_archive_tar_contains("pkg.tar.zst", "^pkg/DESCRIPTION$"))
 
   # R's internal tar reads zstd whenever gzfile() does
   renv_scope_envvars(TAR = "internal")
@@ -299,3 +300,91 @@ test_that("zstd tarballs are detected from their contents", {
   expect_false(renv_download_check_archive("database.rds"))
 
 })
+
+test_that("tarball entries are found by reading the archive's headers", {
+
+  renv_scope_tempdir()
+
+  # Meta comes after a name split between the name and prefix fields of its
+  # header, and after a file filling several blocks
+  long <- file.path("pkg", strrep("A", 60L), strrep("B", 60L))
+  dir.create(long, recursive = TRUE)
+  writeLines("Package: pkg", "pkg/DESCRIPTION")
+  writeLines(strrep("x", 2000L), "pkg/LICENSE")
+  writeLines("data", file.path(long, "file"))
+  suppressWarnings(tar("source.tar.gz", files = "pkg", compression = "gzip", tar = "internal"))
+  suppressWarnings(tar("source.tar", files = "pkg", compression = "none", tar = "internal"))
+
+  dir.create("pkg/Meta")
+  saveRDS(list(), "pkg/Meta/package.rds")
+  suppressWarnings(tar("binary.tar.gz", files = "pkg", compression = "gzip", tar = "internal"))
+  suppressWarnings(tar("binary.tar", files = "pkg", compression = "none", tar = "internal"))
+
+  pattern <- "^[^/]+/Meta/?$"
+  expect_true(renv_archive_tar_contains("binary.tar.gz", pattern))
+  expect_true(renv_archive_tar_contains("binary.tar", pattern))
+  expect_false(renv_archive_tar_contains("source.tar.gz", pattern))
+
+  # bzip2 and xz are read too; for zstd, see the test of zstd tarballs
+  for (compression in c("bzip2", "xz")) {
+    tarfile <- paste0("binary.tar.", compression)
+    suppressWarnings(tar(tarfile, files = "pkg", compression = compression, tar = "internal"))
+    expect_true(renv_archive_tar_contains(tarfile, pattern))
+  }
+
+  # a compressed file that isn't a tarball can't be read this way
+  con <- gzfile("text.gz", open = "wb")
+  writeLines("oh no", con = con)
+  close(con)
+  expect_null(renv_archive_tar_contains("text.gz", pattern))
+
+  # nor can a tarball with a header that doesn't match its checksum
+  bytes <- readBin("binary.tar", what = "raw", n = file.size("binary.tar"))
+  bytes[[1L]] <- as.raw(bitwXor(as.integer(bytes[[1L]]), 1L))
+  writeBin(bytes, "corrupt.tar")
+  expect_null(renv_archive_tar_contains("corrupt.tar", pattern))
+
+  # or one which ends in the middle of an entry
+  bytes <- readBin("binary.tar", what = "raw", n = file.size("binary.tar"))
+  writeBin(bytes[1:5000], "truncated.tar")
+  expect_null(renv_archive_tar_contains("truncated.tar", pattern))
+
+  # or after its last entry, without the blocks of zeroes that end an archive
+  expect_false(renv_archive_tar_contains("source.tar", pattern))
+  bytes <- readBin("source.tar", what = "raw", n = file.size("source.tar"))
+  end <- 512L * ceiling(max(which(bytes != 0L)) / 512L)
+  writeBin(bytes[1:end], "truncated.tar")
+  expect_null(renv_archive_tar_contains("truncated.tar", pattern))
+
+  # or one with more entries before a match than are read
+  expect_null(renv_archive_tar_contains("binary.tar.gz", pattern, limit = 3L))
+
+})
+
+test_that("package types are read with tar when tarball headers are extended", {
+
+  renv_scope_tempdir()
+
+  # R's tar gives a name too long for both the name and prefix fields of its
+  # header in an entry of its own, before the entry it names
+  long <- file.path("pkg", strrep("A", 120L))
+  dir.create(long, recursive = TRUE)
+  dir.create("pkg/Meta")
+  writeLines("Package: pkg", "pkg/DESCRIPTION")
+  saveRDS(list(), "pkg/Meta/package.rds")
+  suppressWarnings(tar("gnu.tar.gz", files = "pkg", compression = "gzip", tar = "internal"))
+
+  pattern <- "^[^/]+/Meta/?$"
+  expect_null(renv_archive_tar_contains("gnu.tar.gz", pattern))
+  expect_equal(renv_package_type("gnu.tar.gz"), "binary")
+
+  # system tar can write a pax header for each entry
+  skip_on_cran()
+  tar <- Sys.which("tar")
+  skip_if(!nzchar(tar), "tar is not available")
+  status <- system2(tar, c("--format=pax", "-czf", "pax.tar.gz", "pkg"))
+  skip_if(status != 0L, "tar can't write pax archives")
+  expect_equal(renv_package_type("pax.tar.gz"), "binary")
+
+})
+

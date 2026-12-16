@@ -65,6 +65,117 @@ renv_archive_type_sniff <- function(archive) {
 
 }
 
+# report whether one of the first 'limit' entries of a tarball has a name
+# matching 'pattern', by reading its headers in this process. that saves
+# starting tar, which is most of the time tar takes to list a small archive;
+# but reading headers in R is slower than tar past a few hundred entries. so,
+# NULL is returned for an archive with more entries than 'limit', as for one
+# that can't be read this way, for the caller to list it with tar instead
+renv_archive_tar_contains <- function(archive, pattern, limit = 100L) {
+
+  # gzfile() reads tarballs compressed with gzip, bzip2, xz and (when R was
+  # built with it) zstd, and uncompressed ones; see ?connections. without zstd
+  # support, a zstd archive is read as it is, and fails the header checksum
+  con <- gzfile(archive, open = "rb")
+  defer(close(con))
+
+  for (i in seq_len(limit)) {
+
+    # an archive ends with blocks of zeroes; without them, it was cut short
+    header <- readBin(con, what = "raw", n = 512L)
+    if (length(header) == 512L && all(header == 0L))
+      return(FALSE)
+
+    if (length(header) < 512L || !renv_archive_tar_header_valid(header))
+      return(NULL)
+
+    # a GNU long name or a pax header gives the name, size or other details of
+    # the entry after it, in place of what that entry's own header says
+    if (header[[157L]] %in% charToRaw("Lx"))
+      return(NULL)
+
+    # pax global headers and GNU long link names don't name an entry
+    if (!header[[157L]] %in% charToRaw("gK")) {
+      name <- renv_archive_tar_header_name(header)
+      if (grepl(pattern, name, useBytes = TRUE))
+        return(TRUE)
+    }
+
+    # no entry is read after this one, so neither are its contents
+    if (i == limit)
+      break
+
+    size <- renv_archive_tar_header_octal(header[125:136])
+    if (is.null(size))
+      return(NULL)
+
+    # skip the entry's contents, which fill whole blocks
+    remaining <- 512 * ceiling(size / 512)
+    while (remaining > 0) {
+      n <- length(readBin(con, what = "raw", n = min(remaining, 1048576)))
+      if (n == 0L)
+        return(NULL)
+      remaining <- remaining - n
+    }
+
+  }
+
+  NULL
+
+}
+
+renv_archive_tar_header_valid <- function(header) {
+
+  stored <- renv_archive_tar_header_octal(header[149:156])
+  if (is.null(stored))
+    return(FALSE)
+
+  # the checksum sums the header's bytes, counting its own field as spaces;
+  # some old writers summed them as signed bytes
+  bytes <- as.integer(header[-(149:156)])
+  unsigned <- sum(bytes) + 8L * 32L
+  signed <- unsigned - 256L * sum(bytes > 127L)
+  stored %in% c(unsigned, signed)
+
+}
+
+renv_archive_tar_header_name <- function(header) {
+
+  name <- renv_archive_tar_header_string(header[1:100])
+
+  # a POSIX header holds the start of a longer name in its prefix field;
+  # GNU headers use those bytes for other things
+  magic <- c(charToRaw("ustar"), as.raw(0L))
+  if (!identical(header[258:263], magic))
+    return(name)
+
+  prefix <- renv_archive_tar_header_string(header[346:500])
+  if (!nzchar(prefix))
+    return(name)
+
+  paste(prefix, name, sep = "/")
+
+}
+
+# numeric fields hold octal digits, padded with spaces and NULs. GNU tar
+# writes values too large for that in binary, which strtoi() rejects
+renv_archive_tar_header_octal <- function(bytes) {
+
+  digits <- bytes[bytes != as.raw(0x00) & bytes != as.raw(0x20)]
+  value <- strtoi(rawToChar(digits), base = 8L)
+  if (is.na(value))
+    return(NULL)
+
+  value
+
+}
+
+# a string field ends at its first NUL, or fills the field
+renv_archive_tar_header_string <- function(bytes) {
+  end <- match(as.raw(0L), bytes, nomatch = length(bytes) + 1L)
+  rawToChar(bytes[seq_len(end - 1L)])
+}
+
 renv_archive_list <- function(archive) {
   suppressWarnings(renv_archive_list_impl(archive))
 }
