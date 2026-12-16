@@ -2530,10 +2530,17 @@ renv_dependencies_database <- function() {
 # The connection and the call can be in different files, so check for the
 # other packages once the whole project has been scanned.
 renv_dependencies_discover_r_dbplyr <- function(node, envir) {
-  call <- renv_call_expect(node, "dplyr", c("tbl", "copy_to"))
+
+  # The dispatcher has already matched tbl() or copy_to(). Accept bare
+  # calls and calls qualified by dplyr, including dplyr$tbl() with box.
+  head <- node[[1L]]
+  if (is.call(head) && !identical(head[[2L]], quote(dplyr)))
+    return(FALSE)
+
   state <- renv_dependencies_state()
-  if (!is.null(state) && !is.null(call))
+  if (!is.null(state))
     state$dbplyr_call <- TRUE
+
 }
 
 # rules describing packages that are required only indirectly, and so cannot

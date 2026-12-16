@@ -1097,9 +1097,29 @@ test_that("using dplyr on the result of a SQL query does not imply dbplyr", {
 
   deps <- dependencies(quiet = TRUE)
   expect_setequal(deps$Package, c("DBI", "RSQLite", "dplyr"))
+  expect_false("dbplyr" %in% dependencies(dev = TRUE, quiet = TRUE)$Package)
 
   writeLines("other::tbl(rows)", con = "other.R")
   expect_false("dbplyr" %in% dependencies(quiet = TRUE)$Package)
+  expect_false("dbplyr" %in% dependencies(dev = TRUE, quiet = TRUE)$Package)
+
+})
+
+test_that("database calls through a box import of dplyr imply dbplyr", {
+
+  renv_tests_scope()
+  writeLines(c("box::use(dplyr)", "con <- DBI::dbConnect(driver)"), con = "db.R")
+  writeLines("dplyr$tbl(con, 'cars')", con = "read.R")
+  writeLines("dplyr$copy_to(con, cars)", con = "write.R")
+  writeLines("other$tbl(con, 'cars')", con = "other.R")
+
+  for (file in c("read.R", "write.R")) {
+    deps <- dependencies(c("db.R", file), quiet = TRUE)
+    expect_setequal(deps$Package, c("box", "DBI", "dplyr", "dbplyr"))
+  }
+
+  deps <- dependencies(c("db.R", "other.R"), dev = TRUE, quiet = TRUE)
+  expect_false("dbplyr" %in% deps$Package)
 
 })
 
