@@ -2348,6 +2348,24 @@ test_that("pak stays in the lockfile for a collaborator without pak enabled (#26
 
 })
 
+test_that("snapshot previews leave a missing versionless pak record alone", {
+
+  project <- renv_tests_scope("bread")
+  init()
+  renv_scope_options(renv.config.pak.enabled = FALSE)
+  lockfile <- renv_lockfile_load(project)
+  lockfile$Packages$pak <- list(Package = "pak", Source = "Repository", Repository = "CRAN")
+  renv_lockfile_write(lockfile, file = renv_lockfile_path(project))
+
+  expect_false("pak" %in% actions("snapshot")$Package)
+
+  renv_tests_pak_stub()
+  preview <- actions("snapshot")
+  expect_identical(preview$Action[preview$Package == "pak"], "crossgrade")
+  expect_true(is.na(preview[["Lockfile Version"]][preview$Package == "pak"]))
+
+})
+
 test_that("snapshot() keeps the pak recorded in the lockfile it updates (#2625)", {
 
   renv_tests_scope("bread")
