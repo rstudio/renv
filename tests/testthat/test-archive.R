@@ -305,8 +305,9 @@ test_that("tarball entries are found by reading the archive's headers", {
 
   renv_scope_tempdir()
 
-  # Meta comes after a long name and a file filling several blocks
-  long <- file.path("pkg", strrep("A", 120L))
+  # Meta comes after a name split between the name and prefix fields of its
+  # header, and after a file filling several blocks
+  long <- file.path("pkg", strrep("A", 60L), strrep("B", 60L))
   dir.create(long, recursive = TRUE)
   writeLines("Package: pkg", "pkg/DESCRIPTION")
   writeLines(strrep("x", 2000L), "pkg/LICENSE")
@@ -360,54 +361,30 @@ test_that("tarball entries are found by reading the archive's headers", {
 
 })
 
-test_that("tarball entries are found in pax archives made by system tar", {
+test_that("package types are read with tar when tarball headers are extended", {
 
+  renv_scope_tempdir()
+
+  # R's tar gives a name too long for both the name and prefix fields of its
+  # header in an entry of its own, before the entry it names
+  long <- file.path("pkg", strrep("A", 120L))
+  dir.create(long, recursive = TRUE)
+  dir.create("pkg/Meta")
+  writeLines("Package: pkg", "pkg/DESCRIPTION")
+  saveRDS(list(), "pkg/Meta/package.rds")
+  suppressWarnings(tar("gnu.tar.gz", files = "pkg", compression = "gzip", tar = "internal"))
+
+  pattern <- "^[^/]+/Meta/?$"
+  expect_null(renv_archive_tar_contains("gnu.tar.gz", pattern))
+  expect_equal(renv_package_type("gnu.tar.gz"), "binary")
+
+  # system tar can write a pax header for each entry
   skip_on_cran()
   tar <- Sys.which("tar")
   skip_if(!nzchar(tar), "tar is not available")
-
-  renv_scope_tempdir()
-
-  long <- file.path("pkg", strrep("A", 120L))
-  dir.create(long, recursive = TRUE)
-  writeLines("data", file.path(long, "file"))
-  writeLines("Package: pkg", "pkg/DESCRIPTION")
-
-  status <- system2(tar, c("--format=pax", "-czf", "source.tar.gz", "pkg"))
+  status <- system2(tar, c("--format=pax", "-czf", "pax.tar.gz", "pkg"))
   skip_if(status != 0L, "tar can't write pax archives")
-
-  dir.create("pkg/Meta")
-  saveRDS(list(), "pkg/Meta/package.rds")
-  system2(tar, c("--format=pax", "-czf", "binary.tar.gz", "pkg"))
-
-  pattern <- "^[^/]+/Meta/?$"
-  expect_true(renv_archive_tar_contains("binary.tar.gz", pattern))
-  expect_false(renv_archive_tar_contains("source.tar.gz", pattern))
+  expect_equal(renv_package_type("pax.tar.gz"), "binary")
 
 })
 
-test_that("tarball entries are found by names too long for their headers", {
-
-  # the paths below are longer than Windows allows
-  skip_on_windows()
-  renv_scope_tempdir()
-
-  # too long for a ustar header's prefix field, so each path is given by an
-  # entry of its own, before the entry it names
-  package <- strrep("a", 156L)
-  dir.create(file.path(package, "Meta"), recursive = TRUE)
-  writeLines("Package: pkg", file.path(package, "DESCRIPTION"))
-  saveRDS(list(), file.path(package, "Meta/package.rds"))
-
-  pattern <- "^[^/]+/Meta/?$"
-  suppressWarnings(tar("gnu.tar.gz", files = package, compression = "gzip", tar = "internal"))
-  expect_true(renv_archive_tar_contains("gnu.tar.gz", pattern))
-  expect_equal(renv_package_type("gnu.tar.gz"), "binary")
-
-  tar <- Sys.which("tar")
-  skip_if(!nzchar(tar), "tar is not available")
-  status <- system2(tar, c("--format=pax", "-czf", "pax.tar.gz", package))
-  skip_if(status != 0L, "tar can't write pax archives")
-  expect_true(renv_archive_tar_contains("pax.tar.gz", pattern))
-
-})
