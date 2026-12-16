@@ -76,6 +76,20 @@ test_that("restore retries blocked dependents at their locked versions after a b
   lockfile <- renv_lockfile_init(project)
   lockfile$Packages <- list(bread = record("bread"), toast = record("toast"))
 
+  # force the replacement through sequential retrieval too. the failed
+  # retrieval of the locked version must not suppress this new attempt
+  urls <- renv_graph_urls
+  renv_scope_binding(
+    envir = asNamespace("renv"),
+    symbol = "renv_graph_urls",
+    replacement = function(descriptions) {
+      plan <- urls(descriptions)
+      if (identical(descriptions$bread$Version, "1.0.0"))
+        plan$bread <- NULL
+      plan
+    }
+  )
+
   # only bread needs a newer version. neither the parallel downloader nor
   # its sequential fallback should publish the unreadable archive
   restore(lockfile = lockfile, prompt = FALSE, retry = TRUE)

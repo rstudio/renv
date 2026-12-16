@@ -2182,6 +2182,15 @@ renv_graph_install <- function(descriptions) {
         restore$records[[pkg]] <- resolved
     }
 
+    # a restore retry may resolve a different version. share the recursion
+    # guard and retrieved records only within this pass, so an earlier
+    # attempt cannot suppress a new retrieval or supply its install record
+    if (length(fallbacks)) {
+      renv_scope_binding(restore, "retrieved", new.env(parent = emptyenv()))
+      renv_scope_binding(restore, "install", mapping())
+      renv_scope_binding(restore, "requirements", new.env(parent = emptyenv()))
+    }
+
     # sequential fallback for unsupported sources or failed parallel downloads;
     # remember why each retrieval failed, so the reason can be reported
     # https://github.com/rstudio/renv/issues/2340
@@ -2202,7 +2211,7 @@ renv_graph_install <- function(descriptions) {
         next
       }
 
-      rec <- renv_restore_state()$install$data()[[pkg]]
+      rec <- restore$install$get(pkg)
       if (is.null(rec))
         next
 
