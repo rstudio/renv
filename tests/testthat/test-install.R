@@ -999,6 +999,12 @@ test_that("binary load failures identify missing system libraries", {
     fixed = TRUE
   )
 
+  # A missing package-local file isn't a missing system library.
+  output <- "  /lib/example/libs/example.so: cannot open shared object file: No such file or directory"
+  error <- catch(test_load("example", spec))
+  expect_match(conditionMessage(error), output, fixed = TRUE)
+  expect_false(grepl("Install the system library", conditionMessage(error), fixed = TRUE))
+
   output <- "there is no package called 'example'"
   error <- catch(test_load("example", spec))
   expect_identical(conditionMessage(error), paste(

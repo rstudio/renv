@@ -863,7 +863,7 @@ renv_install_test_impl <- function(package, spec) {
     return(invisible(TRUE))
 
   pattern <- paste0(
-    "^\\s*([^[:space:]:]+\\.so(?:\\.[0-9]+)*): ",
+    "^\\s*([^[:space:]:/]+\\.so(?:\\.[0-9]+)*): ",
     "cannot open shared object file: No such file or directory\\s*$"
   )
   missing <- grep(pattern, output, perl = TRUE, value = TRUE)
