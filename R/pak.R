@@ -684,7 +684,7 @@ renv_pak_restore <- function(lockfile,
     renv_pak_scope_library(renv_libpaths_active())
     result <- local({
       if (!is.null(staging))
-        renv_scope_libpaths(c(staging, renv_libpaths_all()))
+        renv_pak_scope_staging(staging)
       pak$pkg_install(pkg = remotes, ask = prompt)
     })
   }
@@ -705,8 +705,36 @@ renv_pak_restore <- function(lockfile,
 
 }
 
-# Move the staged packages into the library. Keep the original packages
-# until the last move succeeds, so a failed move can be rolled back.
+# .libPaths() can expand wildcards in the configured staging root.
+renv_pak_scope_staging <- function(staging, scope = parent.frame()) {
+  renv_scope_libpaths(c(staging, renv_libpaths_all()), scope = scope)
+  if (!renv_path_same(renv_libpaths_active(), staging))
+    stopf("could not activate staging library %s", renv_path_pretty(staging))
+}
+
+# unlink() on older R expands wildcards in the parent directory.
+renv_pak_discard <- function(path) {
+  renv_scope_wd(dirname(path))
+  unlink(basename(path), recursive = TRUE)
+}
+
+# On Unix file.info() follows links. Compare the link's own inode at the
+# same private path before publication and after moving it back on failure.
+renv_pak_entry_identity <- function(path) {
+  if (renv_platform_unix() && nzchar(Sys.readlink(path))) {
+    args <- c("-di", renv_shell_path(path))
+    info <- catchall(system2("ls", args, stdout = TRUE, stderr = FALSE))
+    if (is.character(info) && length(info) == 1L && is.null(attr(info, "status")))
+      return(info)
+    return(NULL)
+  }
+
+  desc <- file.path(path, "DESCRIPTION")
+  list(renv_file_info(desc)[c("ctime", "mtime", "size")], tools::md5sum(desc))
+}
+
+# Prepare all entries on the destination filesystem before touching the
+# live packages. Publication and rollback can then use checked renames.
 renv_pak_restore_publish <- function(packages, staging, library) {
 
   sources <- file.path(staging, packages)
@@ -714,33 +742,63 @@ renv_pak_restore_publish <- function(packages, staging, library) {
   if (!all(available))
     stopf("missing staged package '%s' during pak restore", packages[!available][[1L]])
 
+  private <- tempfile(".renv-publish-", tmpdir = library)
+  ensure_directory(private)
+  keep <- FALSE
+  defer(if (!keep) renv_pak_discard(private))
+
+  for (source in sources) {
+    path <- file.path(private, basename(source))
+    if (renv_file_rename(source, path))
+      next
+    if (renv_file_type(source) == "symlink")
+      renv_file_link(renv_path_normalize(source), path)
+    else
+      renv_file_copy(source, path)
+  }
+
   scope <- environment()
   committed <- FALSE
-  publish <- function(source) {
-    target <- file.path(library, basename(source))
-    backup <- renv_file_backup(target)
-    moved <- FALSE
-    defer({
-      # leave an intervening installation and the original backup in place
-      if (!committed && moved && renv_file_exists(target)) {
-        if (identical(installed, tools::md5sum(description)))
-          renv_file_move(target, source)
-      }
-      if (committed || !renv_file_exists(target))
-        backup()
-      else
-        warningf("could not restore %s after failed move", renv_path_pretty(target))
-    }, scope = scope)
+  publish <- function(package) {
 
-    renv_file_move(source, target)
-    description <- file.path(target, "DESCRIPTION")
-    installed <- tools::md5sum(description)
+    path <- file.path(private, package)
+    backup <- file.path(private, paste0(".old-", package))
+    target <- file.path(library, package)
+    original <- renv_file_exists(target)
+    identity <- renv_pak_entry_identity(path)
+    moved <- FALSE
+
+    rollback <- function() {
+      if (moved && renv_file_exists(target)) {
+        if (!renv_file_rename(target, path))
+          return(FALSE)
+        if (is.null(identity) || !identical(identity, renv_pak_entry_identity(path))) {
+          if (!renv_file_exists(target))
+            renv_file_rename(path, target)
+          return(FALSE)
+        }
+      }
+      !original || (!renv_file_exists(target) && renv_file_rename(backup, target))
+    }
+
+    if (original && !renv_file_rename(target, backup))
+      stopf("could not back up %s", renv_path_pretty(target))
+    defer({
+      if (!committed && !isTRUE(catchall(rollback()))) {
+        keep <<- TRUE
+        fmt <- "could not roll back '%s', recovery files retained in %s"
+        warningf(fmt, package, renv_path_pretty(private))
+      }
+    }, scope = scope)
+    if (!renv_file_rename(path, target))
+      stopf("could not install %s", renv_path_pretty(target))
     moved <- TRUE
+
   }
 
   suspendInterrupts({
-    for (source in sources)
-      publish(source)
+    for (package in packages)
+      publish(package)
     committed <- TRUE
   })
 
@@ -885,12 +943,8 @@ renv_pak_restore_cache <- function(records, packages, prompt, project) {
   # to remove a package another session may have replaced in the meantime
   if (config$install.transactional()) {
     staging <- renv_install_staged_library_path()
-    # unlink() on older R expands wildcards in the library path
-    defer(local({
-      renv_scope_wd(dirname(staging))
-      unlink(basename(staging), recursive = TRUE)
-    }), scope = parent.frame())
-    renv_scope_libpaths(c(staging, renv_libpaths_all()))
+    defer(renv_pak_discard(staging), scope = parent.frame())
+    renv_pak_scope_staging(staging)
     restored$staging <- staging
     restored$pending <- pending
   }

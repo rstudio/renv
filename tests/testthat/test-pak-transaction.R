@@ -128,22 +128,105 @@ test_that("transactional restore rolls back cache changes on pak errors (#2659)"
 
   # A failed second publication must also restore the first package.
   local({
-    move <- renv_file_move
-    local_mocked_bindings(renv_file_move = function(source, target, ...) {
-      if (dirname(dirname(source)) == staging && basename(target) == "biscuit")
-        stop("mock publication failure")
-      move(source, target, ...)
+    rename <- renv_file_rename
+    local_mocked_bindings(renv_file_rename = function(source, target) {
+      if (target == file.path(library, "biscuit") && basename(source) == "biscuit") {
+        expect_equal(version(library), "2.0.0")
+        return(FALSE)
+      }
+      rename(source, target)
     })
     expect_error(
       quietly(restore(lockfile = lockfile, library = library,
                       transactional = TRUE, packages = names(cached), prompt = FALSE)),
-      "mock publication failure"
+      "could not install .*biscuit"
     )
   })
   expect_equal(version(library), "1.0.0")
   expect_equal(version(library, "biscuit"), "0.5.0")
   expect_setequal(packages(library), c("bread", "biscuit"))
   expect_length(packages(staging), 0L)
+
+  # A failed cross-volume copy must precede any live changes.
+  local({
+    rename <- renv_file_rename
+    copy <- renv_file_copy_dir_impl
+    local_mocked_bindings(
+      renv_file_rename = function(source, target) {
+        if (dirname(dirname(source)) == staging)
+          return(FALSE)
+        rename(source, target)
+      },
+      renv_file_copy_dir_impl = function(source, target) {
+        if (dirname(dirname(source)) == staging)
+          stop("mock cross-volume failure")
+        copy(source, target)
+      }
+    )
+    expect_error(
+      quietly(restore(lockfile = lockfile, library = library,
+                      transactional = TRUE, packages = names(cached), prompt = FALSE)),
+      "mock cross-volume failure"
+    )
+    expect_equal(version(library), "1.0.0")
+    expect_equal(version(library, "biscuit"), "0.5.0")
+    expect_setequal(packages(library), c("bread", "biscuit"))
+  })
+
+  if (renv_platform_unix()) local({
+    root <- renv_scope_tempfile("renv-staging-")
+    renv_scope_envvars(RENV_PATHS_LIBRARY_STAGING = file.path(root, "stage[1]"))
+    sibling <- file.path(root, "stage1", "1")
+    write_package(sibling, "bread", "3.0.0")
+    expect_error(
+      quietly(restore(lockfile = lockfile, library = library,
+                      transactional = TRUE, prompt = FALSE)),
+      "could not activate staging library|mock pak failure"
+    )
+    expect_equal(version(sibling), "3.0.0")
+    expect_setequal(packages(sibling), "bread")
+  })
+
+  # A successful commit must respect a concurrent removal.
+  local({
+    rename <- renv_file_rename
+    local_mocked_bindings(renv_file_rename = function(source, target) {
+      if (target == file.path(library, "biscuit") && basename(source) == "biscuit")
+        unlink(file.path(library, "bread"), recursive = TRUE)
+      rename(source, target)
+    })
+    quietly(restore(lockfile = lockfile, library = library,
+                    transactional = TRUE, packages = names(cached), prompt = FALSE))
+    expect_setequal(packages(library), "biscuit")
+  })
+
+  # A different link to the same cache entry still belongs to another session.
+  if (renv_platform_unix()) local({
+    renv_scope_options(renv.config.cache.symlinks = TRUE, renv.cache.linkable = TRUE)
+    library <- create_library()
+    rename <- renv_file_rename
+    local_mocked_bindings(renv_file_rename = function(source, target) {
+      if (target == file.path(library, "biscuit")) {
+        replacement <- file.path(library, "replacement")
+        expect_true(file.symlink(cached$bread, replacement))
+        expect_true(file.rename(replacement, file.path(library, "bread")))
+        return(FALSE)
+      }
+      rename(source, target)
+    })
+    expect_warning(
+      expect_error(
+        restore(lockfile = lockfile, library = library,
+                transactional = TRUE, packages = names(cached), prompt = FALSE),
+        "could not install .*biscuit"
+      ),
+      "could not roll back 'bread'.*recovery files"
+    )
+    expect_equal(Sys.readlink(file.path(library, "bread")), cached$bread)
+    recovery <- grep("^[.]renv-publish-", packages(library), value = TRUE)
+    expect_length(recovery, 1L)
+    expect_equal(version(file.path(library, recovery), ".old-bread"), "1.0.0")
+  })
 
   # A concurrent installation must survive even if the cache copy fails.
   library <- create_library()
