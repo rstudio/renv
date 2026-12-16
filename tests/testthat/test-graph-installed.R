@@ -319,20 +319,30 @@ test_that("a compatible upgrade survives a change in its own Suggests", {
   expect_false("garnish" %in% names(graph))
   expect_equal(reads, 1L)
 
-  # Spice 2 either has an impossible requirement of its own, or brings
-  # back garnish while an unrelated requirement can't be met.
-  for (independent in c(FALSE, TRUE)) {
-    extra <- if (independent) "Suggests: garnish" else "Imports: herb (>= 2.0.0)"
+  # Reconsidering spice 2 introduces a conflict or a missing dependency.
+  # Pepper can still return to the requested version independently.
+  writeLines("Remotes: missing=owner/missing", "DESCRIPTION")
+  resolve <- renv_remotes_resolve
+  local_mocked_bindings(renv_remotes_resolve = function(spec, ...) {
+    if (identical(spec, "missing=owner/missing")) stop("unavailable remote")
+    resolve(spec, ...)
+  })
+  records$pepper <- renv_remotes_resolve("pepper@1.0.0")
+  extras <- c("Suggests: garnish", "Imports: herb (>= 2.0.0)", "Imports: missing")
+  for (extra in extras) {
     renv_tests_scope_repos_custom(list(
       "Package: spice\nVersion: 1.0.0\nSuggests: garnish",
       paste0("Package: spice\nVersion: 2.0.0\n", extra),
-      "Package: garnish\nVersion: 1.0.0\nImports: spice (>= 3.0.0)",
+      "Package: garnish\nVersion: 1.0.0\nImports: spice (>= 3.0.0), pepper (>= 2.0.0)",
+      "Package: pepper\nVersion: 1.0.0",
+      "Package: pepper\nVersion: 2.0.0",
       "Package: herb\nVersion: 1.0.0",
       "Package: side\nVersion: 1.0.0\nImports: herb (>= 2.0.0)"
     ))
-    roots <- c("spice", "dish", if (independent) "side")
+    roots <- c("spice", "dish", "pepper", if (extra == "Suggests: garnish") "side")
     graph <- renv_graph_init(roots, records, project)
     expect_equal(graph$spice$Version, "3.0.0")
+    expect_equal(graph$pepper$Version, "1.0.0")
     expect_false("garnish" %in% names(graph))
   }
 
@@ -422,6 +432,17 @@ test_that("a failed lazy project remote is reported only if still needed", {
   graph <- renv_graph_init("dish", project = project)
   expect_setequal(names(graph), c("dish", "sauce"))
   expect_error(renv_graph_init("herb", project = project), "unavailable herb")
+
+  herb <- file.path(renv_libpaths_active(), "herb")
+  ensure_directory(herb)
+  writeLines(c("Package: herb", "Version: 1.0.0"), file.path(herb, "DESCRIPTION"))
+  renv_tests_scope_repos_custom(list(
+    "Package: dish\nVersion: 1.0.0\nImports: sauce",
+    "Package: pie\nVersion: 1.0.0\nImports: herb (>= 2.0.0)"
+  ))
+  graph <- renv_graph_init("dish", project = project)
+  expect_equal(graph$herb$Version, "1.0.0")
+  expect_error(renv_graph_init("pie", project = project), "unavailable herb")
 
 })
 
@@ -570,5 +591,44 @@ test_that("restore follows the compatible installed copy of an excluded package"
     expect_true(renv_package_installed("herb"))
     remove("dish")
   }
+
+})
+
+test_that("a successful remote lookup replaces an earlier failure", {
+
+  project <- renv_tests_scope()
+  renv_tests_scope_repos_custom(list(
+    "Package: dish\nVersion: 1.0.0\nImports: herb",
+    "Package: pie\nVersion: 1.0.0\nImports: herb",
+    "Package: herb\nVersion: 1.0.0\nImports: spice",
+    "Package: spice\nVersion: 1.0.0"
+  ))
+  writeLines("Remotes: herb=owner/herb", "DESCRIPTION")
+  resolve <- renv_remotes_resolve
+  first <- TRUE
+  local_mocked_bindings(renv_remotes_resolve = function(spec, ...) {
+    if (!identical(spec, "herb=owner/herb"))
+      return(resolve(spec, ...))
+    if (first) {
+      first <<- FALSE
+      stop("unavailable herb")
+    }
+    resolve("herb")
+  })
+  graph <- renv_graph_init(c("dish", "pie"), project = project)
+  expect_setequal(names(graph), c("dish", "pie", "herb", "spice"))
+
+})
+
+test_that("loading a retained dependency does not need its build dependencies", {
+
+  dish <- list(Imports = "sauce", LinkingTo = "pepper")
+  sauce <- list(Imports = "herb", LinkingTo = "dish")
+  graph <- renv_graph_adjacency(
+    list(dish = dish, herb = list(), pepper = list()),
+    external = list(sauce = sauce)
+  )
+  expect_equal(graph$indegree[["dish"]], 2L)
+  expect_equal(graph$indegree[["herb"]], 0L)
 
 })

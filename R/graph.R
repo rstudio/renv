@@ -129,14 +129,18 @@ renv_graph_init <- function(remotes,
     candidates <- union(ls(envir = requirements), ls(envir = sources))
     candidates <- union(candidates, names(choices))
     needed <- list()
+    # An unversioned import can fail too, even if it has no constraints
+    # or replacement candidates of its own.
+    failed <- names(Filter(function(desc) {
+      !is.null(attr(desc, "record_error", exact = TRUE)) ||
+        isTRUE(attr(desc, "resolution_failed", exact = TRUE))
+    }, descriptions))
     required <- character()
     for (package in intersect(candidates, names(descriptions))) {
 
       desc <- descriptions[[package]]
-      if (!is.null(attr(desc, "record_error", exact = TRUE))) {
-        required <- c(required, package)
+      if (!is.null(attr(desc, "record_error", exact = TRUE)))
         next
-      }
       record <- attr(desc, "record")
       choice <- choices[[package]]
       if (!identical(record, choice$record))
@@ -177,6 +181,10 @@ renv_graph_init <- function(remotes,
         next
 
       replacement <- renv_graph_replacement(candidate, base, reqs, metadata)
+      if (inherits(replacement, "error")) {
+        attr(descriptions[[package]], "record_error") <- replacement
+        next
+      }
       if (!is.null(replacement))
         needed[[package]] <- list(original = original, base = base, record = replacement)
 
@@ -187,31 +195,43 @@ renv_graph_init <- function(remotes,
     # while we are still resolving the new version's imports.
     changes <- union(names(choices), names(needed))
     changes <- Filter(function(pkg) !identical(choices[[pkg]], needed[[pkg]]), changes)
+    seen <- c(seen, list(choices))
     urgent <- intersect(changes, required)
     if (length(urgent)) {
-      for (pkg in setdiff(changes, urgent))
-        needed[[pkg]] <- choices[[pkg]]
-    } else if (length(required) <= conflicts) {
-      # A preferred version may introduce an unsatisfiable requirement,
-      # or bring back the one that ruled it out. Keep it only if the
-      # resulting graph does at least as well as the previous one.
-      best <- descriptions
-      conflicts <- length(required)
+      choices <- renv_graph_try(choices, needed, urgent, seen)
+      if (!is.null(choices))
+        next
+    } else {
+      # A preference can bring back the very requirement that ruled it
+      # out. Keep the last viable graph and try other changes separately.
+      count <- length(union(required, failed))
+      if (count <= conflicts) {
+        best <- list(
+          descriptions = descriptions,
+          requirements = requirements,
+          choices      = choices,
+          needed       = needed,
+          changes      = changes
+        )
+        conflicts <- count
+      }
     }
 
-    if (length(needed))
-      needed <- needed[sort(names(needed))]
-    if (!length(changes) || any(map_lgl(seen, identical, needed)))
+    if (is.null(best))
       break
 
-    seen <- c(seen, list(choices))
-    choices <- needed
+    choices <- NULL
+    for (package in best$changes) {
+      choices <- renv_graph_try(best$choices, best$needed, package, seen)
+      if (!is.null(choices))
+        break
+    }
+    if (is.null(choices)) {
+      descriptions <- best$descriptions
+      requirements <- best$requirements
+      break
+    }
 
-  }
-
-  if (!is.null(best) && !identical(descriptions, best)) {
-    descriptions <- best
-    requirements <- renv_graph_requirements(descriptions, project = project)
   }
 
   # A lazy record on a discarded path needn't be available. Propagate
@@ -229,9 +249,30 @@ renv_graph_init <- function(remotes,
 
 }
 
+# Return NULL if this combination has already been tried.
+renv_graph_try <- function(choices, needed, packages, seen) {
+
+  for (package in packages)
+    choices[[package]] <- needed[[package]]
+
+  if (length(choices))
+    choices <- choices[sort(names(choices))]
+
+  if (!any(map_lgl(seen, identical, choices)))
+    choices
+
+}
+
 # First try the source the caller asked for. In particular, a named
 # repository can offer a suitable version older than the global latest.
 renv_graph_replacement <- function(record, base, requirements, metadata) {
+
+  deferred <- attr(record, "deferred", exact = TRUE)
+  if (!is.null(deferred)) {
+    record <- renv_graph_project_record(record$Package, deferred, metadata)
+    if (inherits(record, "error"))
+      return(record)
+  }
 
   source <- renv_record_source(record, normalize = TRUE)
   if (!source %in% c("repository", "bioconductor"))
@@ -276,6 +317,11 @@ renv_graph_lookup <- function(record, metadata) {
 
 }
 
+renv_graph_project_record <- function(package, resolve, metadata) {
+  key <- paste0("project:", package)
+  catch(metadata[[key]] <- metadata[[key]] %||% resolve())
+}
+
 renv_graph_resolve <- function(remote,
                                envir,
                                sources,
@@ -314,14 +360,22 @@ renv_graph_resolve <- function(remote,
   if (is.function(record) && reuse && !renv_graph_pinned_record(remote, records, pinned))
     record <- NULL
 
+  # A project remote is a fallback. If this copy is usable, defer
+  # looking up the remote until a version constraint requires it.
+  desc <- NULL
+  if (is.function(record) && reuse) {
+    desc <- renv_graph_installed(remote, NULL)
+    if (!is.null(desc))
+      record <- structure(list(Package = remote, Source = "Repository"), deferred = record)
+  }
+
   # A spec can require a network lookup. Resolve it once per graph, but
   # register it as a source only while its declaring package is reachable.
   if (is.null(record) && is.character(remote)) {
     key <- paste0("spec:", remote)
     record <- metadata[[key]] <- metadata[[key]] %||% renv_remotes_resolve(remote)
   } else if (is.function(record)) {
-    key <- paste0("project:", remote)
-    record <- catch(metadata[[key]] <- metadata[[key]] %||% record())
+    record <- renv_graph_project_record(remote, record, metadata)
     if (inherits(record, "error")) {
       if (!reuse)
         stop(record)
@@ -361,7 +415,8 @@ renv_graph_resolve <- function(remote,
 
   # Breadth-first traversal gives explicit requests priority over implicit
   # lookups. A package is resolved at most once per pass, even in a cycle.
-  if (exists(package, envir = envir, inherits = FALSE))
+  if (exists(package, envir = envir, inherits = FALSE) &&
+      is.null(attr(envir[[package]], "record_error", exact = TRUE)))
     return(character())
 
   # Only replace the record that prompted the choice. Its source can
@@ -374,8 +429,9 @@ renv_graph_resolve <- function(remote,
 
   # A compatible installed package is kept even when a dependency
   # supplies a different source. Start with its actual imports (#2658).
-  desc <- NULL
-  if (reuse)
+  if (!reuse)
+    desc <- NULL
+  else if (is.null(desc))
     desc <- renv_graph_installed(package, record)
 
   if (is.null(desc))
@@ -1249,7 +1305,10 @@ renv_graph_deps_expand <- function(deps, external) {
     if (package %in% seen)
       next
     seen <- c(seen, package)
-    more <- renv_graph_deps(external[[package]])
+    # Loading an already built package needs no headers.
+    desc <- external[[package]]
+    desc$LinkingTo <- NULL
+    more <- renv_graph_deps(desc)
     deps <- union(deps, more)
     queue <- c(queue, setdiff(intersect(more, names(external)), seen))
   }
