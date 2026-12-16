@@ -108,6 +108,10 @@
 
 ### Installing and restoring packages
 
+- On Linux, a binary package load failure now suggests installing the
+  system library that provides the missing shared object.
+  ([\#1834](https://github.com/rstudio/renv/issues/1834))
+
 - The error from
   [`renv::install()`](https://rstudio.github.io/renv/dev/reference/install.md)
   now says why each package could not be installed; for example, the
