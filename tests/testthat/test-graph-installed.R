@@ -279,3 +279,33 @@ test_that("a dependency's remote is followed only if its version is needed", {
   expect_true("cumin" %in% names(graph))
 
 })
+
+test_that("a compatible upgrade survives a change in its own Suggests", {
+
+  project <- renv_tests_scope()
+  repo <- renv_tests_scope_repos_custom(list("Package: spice\nVersion: 3.0.0"))
+  renv_scope_envvars(RENV_PATHS_CELLAR = file.path(repo, "src/contrib"))
+  renv_tests_scope_repos_custom(list(
+    "Package: spice\nVersion: 1.0.0\nSuggests: garnish",
+    "Package: spice\nVersion: 2.0.0\nSuggests: garnish",
+    "Package: garnish\nVersion: 1.0.0\nImports: spice (>= 3.0.0)"
+  ))
+
+  # With spice 3 the stronger constraint from garnish disappears, but
+  # returning to spice 2 would bring that same constraint back.
+  renv_scope_binding(the, "install_dependency_fields", "Suggests")
+  reads <- 0L
+  local_mocked_bindings(renv_graph_description_github = function(record) {
+    reads <<- reads + 1L
+    list(Package = "dish", Version = "1.0.0", Imports = "spice (>= 2.0.0)")
+  })
+  records <- list(
+    spice = renv_remotes_resolve("spice@1.0.0"),
+    dish  = list(Package = "dish", Source = "GitHub", RemoteSha = "abc123")
+  )
+  graph <- renv_graph_init(c("spice", "dish"), records, project)
+  expect_equal(graph$spice$Version, "3.0.0")
+  expect_false("garnish" %in% names(graph))
+  expect_equal(reads, 1L)
+
+})

@@ -49,6 +49,7 @@ renv_graph_init <- function(remotes,
   # Start each pass at the original requests, carrying over only the
   # replacements that are still needed. Usually one pass suffices.
   state <- renv_restore_state()
+  metadata <- new.env(parent = emptyenv())
   choices <- list()
   seen <- list()
   repeat {
@@ -66,6 +67,7 @@ renv_graph_init <- function(remotes,
         sources  = sources,
         records  = records,
         fields   = fields,
+        metadata = metadata,
         reuse    = !is.null(state) && !remote %in% state$packages,
         choices  = choices,
         pinned   = fixed,
@@ -99,6 +101,7 @@ renv_graph_init <- function(remotes,
         records  = records,
         pinned   = fixed,
         reuse    = TRUE,
+        metadata = metadata,
         choices  = choices,
         excluded = excluded
       )
@@ -148,6 +151,14 @@ renv_graph_init <- function(remotes,
       reqs <- renv_graph_requirements_active(requirements[[package]], desc)
       if (is.null(version) || renv_graph_compatible(version, reqs))
         next
+
+      # Keep a compatible upgrade while the original is still unsuitable.
+      # Reverting to a lesser upgrade could bring back the very requirement
+      # that made us choose this version.
+      if (!is.null(choice$base) && !is.null(desc$Version) && renv_graph_compatible(desc$Version, reqs)) {
+        needed[[package]] <- choice
+        next
+      }
 
       # When the installed version is too old, try the requested source.
       # Only repository requests can move to another version. Honor the
@@ -201,6 +212,7 @@ renv_graph_resolve <- function(remote,
                                override = FALSE,
                                reuse = FALSE,
                                choices = NULL,
+                               metadata = NULL,
                                pinned = character(),
                                excluded = NULL)
 {
@@ -280,8 +292,18 @@ renv_graph_resolve <- function(remote,
   if (reuse && !renv_graph_pinned_record(package, records, pinned))
     desc <- renv_graph_installed(package, record)
 
-  if (is.null(desc))
-    desc <- catch(renv_graph_description(record, cache = TRUE))
+  # Rebuild the edges each pass, but don't fetch an unchanged remote's
+  # DESCRIPTION again. Only successful lookups are reusable.
+  if (is.null(desc)) {
+    cached <- metadata[[package]]
+    if (identical(record, cached$record)) {
+      desc <- cached$description
+    } else {
+      desc <- catch(renv_graph_description(record, cache = TRUE))
+      if (!inherits(desc, "error"))
+        metadata[[package]] <- list(record = record, description = desc)
+    }
+  }
 
   if (inherits(desc, "error")) {
     desc <- structure(list(),
