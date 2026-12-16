@@ -730,8 +730,8 @@ renv_pak_discard <- function(path) {
   unlink(basename(path), recursive = TRUE)
 }
 
-# On Unix file.info() follows links. Compare the link's own inode.
-renv_pak_link_inode <- function(path) {
+# file.info() follows links. Compare the entry's own inode on Unix.
+renv_pak_inode <- function(path) {
   args <- c("-di", renv_shell_path(path))
   info <- catchall(system2("ls", args, stdout = TRUE, stderr = FALSE))
   if (is.character(info) && length(info) == 1L && is.null(attr(info, "status")))
@@ -752,8 +752,26 @@ renv_pak_restore_entry <- function(source, target) {
   if (renv_file_exists(target))
     return(FALSE)
   if (renv_platform_unix() && nzchar(Sys.readlink(source)))
-    return(renv_pak_restore_link(source, target))
+    return(basename(source) == basename(target) && renv_pak_restore_link(source, target))
   renv_file_rename(source, target)
+}
+
+# Linux can deny a physical link to another user's symlink. If such a
+# link raced with rollback, recreate it without replacing any newer entry.
+renv_pak_restore_recover <- function(source, target) {
+  if (renv_pak_restore_entry(source, target))
+    return(TRUE)
+  if (!renv_platform_unix())
+    return(FALSE)
+  link <- Sys.readlink(source)
+  if (is.na(link) || !nzchar(link))
+    return(FALSE)
+  args <- if (basename(link) == basename(target))
+    c("-s", "--", shQuote(link), renv_shell_path(dirname(target)))
+  else
+    c("-sT", "--", shQuote(link), renv_shell_path(target))
+  status <- catchall(system2("ln", args, stdout = FALSE, stderr = FALSE))
+  identical(status, 0L)
 }
 
 # Prepare all entries on the destination filesystem before touching the
@@ -772,19 +790,33 @@ renv_pak_restore_publish <- function(packages, staging, library, links) {
   ensure_directory(file.path(private, ".old"))
   ensure_directory(file.path(private, ".undo"))
 
+  # Moving a read-only directory across parents can require writing
+  # its ".." entry. Prepare that copy alongside its final destination.
+  prepared <- file.path(private, packages)
+  names(prepared) <- packages
+  if (renv_platform_unix()) {
+    readonly <- renv_file_type(sources) == "directory" & file.access(sources, 2L) != 0L
+    prepared[readonly] <- paste(private, packages[readonly], sep = "-")
+    defer({
+      if (!keep)
+        for (path in prepared[readonly])
+          renv_pak_discard(path)
+    })
+  }
+
   # Windows cannot identify a junction independently of its target.
   # Use a private copy until commit, then link it to the cache.
   copies <- if (renv_platform_windows()) names(links)
   marker <- basename(tempfile(".renv-owner-"))
   for (source in sources) {
     package <- basename(source)
-    path <- file.path(private, package)
+    path <- prepared[[package]]
     cache <- links[[package]]
     if (package %in% copies) {
       source <- cache
     } else if (renv_file_rename(source, path)) {
       next
-    } else if (!is.null(cache)) {
+    } else if (!is.null(cache) && basename(path) == package) {
       renv_file_link(renv_path_normalize(cache, mustWork = TRUE), path)
       next
     }
@@ -800,7 +832,7 @@ renv_pak_restore_publish <- function(packages, staging, library, links) {
   # Check availability of physical links before moving any originals,
   # including a link that may have to be restored during rollback.
   if (renv_platform_unix()) {
-    paths <- c(file.path(private, packages), file.path(library, packages))
+    paths <- c(prepared, file.path(library, packages))
     symlinks <- paths[renv_file_type(paths) == "symlink"]
     for (link in symlinks) {
       probe <- file.path(private, ".probe", basename(link))
@@ -814,22 +846,39 @@ renv_pak_restore_publish <- function(packages, staging, library, links) {
   committed <- FALSE
   publish <- function(package) {
 
-    path <- file.path(private, package)
+    path <- prepared[[package]]
     backup <- file.path(private, ".old", package)
-    candidate <- file.path(private, ".undo", package)
+    candidate <- if (dirname(path) == library) path else file.path(private, ".undo", package)
     target <- file.path(library, package)
     original <- renv_file_exists(target)
     moved <- FALSE
 
-    # Copies can have identical DESCRIPTION metadata. Mark only our own
-    # directories, never a shared cache entry reached through a link.
+    # Mark ordinary copies, using the inode for links and read-only
+    # directories. A repair can also change DESCRIPTION in place.
     linked <- renv_platform_unix() && nzchar(Sys.readlink(path))
-    if (linked) {
-      inode <- renv_pak_link_inode(path)
+    marked <- !linked && file.create(file.path(path, marker), showWarnings = FALSE)
+    if (!marked) {
+      inode <- if (renv_platform_unix()) renv_pak_inode(path)
       if (is.null(inode))
-        stopf("could not identify staged link '%s'", package)
-    } else if (!file.create(file.path(path, marker))) {
-      stopf("could not mark staged package '%s'", package)
+        stopf("could not identify staged package '%s'", package)
+    }
+
+    checksum <- function(path) unname(tools::md5sum(file.path(path, "DESCRIPTION")))
+    if (!linked)
+      hash <- checksum(path)
+
+    owned <- function(path, release = FALSE) {
+      if (!renv_file_exists(path))
+        return(FALSE)
+      tag <- file.path(path, marker)
+      if (marked && !file.exists(tag))
+        return(FALSE)
+      if (!marked && !identical(inode, renv_pak_inode(path)))
+        return(FALSE)
+      same <- linked || identical(hash, checksum(path))
+      if (marked && (release || !same))
+        file.remove(tag)
+      same
     }
 
     finish <- function() {
@@ -838,7 +887,7 @@ renv_pak_restore_publish <- function(packages, staging, library, links) {
       # keeping the complete copy if the cache is no longer available.
       if (committed) {
         tag <- file.path(target, marker)
-        if (linked || !file.exists(tag))
+        if (!marked || !file.exists(tag))
           return(TRUE)
         if (!package %in% copies)
           return(file.remove(tag))
@@ -847,26 +896,22 @@ renv_pak_restore_publish <- function(packages, staging, library, links) {
           return(file.remove(tag))
       }
 
-      # Both rollback and conversion must claim the entry before checking
-      # ownership. Put back an intervening installation without replacing it.
-      if (moved && renv_file_exists(target)) {
+      # Leave concurrent changes alone. Recheck after claiming the
+      # entry in case another session replaced it during the rename.
+      if (moved) {
+        if (!owned(target))
+          return(committed)
         if (!renv_file_rename(target, candidate))
           return(FALSE)
-        owned <- if (linked)
-          identical(inode, renv_pak_link_inode(candidate))
-        else
-          file.exists(file.path(candidate, marker))
-        if (!owned)
-          return(renv_pak_restore_entry(candidate, target) && committed)
+        if (!owned(candidate, release = TRUE))
+          return(renv_pak_restore_recover(candidate, target) && committed)
         if (committed) {
-          if (renv_pak_restore_entry(path, target))
-            return(TRUE)
-          file.remove(file.path(candidate, marker))
-          return(renv_pak_restore_entry(candidate, target))
+          installed <- renv_pak_restore_entry(path, target)
+          return(installed || renv_pak_restore_entry(candidate, target))
         }
       }
 
-      committed || !original || renv_pak_restore_entry(backup, target)
+      committed || !original || renv_pak_restore_recover(backup, target)
 
     }
 

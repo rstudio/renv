@@ -219,6 +219,7 @@ test_that("transactional restore rolls back cache changes on pak errors (#2659)"
     expect_true(file.remove(target))
     expect_true(dir.create(target))
     expect_false(renv_pak_restore_entry(newer, target))
+    expect_false(renv_pak_restore_recover(newer, target))
     expect_length(packages(target), 0L)
   })
 
@@ -288,30 +289,64 @@ test_that("transactional restore rolls back cache changes on pak errors (#2659)"
     }
   })
 
+  # A copy that preserved a read-only cache mode needs no writable marker.
+  if (renv_platform_unix()) local({
+    library <- create_library()
+    stage <- renv_scope_tempfile("renv-readonly-")
+    path <- write_package(stage, "bread", "2.0.0")
+    target <- file.path(library, "bread")
+    defer(Sys.chmod(c(path, target), "0755"))
+    expect_true(Sys.chmod(path, "0555"))
+    mode <- file.info(path)$mode
+    expect_no_error(renv_pak_restore_publish("bread", stage, library, NULL))
+    expect_equal(version(library), "2.0.0")
+    expect_equal(file.info(target)$mode, mode)
+    expect_equal(packages(target), "DESCRIPTION")
+  })
+
   # A separate copy or link to the same cache entry belongs to another session.
-  for (linked in c(FALSE, TRUE)) local({
+  changes <- c("copy", "repair", "remove", "link", if (renv_platform_unix()) "race")
+  for (change in changes) local({
+    linked <- change %in% c("link", "race")
     renv_scope_options(renv.config.cache.symlinks = linked, renv.cache.linkable = linked)
     library <- create_library()
-    rename <- renv_pak_restore_entry
+    bread <- file.path(library, "bread")
+    entry <- renv_pak_restore_entry
     local_mocked_bindings(renv_pak_restore_entry = function(source, target) {
       if (target == file.path(library, "biscuit"))
         return(FALSE)
-      ok <- rename(source, target)
-      if (target == file.path(library, "bread") && basename(dirname(source)) != ".undo") {
-        if (!linked) {
-          renv_file_remove(target)
-          renv_file_copy(cached$bread, target)
-        } else if (renv_platform_windows()) {
-          renv_file_remove(target)
-          renv_file_link(cached$bread, target)
-        } else {
-          replacement <- file.path(library, "replacement")
-          expect_true(file.symlink(cached$bread, replacement))
-          expect_true(file.rename(replacement, target))
+      ok <- entry(source, target)
+      if (target == bread && basename(dirname(source)) != ".undo") {
+        if (change == "repair") {
+          renv_package_augment_description(bread, list(RemoteType = "github"))
+        } else if (change != "race") {
+          renv_file_remove(bread)
+          if (change == "copy")
+            renv_file_copy(cached$bread, bread)
+          if (change == "link")
+            renv_file_link(cached$bread, bread)
         }
       }
       ok
     })
+    if (change == "race") {
+      # A different user's symlink may be renamed but not hard-linked.
+      rename <- renv_file_rename
+      link <- renv_pak_restore_link
+      local_mocked_bindings(
+        renv_file_rename = function(source, target) {
+          if (source == bread && basename(dirname(target)) == ".undo") {
+            replacement <- file.path(library, "replacement")
+            expect_true(file.symlink(cached$bread, replacement))
+            expect_true(file.rename(replacement, bread))
+          }
+          rename(source, target)
+        },
+        renv_pak_restore_link = function(source, target) {
+          basename(dirname(source)) != ".undo" && link(source, target)
+        }
+      )
+    }
     expect_warning(
       expect_error(
         restore_library(library, names(cached)),
@@ -319,9 +354,16 @@ test_that("transactional restore rolls back cache changes on pak errors (#2659)"
       ),
       "could not roll back 'bread'.*recovery files"
     )
-    expect_equal(version(library), "2.0.0")
+    if (change == "remove")
+      expect_false(renv_file_exists(bread))
+    else
+      expect_equal(version(library), "2.0.0")
+    if (change == "repair") {
+      expect_equal(renv_description_read(bread)$RemoteType, "github")
+      expect_equal(packages(bread), "DESCRIPTION")
+    }
     if (linked && renv_platform_unix())
-      expect_equal(Sys.readlink(file.path(library, "bread")), cached$bread)
+      expect_equal(Sys.readlink(bread), cached$bread)
     recovery <- grep("^[.]renv-publish-", packages(library), value = TRUE)
     expect_length(recovery, 1L)
     expect_equal(version(file.path(library, recovery, ".old")), "1.0.0")
