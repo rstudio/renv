@@ -405,15 +405,24 @@ test_that("update() uses the same binary preference as install() in the cellar",
 test_that("update() reads dependencies from the selected cellar archive", {
 
   skip_on_cran()
-  renv_tests_scope()
+  renv_tests_scope(isolated = TRUE)
+  cellar <- renv_scope_tempfile("renv-cellar-2661-")
+  ensure_directory(cellar)
+  renv_scope_envvars(
+    RENV_PATHS_CELLAR = cellar,
+    RENV_PATHS_CACHE = renv_scope_tempfile("renv-cache-2661-")
+  )
+  renv_scope_options(renv.config.cache.enabled = TRUE)
   renv_tests_scope_repos_custom(c(
-    "Package: cellarmetadata\nVersion: 2.0.0",
+    "Package: cellarmetadata\nVersion: 2.0.0\nImports: repoimport",
+    "Package: repoimport\nVersion: 1.0.0",
     "Package: cellarimport\nVersion: 1.0.0"
   ))
-  renv_scope_options(renv.config.cache.enabled = FALSE)
 
-  cellar <- renv_paths_cellar()
-  ensure_directory(cellar)
+  # Cache a different build of the version we're about to update to.
+  install("cellarmetadata@2.0.0")
+  expect_true(renv_package_installed("repoimport"))
+  renv::remove(c("cellarmetadata", "repoimport"))
 
   local({
     sources <- renv_scope_tempfile("renv-cellar-sources-2661-")
@@ -439,7 +448,19 @@ test_that("update() reads dependencies from the selected cellar archive", {
   expect_identical(records$cellarmetadata$Source, "Cellar")
   expect_false(renv_package_installed("cellarimport"))
 
+  # A lockfile can also describe the other build of this version.
+  stale <- list(
+    Package = "cellarmetadata",
+    Version = "2.0.0",
+    Source = "Cellar",
+    Imports = "repoimport"
+  )
+  desc <- renv_graph_description(stale)
+  expect_identical(desc$Imports, "cellarimport")
+  expect_true(renv_record_tagged(desc))
+
   update("cellarmetadata")
+  expect_false(renv_package_installed("repoimport"))
   expect_identical(renv_package_version("cellarmetadata"), "2.0.0")
   expect_identical(renv_description_read(package = "cellarmetadata")$Imports, "cellarimport")
   expect_true(renv_package_installed("cellarimport"))
