@@ -482,6 +482,11 @@
 
 ### pak integration
 
+- [`renv::restore()`](https://rstudio.github.io/renv/dev/reference/restore.md)
+  with pak reports incompatible locked dependency versions for cached
+  packages before installing them.
+  ([\#2660](https://github.com/rstudio/renv/issues/2660))
+
 These changes apply when pak integration is enabled (the `pak.enabled`
 configuration option).
 
