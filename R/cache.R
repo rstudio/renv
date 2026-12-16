@@ -310,9 +310,21 @@ cache_list <- function(all = FALSE) {
 
   paths <- renv_cache_list(cache = caches) %||% character()
   paths <- paths[file.exists(file.path(paths, "DESCRIPTION"))]
-  paths <- Filter(renv_cache_package_validate, paths)
   entries <- renv_cache_path_components(paths)
-  inventory <- unique(entries[c("Package", "Version")])
+
+  # Check each slot before deduplication so a corrupt copy cannot hide a
+  # valid one. Some DESCRIPTION files only supply the package name.
+  valid <- map_lgl(seq_along(paths), function(i) {
+    desc <- catch(renv_description_read(paths[[i]]))
+    if (inherits(desc, "error"))
+      return(FALSE)
+
+    version <- desc[["Version"]]
+    identical(desc[["Package"]], entries$Package[[i]]) &&
+      (is.null(version) || identical(version, entries$Version[[i]]))
+  })
+
+  inventory <- unique(entries[valid, c("Package", "Version")])
   rownames(inventory) <- NULL
   inventory
 

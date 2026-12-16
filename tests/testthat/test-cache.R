@@ -124,6 +124,10 @@ test_that("issues within the cache are reported", {
   desc$Version <- "2.0.0"
   renv_dcf_write(desc, file = descpath)
 
+  # Neither the missing nor the inconsistent DESCRIPTION can be listed.
+  inventory <- cache_list()
+  expect_false(any(inventory$Package %in% c("bread", "breakfast")))
+
   # check problems explicitly
   problems <- renv_cache_diagnose(verbose = FALSE)
   expect_true(nrow(problems) == 2)
@@ -321,7 +325,7 @@ test_that("a cache entry containing the wrong package is not installed", {
   expect_warning(valid <- renv_cache_package_validate(path))
   expect_false(valid)
 
-  expect_warning(inventory <- cache_list(), "contains the wrong package")
+  inventory <- cache_list()
   expect_false(any(inventory$Package %in% c("bread", "toast")))
 
   # A valid copy in a different slot should still be listed exactly once.
@@ -329,7 +333,7 @@ test_that("a cache entry containing the wrong package is not installed", {
   ensure_directory(duplicate)
   desc$Package <- "bread"
   renv_dcf_write(desc, file = file.path(duplicate, "DESCRIPTION"))
-  expect_warning(inventory <- cache_list(all = TRUE), "contains the wrong package")
+  inventory <- cache_list(all = TRUE)
   expect_identical(inventory$Version[inventory$Package == "bread"], "1.0.0")
 
 })
