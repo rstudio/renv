@@ -155,8 +155,9 @@ before_script:
 
 Save the following as `bitbucket-pipelines.yml` in your repository root. Choose a
 [versioned R image][rocker-r-ver] that matches the R version in `renv.lock`.
-Commit `renv.lock`, `.Rprofile`, and `renv/activate.R` so R can bootstrap and load
-the project's version of renv before restoring packages.
+Commit `renv.lock`, `.Rprofile`, `renv/activate.R`, and `renv/settings.json` so
+R can load the project's version of renv and use its settings during restore.
+This example assumes the `use.cache` project setting is enabled.
 
 ```yaml
 image: rocker/r-ver:4.6.1
