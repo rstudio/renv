@@ -242,6 +242,10 @@ test_that("install() follows installed versions of automatically discovered root
   ))
 
   install("sauce@1.0.0")
+  writeLines("Remotes: sauce=sauce@2.0.0", "DESCRIPTION")
+  install("dish")
+  expect_equal(renv_package_version("sauce"), "1.0.0")
+  remove("dish")
   writeLines("Imports: dish (== 1.0.0)", "DESCRIPTION")
   install()
   expect_equal(renv_package_version("dish"), "1.0.0")
@@ -307,5 +311,69 @@ test_that("a compatible upgrade survives a change in its own Suggests", {
   expect_equal(graph$spice$Version, "3.0.0")
   expect_false("garnish" %in% names(graph))
   expect_equal(reads, 1L)
+
+})
+
+test_that("an upgrade can remove the only requirement on its own version", {
+
+  project <- renv_tests_scope()
+  renv_scope_binding(the, "install_dependency_fields", "Suggests")
+  path <- file.path(renv_libpaths_active(), "sauce")
+  ensure_directory(path)
+  renv_dcf_write(list(Package = "sauce", Version = "1.0.0"), file = file.path(path, "DESCRIPTION"))
+
+  # The sauce upgrade may follow from spice 2, or from an independent root.
+  for (dependent in c(TRUE, FALSE)) {
+    imports <- "\nImports: sauce (>= 2.0.0)"
+    renv_tests_scope_repos_custom(list(
+      "Package: spice\nVersion: 1.0.0\nSuggests: garnish",
+      paste0("Package: spice\nVersion: 2.0.0", if (dependent) imports else ""),
+      "Package: garnish\nVersion: 1.0.0\nImports: spice (>= 2.0.0)",
+      "Package: sauce\nVersion: 2.0.0",
+      paste0("Package: dish\nVersion: 1.0.0", if (dependent) "" else imports)
+    ))
+    records <- list(spice = renv_remotes_resolve("spice@1.0.0"))
+    graph <- renv_graph_init(c("spice", "dish"), records, project)
+    expect_equal(graph$spice$Version, "2.0.0")
+    expect_equal(graph$sauce$Version, "2.0.0")
+    expect_false("garnish" %in% names(graph))
+  }
+
+})
+
+test_that("a required upgrade tries the requested source before other repositories", {
+
+  project <- renv_tests_scope()
+  renv_tests_scope_repos_custom(list(
+    "Package: spice\nVersion: 2.0.0",
+    "Package: sauce\nVersion: 2.0.0"
+  ))
+  first <- getOption("repos")[["CRAN"]]
+  renv_tests_scope_repos_custom(list("Package: spice\nVersion: 3.0.0"))
+  second <- getOption("repos")[["CRAN"]]
+  renv_scope_options(repos = c(FIRST = first, SECOND = second))
+
+  dish <- file.path(project, "dish")
+  sauce <- file.path(renv_libpaths_active(), "sauce")
+  spice <- file.path(renv_libpaths_active(), "spice")
+  ensure_directory(c(dish, sauce, spice))
+  desc <- list(Package = "spice", Version = "1.0.0")
+  renv_dcf_write(desc, file = file.path(spice, "DESCRIPTION"))
+  desc <- list(Package = "sauce", Version = "1.0.0", Imports = "spice (>= 3.0.0)")
+  renv_dcf_write(desc, file = file.path(sauce, "DESCRIPTION"))
+
+  # Only the installed sauce wants spice 3. Both the named repository
+  # and the versioned remote supply the version the new sauce can use.
+  for (spec in c("FIRST::spice", "spice@2.0.0")) {
+    desc <- list(
+      Package = "dish",
+      Version = "1.0.0",
+      Imports = "sauce (>= 2.0.0), spice (>= 2.0.0)",
+      Remotes = spec
+    )
+    renv_dcf_write(desc, file = file.path(dish, "DESCRIPTION"))
+    graph <- renv_graph_init(dish, project = project)
+    expect_equal(graph$spice$Version, "2.0.0")
+  }
 
 })

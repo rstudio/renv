@@ -50,8 +50,8 @@ renv_graph_init <- function(remotes,
   # replacements that are still needed. Usually one pass suffices.
   state <- renv_restore_state()
   metadata <- new.env(parent = emptyenv())
-  choices <- list()
-  seen <- list()
+  choices <- seen <- list()
+  satisfied <- NULL
   repeat {
 
     envir <- new.env(parent = emptyenv())
@@ -114,7 +114,9 @@ renv_graph_init <- function(remotes,
     descriptions <- as.list(envir)
     requirements <- renv_graph_requirements(descriptions, project = project)
     candidates <- union(ls(envir = requirements), ls(envir = sources))
+    candidates <- union(candidates, names(choices))
     needed <- list()
+    required <- character()
     for (package in intersect(candidates, names(descriptions))) {
 
       desc <- descriptions[[package]]
@@ -139,58 +141,54 @@ renv_graph_init <- function(remotes,
       # description came from the library or the cellar. If the source
       # changed, wait for its description in the next pass.
       base <- choice$base %||% desc
-      if (!identical(attr(base, "record"), candidate))
+      if (!identical(attr(base, "record"), candidate)) {
+        required <- c(required, package)
         next
+      }
 
       if (renv_graph_pinned(package, records, candidate, pinned)) {
         attr(desc, "pinned") <- TRUE
         descriptions[[package]] <- desc
       }
 
-      version <- base$Version
       reqs <- renv_graph_requirements_active(requirements[[package]], desc)
-      if (is.null(version) || renv_graph_compatible(version, reqs))
+      if (!is.null(desc$Version) && !renv_graph_compatible(desc$Version, reqs))
+        required <- c(required, package)
+
+      if (is.null(base$Version) || renv_graph_compatible(base$Version, reqs))
         next
 
-      # Keep a compatible upgrade while the original is still unsuitable.
-      # Reverting to a lesser upgrade could bring back the very requirement
-      # that made us choose this version.
-      if (!is.null(choice$base) && !is.null(desc$Version) && renv_graph_compatible(desc$Version, reqs)) {
-        needed[[package]] <- choice
-        next
-      }
-
-      # When the installed version is too old, try the requested source.
-      # Only repository requests can move to another version. Honor the
-      # selected version of a dependency's remote if it already suffices.
-      source <- renv_record_source(candidate, normalize = TRUE)
-      repository <- source %in% c("repository", "bioconductor")
-      latest <- candidate
-      compatible <- !is.null(candidate$Version) && renv_graph_compatible(candidate$Version, reqs)
-      if (repository && !compatible) {
-        latest <- catch(renv_restore_strict_latest(package, base, reqs))
-        if (inherits(latest, "error"))
-          next
-
-        # The latest version in a strict repository can be older than
-        # the recorded one. Only take it if it satisfies the request.
-        newer <- renv_version_gt(latest$Version, version)
-        if (!newer && !renv_graph_compatible(latest$Version, reqs))
-          next
-      }
-
-      needed[[package]] <- list(
-        original = original,
-        base     = base,
-        record   = latest
-      )
+      replacement <- renv_graph_replacement(candidate, base, reqs, metadata)
+      if (!is.null(replacement))
+        needed[[package]] <- list(original = original, base = base, record = replacement)
 
     }
 
-    # Conflicting requirements can cycle. Stop on a repeated choice and
-    # report any unsatisfied requirements of the graph we actually have.
-    if (identical(needed, choices) || any(map_lgl(seen, identical, needed)))
+    # Resolve unsatisfied requirements before relaxing any other choices.
+    # Otherwise removing a Suggests can undo the upgrade that removed it
+    # while we are still resolving the new version's imports.
+    changes <- union(names(choices), names(needed))
+    changes <- Filter(function(pkg) !identical(choices[[pkg]], needed[[pkg]]), changes)
+    if (!length(changes))
       break
+
+    urgent <- intersect(changes, required)
+    if (length(urgent)) {
+      for (pkg in setdiff(changes, urgent))
+        needed[[pkg]] <- choices[[pkg]]
+    } else if (!length(required)) {
+      satisfied <- descriptions
+    }
+
+    # Reverting to a preferred version may bring back a requirement that
+    # rules it out. Keep the last working graph if the choices cycle.
+    if (length(needed))
+      needed <- needed[sort(names(needed))]
+    if (any(map_lgl(seen, identical, needed))) {
+      descriptions <- satisfied %||% descriptions
+      requirements <- renv_graph_requirements(descriptions, project = project)
+      break
+    }
 
     seen <- c(seen, list(choices))
     choices <- needed
@@ -201,6 +199,49 @@ renv_graph_init <- function(remotes,
   renv_graph_requirements_check(descriptions, requirements)
 
   descriptions
+
+}
+
+# First try the source the caller asked for. In particular, a named
+# repository can offer a suitable version older than the global latest.
+renv_graph_replacement <- function(record, base, requirements, metadata) {
+
+  source <- renv_record_source(record, normalize = TRUE)
+  if (!source %in% c("repository", "bioconductor"))
+    return(record)
+
+  requested <- renv_graph_lookup(record, metadata)
+  if (!inherits(requested, "error") && !is.null(requested$Version) &&
+      renv_graph_compatible(requested$Version, requirements))
+    return(record)
+
+  # A strict repository can have an older version than the recorded one.
+  # Only take that version if it satisfies the request.
+  latest <- catch(renv_restore_strict_latest(record$Package, base, requirements))
+  if (inherits(latest, "error"))
+    return(NULL)
+
+  if (renv_version_gt(latest$Version, base$Version) || renv_graph_compatible(latest$Version, requirements))
+    return(latest)
+
+  NULL
+
+}
+
+# Only successful lookups are reusable. Rebuild the edges and register
+# Remotes again each pass, even for a description we've seen before.
+renv_graph_lookup <- function(record, metadata) {
+
+  package <- record$Package
+  cached <- metadata[[package]]
+  if (identical(record, cached$record))
+    return(cached$description)
+
+  desc <- catch(renv_graph_description(record, cache = TRUE))
+  if (!inherits(desc, "error"))
+    metadata[[package]] <- list(record = record, description = desc)
+
+  desc
 
 }
 
@@ -289,21 +330,11 @@ renv_graph_resolve <- function(remote,
   # A compatible installed package is kept even when a dependency
   # supplies a different source. Start with its actual imports (#2658).
   desc <- NULL
-  if (reuse && !renv_graph_pinned_record(package, records, pinned))
+  if (reuse && !renv_graph_pinned_record(package, records))
     desc <- renv_graph_installed(package, record)
 
-  # Rebuild the edges each pass, but don't fetch an unchanged remote's
-  # DESCRIPTION again. Only successful lookups are reusable.
-  if (is.null(desc)) {
-    cached <- metadata[[package]]
-    if (identical(record, cached$record)) {
-      desc <- cached$description
-    } else {
-      desc <- catch(renv_graph_description(record, cache = TRUE))
-      if (!inherits(desc, "error"))
-        metadata[[package]] <- list(record = record, description = desc)
-    }
-  }
+  if (is.null(desc))
+    desc <- renv_graph_lookup(record, metadata)
 
   if (inherits(desc, "error")) {
     desc <- structure(list(),
