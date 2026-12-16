@@ -2327,6 +2327,11 @@ test_that("pak stays in the lockfile for a collaborator without pak enabled (#26
   expect_snapshot(. <- status())
   expect_false(quietly(status())$synchronized)
 
+  # only the restore preview should have work to do for pak
+  expect_false("pak" %in% actions("snapshot")$Package)
+  preview <- actions("restore")
+  expect_equal(preview$Action[preview$Package == "pak"], "install")
+
   # taking a snapshot before restore() must not discard the pinned version
   snapshot(prompt = FALSE)
   expect_equal(renv_lockfile_load(project), recorded)
@@ -2364,8 +2369,12 @@ test_that("snapshot() keeps the pak recorded in the lockfile it updates (#2625)"
   expect_null(renv_lockfile_records(created)[["pak"]])
 
   unlink(file.path(renv_libpaths_active(), "pak"), recursive = TRUE)
+  # force a rewrite rather than returning early with an empty diff
+  install("bread@0.1.0")
   snapshot(lockfile = "other.lock", prompt = FALSE)
-  expect_equal(renv_lockfile_read("other.lock"), lockfile)
+  rewritten <- renv_lockfile_read("other.lock")
+  expect_equal(rewritten$Packages$bread$Version, "0.1.0")
+  expect_equal(rewritten$Packages$pak, lockfile$Packages$pak)
 
   file.copy("other.lock", "selected.lock")
   snapshot(lockfile = "selected.lock", packages = "bread", prompt = FALSE)

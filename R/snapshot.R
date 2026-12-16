@@ -253,14 +253,8 @@ snapshot <- function(project  = NULL,
     # preserve records from alternate OSes in lockfile
     alt <- renv_snapshot_preserve(old, new)
 
-    # A collaborator may snapshot before restoring the recorded pak. Keep
-    # its pin without adding an uninstalled package to the library snapshot.
-    if (is.null(packages) &&
-        !is.null(old$Packages[["pak"]]) &&
-        is.null(alt$Packages[["pak"]]) &&
-        !"pak" %in% exclude &&
-        !"pak" %in% renv_project_ignored_packages(project))
-      alt$Packages[["pak"]] <- old$Packages[["pak"]]
+    if (is.null(packages) && !"pak" %in% exclude)
+      alt <- renv_snapshot_preserve_pak(old, alt, project)
 
     # check if there are any changes in the lockfile
     diff <- renv_lockfile_diff(old, alt)
@@ -306,6 +300,18 @@ renv_snapshot_preserve <- function(old, new) {
   records <- filter(old$Packages, renv_record_ostype_incompatible)
   if (length(records))
     new$Packages[names(records)] <- records
+  new
+}
+
+# A collaborator may snapshot before restoring pak. Keep the pin when
+# previewing or writing a snapshot, but leave the library snapshot alone so
+# status() and restore() still see that pak is missing.
+renv_snapshot_preserve_pak <- function(old, new, project) {
+  pak <- old$Packages[["pak"]]
+  if (!is.null(pak) &&
+      is.null(new$Packages[["pak"]]) &&
+      !"pak" %in% renv_project_ignored_packages(project))
+    new$Packages[["pak"]] <- pak
   new
 }
 
