@@ -102,6 +102,73 @@ test_that("transactional restore rolls back cache changes on pak errors (#2659)"
   expect_equal(version(library), "2.0.0")
   expect_setequal(packages(library), c("bread", "biscuit"))
 
+  # The original installation must remain recoverable if rollback fails.
+  check_conflict <- function(message, current) {
+    expect_warning(
+      expect_error(
+        restore(lockfile = lockfile, library = library, transactional = TRUE, prompt = FALSE),
+        "mock pak failure"
+      ),
+      message
+    )
+    backup <- grep("^[.]renv-backup-", packages(library), value = TRUE)
+    expect_length(backup, 1L)
+    expect_setequal(packages(library), c("bread", backup))
+    expect_equal(version(library), current)
+    expect_equal(version(library, backup), "1.0.0")
+  }
+
+  library <- create_library()
+  local({
+    remove <- renv_file_remove
+    local_mocked_bindings(renv_file_remove = function(path) {
+      if (basename(path) != "bread")
+        remove(path)
+    })
+    check_conflict("could not remove .*bread.* during pak rollback", "2.0.0")
+  })
+
+  # Another session replaces bread while pak is running.
+  library <- create_library()
+  local({
+    local_mocked_bindings(
+      .package = "pak",
+      pkg_install = function(pkg, ask) {
+        expect_true(file.rename(file.path(library, "bread"), file.path(library, "other")))
+        write_package(library, "bread", "3.0.0")
+        unlink(file.path(library, "other"), recursive = TRUE)
+        stop("mock pak failure")
+      }
+    )
+    check_conflict("bread.*changed during pak restore", "3.0.0")
+  })
+
+  if (renv_platform_unix()) local({
+    renv_scope_options(renv.config.cache.symlinks = TRUE, renv.cache.linkable = TRUE)
+    library <- renv_paths_library()
+    ensure_directory(library)
+    original <- write_package(file.path(cache, "old"), "bread", "1.0.0")
+    expect_true(file.symlink(original, file.path(library, "bread")))
+    local_mocked_bindings(
+      .package = "pak",
+      pkg_install = function(pkg, ask) {
+        links <- Sys.readlink(file.path(library, names(cached)))
+        expect_equal(links, unname(unlist(cached)))
+        stop("mock pak failure")
+      }
+    )
+    expect_error(
+      quietly(restore(lockfile = lockfile, library = library,
+                      transactional = TRUE, prompt = FALSE)),
+      "mock pak failure"
+    )
+    expect_setequal(packages(library), "bread")
+    expect_equal(Sys.readlink(file.path(library, "bread")), original)
+    expect_equal(version(library), "1.0.0")
+    expect_equal(version(cache), "2.0.0")
+    expect_equal(version(cache, "biscuit"), "1.0.0")
+  })
+
   fail <- FALSE
   library <- create_library()
   expect_no_error(
