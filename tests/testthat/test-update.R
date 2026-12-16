@@ -468,7 +468,8 @@ test_that("update.filter checks repository dependencies of a Git update", {
   settings$update.filter(type)
   renv_tests_scope_repos_custom(list(
     "Package: flour\nVersion: 1.0.0\nNeedsCompilation: yes",
-    "Package: flour\nVersion: 2.0.0\nNeedsCompilation: yes"
+    "Package: flour\nVersion: 2.0.0\nNeedsCompilation: yes",
+    "Package: yeast\nVersion: 1.0.0\nNeedsCompilation: yes"
   ))
 
   repo <- renv_tests_git_init()
@@ -476,17 +477,20 @@ test_that("update.filter checks repository dependencies of a Git update", {
   renv_tests_git_scope_spec("baker/bread", list(url = url, repo = "bread"))
   renv_tests_git_commit(repo, "1.0.0", depends = "flour")
   install(c("baker/bread", "flour@1.0.0"))
-  renv_tests_git_commit(repo, "2.0.0", depends = "flour (>= 2.0.0)")
+  renv_tests_git_commit(repo, "2.0.0", depends = "flour (>= 2.0.0), yeast")
 
   renv_tests_update_binary_index(type, "Package: flour\nVersion: 1.0.0")
   expect_error(update("bread", prompt = FALSE), "'bread' requires 'flour >= 2.0.0'", fixed = TRUE)
   expect_equal(renv_package_version("bread"), "1.0.0")
   expect_equal(renv_package_version("flour"), "1.0.0")
 
+  # No binary is available for yeast, but it's a new dependency.
+  expect_false(renv_package_installed("yeast"))
   renv_tests_update_binary_index(type, "Package: flour\nVersion: 2.0.0")
   update("bread", prompt = FALSE)
   expect_equal(renv_package_version("bread"), "2.0.0")
   expect_equal(renv_package_version("flour"), "2.0.0")
+  expect_equal(renv_package_version("yeast"), "1.0.0")
 
 })
 

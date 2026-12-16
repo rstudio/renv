@@ -161,3 +161,52 @@ test_that("an upgrade can strengthen the requirement on another upgrade", {
   expect_equal(graph$spice$Version, "3.0.0")
 
 })
+
+test_that("a broken installed description on a discarded path does not prevent upgrades", {
+
+  project <- renv_tests_scope()
+  renv_tests_scope_repos_custom(list(
+    "Package: herb\nVersion: 1.0.0",
+    "Package: sauce\nVersion: 2.0.0",
+    "Package: dish\nVersion: 1.0.0\nImports: sauce (>= 2.0.0)"
+  ))
+
+  sauce <- file.path(renv_libpaths_active(), "sauce")
+  herb <- file.path(renv_libpaths_active(), "herb")
+  ensure_directory(c(sauce, herb))
+  desc <- list(Package = "sauce", Version = "1.0.0", Imports = "herb")
+  renv_dcf_write(desc, file = file.path(sauce, "DESCRIPTION"))
+  file.create(file.path(herb, "DESCRIPTION"))
+
+  graph <- renv_graph_init("dish", project = project)
+  expect_setequal(names(graph), c("dish", "sauce"))
+  expect_equal(graph$sauce$Version, "2.0.0")
+
+})
+
+test_that("an uncached import of a retained dependency is installed before its user", {
+
+  skip_on_cran()
+  project <- renv_tests_scope(isolated = TRUE)
+  renv_scope_options(renv.config.install.jobs = 1L)
+  init(bare = TRUE)
+  settings$use.cache(FALSE)
+  renv_tests_scope_repos_custom(list("Package: sesame\nVersion: 1.0.0"))
+
+  # The source install of baba loads hummus, which itself loads sesame.
+  packages <- c(hummus = "sesame", baba = "hummus")
+  for (package in names(packages)) {
+    path <- file.path(project, package)
+    ensure_directory(path)
+    dep <- packages[[package]]
+    desc <- list(Package = package, Version = "1.0.0", Imports = dep)
+    renv_dcf_write(desc, file = file.path(path, "DESCRIPTION"))
+    writeLines(sprintf("import(%s)", dep), file.path(path, "NAMESPACE"))
+  }
+
+  install(file.path(project, "hummus"))
+  remove("sesame")
+  records <- install(file.path(project, "baba"))
+  expect_identical(names(records), c("sesame", "baba"))
+
+})

@@ -278,8 +278,9 @@ renv_graph_resolve <- function(remote,
   if (reuse) {
     path <- renv_package_find(package, lib.loc = renv_libpaths_all())
     if (nzchar(path)) {
-      current <- renv_graph_description_installed(path, record)
-      if (is.null(record$Version) || identical(record$Version, current$Version))
+      current <- catch(renv_graph_description_installed(path, record))
+      if (!inherits(current, "error") &&
+          (is.null(record$Version) || identical(record$Version, current$Version)))
         desc <- current
     }
   }
@@ -2395,9 +2396,9 @@ renv_graph_install <- function(descriptions) {
     }
   }
 
-  # packages linked from the cache are not part of the graph, but packages
-  # depending on them still have to wait for their dependencies
-  external <- descriptions[names(cachehits)]
+  # Packages we keep or link from the cache need no worker of their own,
+  # but their users must still wait for any missing imports to be installed.
+  external <- descriptions[setdiff(packages, remaining)]
 
   if (getRversion() >= "4.0") {
 
