@@ -123,3 +123,31 @@ test_that("package types are reported for damaged tarballs without warnings", {
   expect_no_warning(renv_package_type("truncated.tar.xz", quiet = TRUE))
 
 })
+
+test_that("package types are read with tar when tarball headers don't settle them", {
+
+  renv_scope_tempdir()
+
+  dir.create("pkg/Meta", recursive = TRUE)
+  writeLines("Package: pkg", "pkg/DESCRIPTION")
+  saveRDS(list(), "pkg/Meta/package.rds")
+  tar("binary.tar.gz", files = "pkg", compression = "gzip", tar = "internal")
+
+  # pkg/DESCRIPTION is the archive's first entry, and pkg/Meta/ its second
+  pattern <- "^[^/]+/Meta/?$"
+  expect_null(renv_archive_tar_contains("binary.tar.gz", pattern, limit = 1L))
+  expect_true(renv_archive_tar_contains("binary.tar.gz", pattern, limit = 2L))
+
+  # when the headers read don't include Meta, the archive is listed instead
+  contains <- renv_archive_tar_contains
+  renv_scope_binding(
+    envir = asNamespace("renv"),
+    symbol = "renv_archive_tar_contains",
+    replacement = function(archive, pattern, limit) {
+      contains(archive, pattern, limit = 1L)
+    }
+  )
+
+  expect_equal(renv_package_type("binary.tar.gz"), "binary")
+
+})

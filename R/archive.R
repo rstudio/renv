@@ -79,6 +79,9 @@ renv_archive_tar_contains <- function(archive, pattern, limit = 100L) {
   con <- gzfile(archive, open = "rb")
   defer(close(con))
 
+  # a name too long for an entry's header, given by the entry before it
+  longname <- NULL
+
   for (i in seq_len(limit)) {
 
     # an archive ends with blocks of zeroes; without them, it was cut short
@@ -89,21 +92,35 @@ renv_archive_tar_contains <- function(archive, pattern, limit = 100L) {
     if (length(header) < 512L || !renv_archive_tar_header_valid(header))
       return(NULL)
 
-    # entries holding pax headers or GNU long names describe the entry that
-    # follows them. names are only matched as given in each entry's own
-    # header, where long names are cut short
-    if (!header[[157L]] %in% charToRaw("xgLK")) {
-      name <- renv_archive_tar_header_name(header)
-      if (grepl(pattern, name, useBytes = TRUE))
-        return(TRUE)
-    }
-
     size <- renv_archive_tar_header_octal(header[125:136])
     if (is.null(size))
       return(NULL)
 
-    # skip the entry's contents, which fill whole blocks
+    # an entry's contents fill whole blocks
     remaining <- 512 * ceiling(size / 512)
+
+    # a GNU long name, or a pax header, describes the entry that follows it
+    type <- rawToChar(header[157L])
+    if (type %in% c("L", "x")) {
+      data <- readBin(con, what = "raw", n = remaining)
+      if (length(data) < remaining)
+        return(NULL)
+      longname <- renv_archive_tar_longname(type, data[seq_len(size)]) %||% longname
+      next
+    }
+
+    # as do pax global headers and GNU long link names, which hold no name
+    if (!type %in% c("g", "K")) {
+      name <- longname %||% renv_archive_tar_header_name(header)
+      longname <- NULL
+      if (grepl(pattern, name, useBytes = TRUE))
+        return(TRUE)
+    }
+
+    # no entry is read after this one, so neither are its contents
+    if (i == limit)
+      break
+
     while (remaining > 0) {
       n <- length(readBin(con, what = "raw", n = min(remaining, 1048576)))
       if (n == 0L)
@@ -114,6 +131,23 @@ renv_archive_tar_contains <- function(archive, pattern, limit = 100L) {
   }
 
   NULL
+
+}
+
+# the name given by a GNU long-name entry, or the path in a pax header's
+# "<length> <key>=<value>" records; NULL for a pax header without one
+renv_archive_tar_longname <- function(type, data) {
+
+  if (identical(type, "L"))
+    return(renv_archive_tar_header_string(data))
+
+  text <- rawToChar(data[data != 0L])
+  records <- strsplit(text, "\n", fixed = TRUE, useBytes = TRUE)[[1L]]
+  paths <- grep("^[0-9]+ path=", records, value = TRUE, useBytes = TRUE)
+  if (length(paths) == 0L)
+    return(NULL)
+
+  sub("^[0-9]+ path=", "", paths[[length(paths)]], useBytes = TRUE)
 
 }
 
