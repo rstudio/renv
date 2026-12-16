@@ -29,7 +29,10 @@ renv_graph_init <- function(remotes,
   state <- renv_restore_state()
   supplied <- records
   reusable <- function(package) {
-    !package %in% state$packages && !renv_graph_pinned_record(package, supplied)
+    # During restore, records cover the entire lockfile, including
+    # excluded packages. Only scheduled changes override the library.
+    !package %in% state$packages &&
+      (the$restore_running || !renv_graph_pinned_record(package, supplied))
   }
 
   # pre-seed with project-level Remotes; these act as fallback records
@@ -236,8 +239,12 @@ renv_graph_replacement <- function(record, base, requirements, metadata) {
 
   requested <- renv_graph_lookup(record, metadata)
   if (!inherits(requested, "error") && !is.null(requested$Version) &&
-      renv_graph_compatible(requested$Version, requirements))
+      renv_graph_compatible(requested$Version, requirements)) {
+    # Sequential retrieval must use the version approved for this upgrade,
+    # even when the original request named only a repository.
+    record$Version <- requested$Version
     return(record)
+  }
 
   # A strict repository can have an older version than the recorded one.
   # Only take that version if it satisfies the request.
@@ -1535,33 +1542,24 @@ renv_graph_roots <- function(records, fields) {
 
 renv_graph_needs_update <- function(pkg, record, requirements) {
 
-  # check whether the resolved version is already installed
-  path <- renv_restore_find(pkg, record)
-  if (nzchar(path))
-    return(FALSE)
-
-  # An upgrade can remove the very dependency that required it. Do not
-  # undo the graph's decision using only the remaining requirements.
-  if (isTRUE(attr(record, "upgraded", exact = TRUE)))
+  # Explicit requests are always installed. For dependencies, compare
+  # against the same visible copy we used when building the graph.
+  if (pkg %in% renv_restore_state(key = "packages"))
     return(TRUE)
 
-  # for transitive dependencies that are already installed in an active
-  # library path, check whether the installed version satisfies dependency
-  # requirements; this avoids upgrading dependencies during install() when
-  # the existing library version is already compatible.
-  # explicitly-requested packages (in state$packages) always get installed,
-  # so skip this check for those.
-  state <- renv_restore_state()
-  if (!(pkg %in% state$packages)) {
-    installed <- renv_graph_installed(pkg, record)
-    if (!is.null(installed)) {
-      reqs <- renv_graph_requirements_active(requirements[[pkg]], record)
-      if (renv_graph_compatible(installed$Version, reqs))
-        return(FALSE)
-    }
-  }
+  installed <- renv_graph_installed(pkg, record)
+  if (is.null(installed))
+    return(TRUE)
+  if (identical(installed$Version, record$Version))
+    return(FALSE)
 
-  TRUE
+  reqs <- renv_graph_requirements_active(requirements[[pkg]], record)
+  if (!renv_graph_compatible(installed$Version, reqs))
+    return(TRUE)
+
+  # A successful upgrade can remove the very dependency that required it.
+  isTRUE(attr(record, "upgraded", exact = TRUE)) &&
+    renv_graph_compatible(record$Version, reqs)
 
 }
 
@@ -2298,6 +2296,10 @@ renv_graph_install <- function(descriptions) {
       if (!is.null(resolved))
         restore$records[[pkg]] <- resolved
     }
+
+    # The graph already decided what needs installing. A matching copy
+    # shadowed by an older one in the project library cannot satisfy it.
+    renv_scope_binding(restore, "packages", union(restore$packages, fallbacks))
 
     # sequential fallback for unsupported sources or failed parallel downloads;
     # remember why each retrieval failed, so the reason can be reported

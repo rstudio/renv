@@ -252,13 +252,12 @@ restore <- function(project = NULL,
   # is set up below, once the packages to restore are known
   if (length(packages) && !is.null(requested)) {
     records <- renv_lockfile_records(renv_restore_normalize(lockfile))
-    # A clean restore removes these packages before installing anything.
-    # Resolve any that are still needed as fresh installs.
-    removing <- setdiff(names(diff)[diff == "remove"], exclude)
+    # As in a full restore, use lockfile versions for scheduled changes,
+    # resolve removals afresh and keep compatible excluded packages.
     renv_scope_restore(
       project  = project,
       records  = records,
-      packages = removing,
+      packages = setdiff(names(diff), exclude),
       strict   = strict
     )
     descriptions <- renv_graph_init(packages, records = records, project = project)

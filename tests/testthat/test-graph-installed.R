@@ -506,3 +506,69 @@ test_that("a partial clean restore resolves dependencies after scheduled removal
   expect_true(renv_package_installed("herb"))
 
 })
+
+test_that("sequential retrieval installs the selected upgrade in the first library", {
+
+  skip_on_cran()
+  project <- renv_tests_scope(isolated = TRUE)
+  init(bare = TRUE)
+  settings$use.cache(FALSE)
+  renv_tests_scope_repos_custom(list("Package: spice\nVersion: 2.0.0"))
+  first <- getOption("repos")[["CRAN"]]
+  renv_tests_scope_repos_custom(list(
+    "Package: spice\nVersion: 1.0.0",
+    "Package: spice\nVersion: 3.0.0",
+    "Package: dish\nVersion: 1.0.0\nImports: sauce, spice (>= 2.0.0)"
+  ))
+  second <- getOption("repos")[["CRAN"]]
+  renv_scope_options(repos = c(FIRST = first, SECOND = second))
+  later <- file.path(project, "later")
+  sauce <- file.path(renv_libpaths_active(), "sauce")
+  ensure_directory(c(later, sauce))
+  install("spice@2.0.0", library = later)
+  urls <- renv_graph_urls
+  local_mocked_bindings(renv_graph_urls = function(descriptions) {
+    info <- urls(descriptions)
+    info$spice <- NULL
+    info
+  })
+
+  for (spec in c("FIRST::spice", "FIRST::spice", "spice@2.0.0")) {
+    install("spice@1.0.0")
+    desc <- list(Package = "sauce", Version = "1.0.0", Imports = "spice", Remotes = spec)
+    renv_dcf_write(desc, file = file.path(sauce, "DESCRIPTION"))
+    install("dish")
+    expect_equal(renv_package_version("spice"), "2.0.0")
+    # Repeat with a matching copy shadowed by the project library.
+    renv_scope_libpaths(c(renv_libpaths_all(), later))
+  }
+
+})
+
+test_that("restore follows the compatible installed copy of an excluded package", {
+
+  skip_on_cran()
+  project <- renv_tests_scope(isolated = TRUE)
+  init(bare = TRUE)
+  settings$use.cache(FALSE)
+  renv_tests_scope_repos_custom(list(
+    "Package: spice\nVersion: 1.0.0",
+    "Package: spice\nVersion: 2.0.0\nImports: herb",
+    "Package: spice\nVersion: 3.0.0",
+    "Package: herb\nVersion: 1.0.0",
+    "Package: dish\nVersion: 1.0.0\nImports: spice (== 2.0.0)"
+  ))
+  install("spice@2.0.0")
+  lockfile <- renv_lockfile_init(project)
+  lockfile$Packages$dish <- renv_remotes_resolve("dish@1.0.0")
+  lockfile$Packages$spice <- renv_remotes_resolve("spice@1.0.0")
+  renv_lockfile_write(lockfile, "renv.lock")
+  for (pkgs in list(NULL, "dish")) {
+    remove("herb")
+    restore(packages = pkgs, exclude = "spice", prompt = FALSE, retry = FALSE)
+    expect_equal(renv_package_version("spice"), "2.0.0")
+    expect_true(renv_package_installed("herb"))
+    remove("dish")
+  }
+
+})
