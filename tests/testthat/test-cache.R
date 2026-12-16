@@ -17,6 +17,8 @@ test_that("cache_list reports distinct package versions from the configured cach
   entries <- c(
     file.path(paths, "bread/2.0/hash1/bread"),
     file.path(paths[[1L]], "bread/2.0/hash2/bread"),
+    file.path(paths[[1L]], "bread/2.1/hash7/bread"),
+    file.path(paths[[2L]], "bread/2.2/hash8/bread"),
     file.path(other, "bread/1.0/hash3/bread"),
     file.path(roots[[1L]], renv_cache_version(), "R-older",
               R.version$platform, "bread/0.9/hash5/bread")
@@ -29,10 +31,12 @@ test_that("cache_list reports distinct package versions from the configured cach
   partial <- file.path(paths[[1L]], "toast/1.0/hash4/toast")
   ensure_directory(partial)
 
-  expect_identical(cache_list(), data_frame(Package = "bread", Version = "2.0"))
+  current <- cache_list()
+  expect_identical(current$Package, rep("bread", 3L))
+  expect_setequal(current$Version, c("2.0", "2.1", "2.2"))
   inventory <- cache_list(all = TRUE)
-  expect_identical(inventory$Package, rep("bread", 2L))
-  expect_setequal(inventory$Version, c("1.0", "2.0"))
+  expect_identical(inventory$Package, rep("bread", 4L))
+  expect_setequal(inventory$Version, c("1.0", "2.0", "2.1", "2.2"))
 
   # A prefix already used in this session should not leak into a new one.
   renv_scope_envvars(RENV_PATHS_PREFIX = "other-prefix")
