@@ -247,10 +247,12 @@ test_that("install() follows installed versions of automatically discovered root
   ))
 
   install("sauce@1.0.0")
-  writeLines("Remotes: sauce=sauce@2.0.0", "DESCRIPTION")
-  install("dish")
-  expect_equal(renv_package_version("sauce"), "1.0.0")
-  remove("dish")
+  for (spec in c("sauce=sauce@2.0.0", "sauce@2.0.0")) {
+    writeLines(paste("Remotes:", spec), "DESCRIPTION")
+    install("dish")
+    expect_equal(renv_package_version("sauce"), "1.0.0")
+    remove("dish")
+  }
   writeLines("Imports: dish (== 1.0.0)", "DESCRIPTION")
   install()
   expect_equal(renv_package_version("dish"), "1.0.0")
@@ -478,5 +480,29 @@ test_that("the installer applies the upgrade that broke a Suggests cycle", {
   expect_true(renv_package_installed("cumin"))
   expect_false(renv_package_installed("garnish"))
   expect_false(renv_package_installed("sesame"))
+
+})
+
+test_that("a partial clean restore resolves dependencies after scheduled removals", {
+
+  skip_on_cran()
+  project <- renv_tests_scope(isolated = TRUE)
+  init(bare = TRUE)
+  settings$use.cache(FALSE)
+  renv_tests_scope_repos_custom(list("Package: sauce\nVersion: 1.0.0"))
+  install("sauce")
+  renv_tests_scope_repos_custom(list(
+    "Package: herb\nVersion: 1.0.0",
+    "Package: sauce\nVersion: 2.0.0\nImports: herb",
+    "Package: dish\nVersion: 1.0.0\nImports: sauce"
+  ))
+  lockfile <- renv_lockfile_init(project)
+  lockfile$Packages$dish <- renv_remotes_resolve("dish@1.0.0")
+  renv_lockfile_write(lockfile, "renv.lock")
+
+  restore(packages = "dish", clean = TRUE, retry = FALSE, prompt = FALSE)
+  expect_equal(renv_package_version("dish"), "1.0.0")
+  expect_equal(renv_package_version("sauce"), "2.0.0")
+  expect_true(renv_package_installed("herb"))
 
 })

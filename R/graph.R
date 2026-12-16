@@ -23,6 +23,15 @@ renv_graph_init <- function(remotes,
     renv_dependencies_fields(project = project)
   }
 
+  # Only the caller's records and requested installs rule out reusing
+  # an installed copy. Project Remotes below supply fallback sources,
+  # whether specified as lazy functions or as concrete records.
+  state <- renv_restore_state()
+  supplied <- records
+  reusable <- function(package) {
+    !package %in% state$packages && !renv_graph_pinned_record(package, supplied)
+  }
+
   # pre-seed with project-level Remotes; these act as fallback records
   # so that packages specified via the project DESCRIPTION Remotes field
   # are resolved from the correct source (e.g. GitHub) even when the
@@ -49,7 +58,6 @@ renv_graph_init <- function(remotes,
   # A replacement can drop requirements and Remotes as well as add them.
   # Start each pass at the original requests, carrying over only the
   # replacements that are still needed. Usually one pass suffices.
-  state <- renv_restore_state()
   metadata <- new.env(parent = emptyenv())
   choices <- seen <- list()
   best <- NULL
@@ -70,7 +78,7 @@ renv_graph_init <- function(remotes,
         records  = records,
         fields   = fields,
         metadata = metadata,
-        reuse    = !is.null(state) && !remote %in% state$packages,
+        reuse    = !is.null(state) && reusable(remote),
         choices  = choices,
         pinned   = fixed,
         excluded = excluded
@@ -102,7 +110,7 @@ renv_graph_init <- function(remotes,
         sources  = sources,
         records  = records,
         pinned   = fixed,
-        reuse    = TRUE,
+        reuse    = reusable(remote),
         metadata = metadata,
         choices  = choices,
         excluded = excluded
@@ -360,7 +368,7 @@ renv_graph_resolve <- function(remote,
   # A compatible installed package is kept even when a dependency
   # supplies a different source. Start with its actual imports (#2658).
   desc <- NULL
-  if (reuse && !renv_graph_pinned_record(package, records))
+  if (reuse)
     desc <- renv_graph_installed(package, record)
 
   if (is.null(desc))
