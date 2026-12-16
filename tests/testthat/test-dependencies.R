@@ -1176,6 +1176,20 @@ test_that("quoted package and function names count for dbplyr inference", {
 
 })
 
+test_that("do.call() with a known dplyr target can imply dbplyr", {
+
+  renv_tests_scope("DBI")
+  writeLines("do.call(dplyr::tbl, list(con, 'cars'))", con = "read.R")
+  writeLines(c("library(dplyr)", "base::do.call(list(con, cars), what = 'copy_to')"), con = "write.R")
+  writeLines(c("library(dplyr)", "do.call(other::tbl, list(con, 'cars'))"), con = "other.R")
+
+  for (file in c("read.R", "write.R", "other.R")) {
+    deps <- dependencies(c(file, "dependencies.R"), dev = TRUE, quiet = TRUE)
+    expect_identical("dbplyr" %in% deps$Package, file != "other.R")
+  }
+
+})
+
 test_that("calls to tbl() and copy_to() count across files and cached scans", {
 
   renv_tests_scope()
@@ -1183,10 +1197,14 @@ test_that("calls to tbl() and copy_to() count across files and cached scans", {
   writeLines("library(DBI)", con = "db.R")
   writeLines("dplyr::tbl(con, 'cars')", con = "read.R")
   writeLines(c("library(dplyr)", "copy_to(con, cars)"), con = "write.R")
+  writeLines("tbl(con, 'cars')", con = "bare.R")
+
+  deps <- dependencies(c("db.R", "bare.R"), dev = TRUE, quiet = TRUE)
+  expect_equal(deps$Package, "DBI")
 
   for (file in c("read.R", "write.R")) {
     # Cache the file containing the call before scanning the backend.
-    deps <- dependencies(file, quiet = TRUE)
+    deps <- dependencies(file, dev = TRUE, quiet = TRUE)
     expect_equal(deps$Package, "dplyr")
 
     deps <- dependencies(c(file, "db.R"), quiet = TRUE)
@@ -1228,6 +1246,22 @@ test_that("a database call in the user profile only implies dbplyr for developme
   writeLines("copy_to(con, cars)", con = "write.R")
   deps <- dependencies(dev = TRUE, quiet = TRUE)
   expect_identical(deps$Dev[deps$Package == "dbplyr"], FALSE)
+
+})
+
+test_that("cached dependencies reflect the current user profile", {
+
+  project <- renv_tests_scope()
+  renv_scope_options(renv.config.filebacked.cache = TRUE)
+  writeLines("library(DBI)", con = "db.R")
+  writeLines("dplyr::tbl(con, 'cars')", con = "read.R")
+
+  renv_scope_envvars(R_PROFILE_USER = file.path(project, "db.R"))
+  expect_equal(dependencies(quiet = TRUE)$Package, "dplyr")
+
+  renv_scope_envvars(R_PROFILE_USER = "")
+  deps <- dependencies(quiet = TRUE)
+  expect_setequal(deps$Package, c("DBI", "dplyr", "dbplyr"))
 
 })
 

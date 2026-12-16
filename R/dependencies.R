@@ -698,7 +698,11 @@ renv_dependencies_discover_impl <- function(path, callback = renv_dependencies_c
     return(NULL)
   }
 
-  status <- catch(filebacked("dependencies", path, renv_dependencies_discover_cached, callback))
+  # The user profile is scanned for development dependencies. The same
+  # file can be ordinary project code in a later scan.
+  profile <- identical(path, the$paths$r_profile_user)
+  context <- if (profile) "dependencies-profile" else "dependencies"
+  status <- catch(filebacked(context, path, renv_dependencies_discover_cached, callback))
   if (inherits(status, "error")) {
     renv_dependencies_error_push(path, status)
     return(NULL)
@@ -1609,6 +1613,7 @@ renv_dependencies_discover_r_dispatch <- function() {
     list(renv_dependencies_discover_r_targets,           "tar_option_set"),
     list(renv_dependencies_discover_r_glue,              "glue"),
     list(renv_dependencies_discover_r_dbplyr,            c("tbl", "copy_to")),
+    list(renv_dependencies_discover_r_do_call,           "do.call"),
     list(renv_dependencies_discover_r_ggplot2,           "ggsave"),
     list(renv_dependencies_discover_r_parsnip,           "set_engine"),
     list(renv_dependencies_discover_r_testthat,          testthat),
@@ -2564,6 +2569,40 @@ renv_dependencies_discover_r_dbplyr <- function(node, envir) {
   }
 
   renv_dependencies_dbplyr_add("calls", package)
+
+}
+
+# Recognize a literal do.call() target without evaluating the target or
+# the arguments. Leave the original call intact for normal recursion.
+renv_dependencies_discover_r_do_call <- function(node, envir) {
+
+  node <- renv_call_expect(node, "base", "do.call")
+  if (is.null(node))
+    return(FALSE)
+
+  matched <- catch(match.call(base::do.call, node))
+  if (inherits(matched, "error"))
+    return(FALSE)
+
+  what <- matched[["what"]]
+  if (pstring(what)) {
+    what <- catch(as.symbol(what))
+    if (!is.symbol(what))
+      return(FALSE)
+  }
+
+  target <- as.call(list(what))
+  name <- renv_dependencies_discover_r_head(target)
+  if (is.null(name))
+    return(FALSE)
+
+  if (name %in% c("tbl", "copy_to"))
+    return(renv_dependencies_discover_r_dbplyr(target, envir))
+
+  # A bare target can also be a renamed box import.
+  bare <- renv_dependencies_state("dbplyr")$bare
+  if (!is.null(bare) && is.symbol(what))
+    bare[[name]] <- TRUE
 
 }
 
