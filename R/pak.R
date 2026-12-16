@@ -828,11 +828,31 @@ renv_pak_restore_plan <- function(records, packages, project) {
 
   }
 
+  # An uncached Git branch can now provide a different version. Ask pak
+  # for its dependents too, so it resolves the branch against their actual
+  # constraints just as it does for dependencies absent from the lockfile.
+  requirements <- renv_graph_requirements(descriptions)
+  for (package in intersect(remaining, names(requirements))) {
+    record <- records[[package]]
+    source <- renv_record_source(record, normalize = TRUE)
+    if (!source %in% c("git", "github", "gitlab", "bitbucket"))
+      next
+    sha <- record$RemoteSha %||% ""
+    if (nzchar(sha) || renv_git_ref_is_commit(renv_git_ref(record), sha))
+      next
+
+    dependents <- requirements[[package]]$RequiredBy
+    remaining <- union(remaining, dependents)
+    pending <- setdiff(pending, dependents)
+    caches[dependents] <- NULL
+    requirements[[package]] <- NULL
+  }
+
   list(
     caches = caches,
     pending = pending,
     remaining = remaining,
-    requirements = renv_graph_requirements(descriptions)
+    requirements = requirements
   )
 
 }

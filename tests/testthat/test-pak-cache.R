@@ -29,7 +29,7 @@ test_that("restore() rejects incompatible lockfile versions before installing ca
   renv_scope_options(renv.config.pak.enabled = TRUE)
   local_mocked_bindings(
     .package = "pak",
-    pkg_install = function(pkg, ...) stop("pak called for ", pkg)
+    pkg_install = function(pkg, ...) stop("pak called for ", paste(pkg, collapse = ", "))
   )
 
   # validate the cache plan before removing an unrelated package
@@ -88,6 +88,10 @@ test_that("restore() rejects incompatible lockfile versions before installing ca
   expect_setequal(list.files(library), c("kevin", "phone"))
   expect_equal(renv_package_version("phone"), "1.0.0")
 
+  # phone is already compatible and was not requested
+  expect_no_error(quietly(restore(lockfile = invalid, packages = "kevin", prompt = FALSE)))
+  expect_equal(renv_package_version("phone"), "1.0.0")
+
   # the dependent is current, so there are no pending cache installs
   expect_error(
     quietly(restore(lockfile = invalid, rebuild = "phone", prompt = FALSE)),
@@ -138,5 +142,21 @@ test_that("restore() rejects incompatible lockfile versions before installing ca
     quietly(restore(lockfile = remote, prompt = FALSE)),
     "pak called for test/phone@main"
   )
+
+  # the branch can have moved since the lockfile was recorded
+  remote$Packages$phone$Version <- "0.1.0"
+  expect_error(
+    quietly(restore(lockfile = remote, rebuild = "phone", prompt = FALSE)),
+    "pak called for test/phone@main, kevin@1[.]0[.]0"
+  )
+  expect_length(list.files(library), 0L)
+
+  # a recorded commit still fixes the version
+  remote$Packages$phone$RemoteSha <- strrep("a", 40L)
+  expect_error(
+    quietly(restore(lockfile = remote, rebuild = "phone", prompt = FALSE)),
+    "kevin.*phone.*1[.]0[.]0.*0[.]1[.]0"
+  )
+  expect_length(list.files(library), 0L)
 
 })
