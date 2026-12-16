@@ -143,15 +143,58 @@ test_that("restore() rejects incompatible lockfile versions before installing ca
     "pak called for test/phone@main"
   )
 
-  # the branch can have moved since the lockfile was recorded
+  # A branch name can look like a short commit ID. These requests, paths
+  # and URLs must keep their cached dependent and let pak resolve only phone.
   remote$Packages$phone$Version <- "0.1.0"
-  expect_error(
-    quietly(restore(lockfile = remote, rebuild = "phone", prompt = FALSE)),
-    "pak called for test/phone@main, kevin@1[.]0[.]0"
-  )
-  expect_length(list.files(library), 0L)
+  for (ref in c("main", "20240101")) {
+    remote$Packages$phone$RemoteRef <- ref
+    expect_error(
+      quietly(restore(lockfile = remote, rebuild = "phone", prompt = FALSE)),
+      paste0("pak called for test/phone@", ref, "$")
+    )
+  }
+  for (source in c("local", "url")) {
+    location <- remote
+    location$Packages$phone <- list(
+      Package = "phone",
+      Source = source,
+      Version = "0.1.0",
+      RemoteUrl = if (source == "local") "./phone" else "https://example.org/phone.tar.gz"
+    )
+    expect_error(
+      quietly(restore(lockfile = location, rebuild = "phone", prompt = FALSE)),
+      paste0("pak called for phone=", source, "::")
+    )
+  }
+
+  # Keep the cached chain jamie -> kevin -> phone. The Git subdirectory
+  # from which kevin was built cannot be expressed in a pak request.
+  local({
+    chain <- remote
+    chain$Packages$jamie <- jamie
+    chain$Packages$kevin <- list(
+      Package = "kevin",
+      Version = valid$Packages$kevin$Version,
+      Source = "Git",
+      RemoteType = "git",
+      RemoteUrl = "https://example.org/packages.git",
+      RemoteSubdir = "kevin",
+      RemoteRef = "main"
+    )
+    find <- renv_graph_install_cache_find
+    local_mocked_bindings(renv_graph_install_cache_find = function(record, project) {
+      if (record$Package == "kevin")
+        record <- valid$Packages$kevin
+      find(record, project)
+    })
+    expect_error(
+      quietly(restore(lockfile = chain, rebuild = "phone", prompt = FALSE)),
+      "pak called for test/phone@20240101$"
+    )
+  })
 
   # a recorded commit still fixes the version
+  unlink(list.files(library, full.names = TRUE), recursive = TRUE)
   remote$Packages$phone$RemoteSha <- strrep("a", 40L)
   expect_error(
     quietly(restore(lockfile = remote, rebuild = "phone", prompt = FALSE)),

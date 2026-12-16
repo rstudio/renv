@@ -828,32 +828,38 @@ renv_pak_restore_plan <- function(records, packages, project) {
 
   }
 
-  # An uncached Git branch can now provide a different version. Ask pak
-  # for its dependents too, so it resolves the branch against their actual
-  # constraints just as it does for dependencies absent from the lockfile.
-  requirements <- renv_graph_requirements(descriptions)
-  for (package in intersect(remaining, names(requirements))) {
-    record <- records[[package]]
-    source <- renv_record_source(record, normalize = TRUE)
-    if (!source %in% c("git", "github", "gitlab", "bitbucket"))
-      next
-    sha <- record$RemoteSha %||% ""
-    if (nzchar(sha) || renv_git_ref_is_commit(renv_git_ref(record), sha))
-      next
-
-    dependents <- requirements[[package]]$RequiredBy
-    remaining <- union(remaining, dependents)
-    pending <- setdiff(pending, dependents)
-    caches[dependents] <- NULL
-    requirements[[package]] <- NULL
-  }
-
   list(
     caches = caches,
     pending = pending,
     remaining = remaining,
-    requirements = requirements
+    requirements = renv_graph_requirements(descriptions)
   )
+
+}
+
+# A cache entry has a known version. For requests delegated to pak, only
+# a versioned repository request or a fixed commit pins the version. Paths,
+# URLs and branches can have changed since the lockfile was written.
+renv_pak_restore_version <- function(record, cache) {
+
+  if (!is.null(cache))
+    return(renv_description_read(cache)$Version)
+
+  source <- renv_record_source(record, normalize = TRUE)
+  if (source %in% c("repository", "standard", "bioconductor")) {
+    ref <- record$RemotePkgRef
+    if (is.null(ref) || endsWith(ref, paste0("@", record$Version)))
+      return(record$Version)
+  }
+
+  if (source %in% c("git", "github", "gitlab", "bitbucket")) {
+    sha <- record$RemoteSha %||% ""
+    ref <- renv_git_ref(record)
+    if (nzchar(sha) || (nchar(ref) >= 40L && renv_git_ref_is_commit(ref, sha)))
+      return(record$Version)
+  }
+
+  NULL
 
 }
 
@@ -864,8 +870,7 @@ renv_pak_restore_check <- function(records, plan) {
   restoring <- c(names(plan$caches), plan$remaining)
   for (package in intersect(restoring, names(requirements))) {
     reqs <- requirements[[package]]
-    version <- records[[package]]$Version
-    # pak resolves the version of a remote the lockfile doesn't pin
+    version <- renv_pak_restore_version(records[[package]], plan$caches[[package]])
     if (is.null(version))
       next
 
