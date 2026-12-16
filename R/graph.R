@@ -1959,7 +1959,13 @@ renv_graph_url_cellar <- function(desc) {
   name <- renv_retrieve_repos_archive_name(as.list(desc), type)
   href <- file.path(url, name)
 
-  destfile <- renv_retrieve_path(as.list(desc), type = type, name = name)
+  # Projects can select different builds of the same version. Keep an
+  # update's private copy for the session, so the returned record can
+  # still be passed to retrieve() once installation has finished.
+  destfile <- if (renv_graph_cellar_selected(desc))
+    file.path(tempfile("renv-cellar-"), name)
+  else
+    renv_retrieve_path(as.list(desc), type = type, name = name)
 
   list(
     url       = href,
@@ -2113,16 +2119,7 @@ renv_graph_install <- function(descriptions) {
       names(alternates) <- names(downloadable)
 
       for (pkg in names(downloadable)) {
-        info <- downloadable[[pkg]]
-
-        # Different projects can have different builds of the same version.
-        # Keep a selected cellar update private through installation.
-        if (identical(info$type, "cellar") && renv_graph_cellar_selected(descriptions[[pkg]])) {
-          downloadable[[pkg]]$destfile <- file.path(staging, basename(info$url))
-          next
-        }
-
-        destfile <- info$destfile
+        destfile <- downloadable[[pkg]]$destfile
         if (renv_retrieve_path_staged(destfile)) {
           destinations[[pkg]] <- destfile
           alternates[[pkg]] <- renv_retrieve_path_candidates(destfile)
@@ -2234,11 +2231,10 @@ renv_graph_install <- function(descriptions) {
         # Retry the same cellar archive even if another type is available.
         # As for parallel retrieval, work on a copy of the original.
         info <- urlinfo[[pkg]]
-        if (identical(info$type, "cellar") && renv_graph_cellar_selected(restore$records[[pkg]])) {
+        if (identical(info$type, "cellar") && renv_graph_cellar_selected(descriptions[[pkg]])) {
           path <- renv_url_local_path(info$url)
-          copy <- file.path(staging, basename(path))
-          renv_file_copy(path, copy, overwrite = TRUE)
-          restore$records[[pkg]]$Path <- copy
+          renv_file_copy(path, info$destfile, overwrite = TRUE)
+          restore$records[[pkg]]$Path <- info$destfile
         }
 
         renv_retrieve_impl_one(pkg)
@@ -2289,8 +2285,8 @@ renv_graph_install <- function(descriptions) {
       if (!is.null(info$repourl))
         record <- renv_record_tag(record, info$pkgtype, info$repourl, info$reponame)
 
-      # tag cellar records with their file URI
-      if (!is.null(info$cellarurl))
+      # A selected cellar update already carries its file URI and build type.
+      if (!is.null(info$cellarurl) && !renv_graph_cellar_selected(desc))
         record <- renv_record_tag(record, info$type, info$cellarurl, "__renv_cellar__")
 
       # print progress for packages not already reported by the callback

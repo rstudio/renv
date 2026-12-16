@@ -485,7 +485,7 @@ test_that("update() reads dependencies from the selected cellar archive", {
 
   # Simulate a second project publishing a different build of 2.0.0
   # after our download has finished but before installation starts.
-  shared <- renv_graph_url_cellar(selected)$destfile
+  shared <- renv_retrieve_path(selected, type = "source", name = selected$File)
   prepare <- renv_graph_install_unpack_and_prepare
   replaced <- FALSE
   local_mocked_bindings(
@@ -499,13 +499,19 @@ test_that("update() reads dependencies from the selected cellar archive", {
     }
   )
 
-  update("cellarmetadata")
+  updated <- update("cellarmetadata")
   expect_true(replaced)
+  expect_identical(attr(updated$cellarmetadata, "type"), "source")
   expect_identical(renv_description_read(shared)$Title, "Other build")
   expect_false(renv_package_installed("repoimport"))
   expect_identical(renv_package_version("cellarmetadata"), "2.0.0")
   expect_identical(renv_description_read(package = "cellarmetadata")$Imports, "cellarimport")
   expect_true(renv_package_installed("cellarimport"))
+
+  # The returned record should remain usable after private staging ends.
+  renv::remove("cellarmetadata")
+  archive <- retrieve(updated["cellarmetadata"])
+  expect_identical(renv_description_read(archive[["cellarmetadata"]])$Imports, "cellarimport")
 
 })
 
@@ -581,9 +587,14 @@ test_that("a failed parallel transfer retries the selected cellar source", {
   local_mocked_bindings(
     renv_download_parallel = function(urls, ...) named(rep(NA_character_, length(urls)), names(urls))
   )
-  update("cellarmetadata", type = "source", rebuild = TRUE)
+  updated <- update("cellarmetadata", type = "source", rebuild = TRUE)
+  expect_identical(attr(updated$cellarmetadata, "type"), "source")
   expect_identical(renv_description_read(package = "cellarmetadata")$Imports, "cellarimport")
   expect_true(renv_package_installed("cellarimport"))
+
+  renv::remove("cellarmetadata")
+  archive <- retrieve(updated["cellarmetadata"])
+  expect_identical(renv_description_read(archive[["cellarmetadata"]])$Imports, "cellarimport")
 
 })
 
