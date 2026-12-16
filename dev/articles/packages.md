@@ -96,16 +96,15 @@ be affected.
 
 ## Testing
 
-While developing your package, you may want to use a continuous
-integration service (such as [Travis CI](https://www.travis-ci.com)) to
-build and test your package remotely. You can use renv to help
-facilitate this testing – see the [Continuous
-Integration](https://rstudio.github.io/renv/dev/articles/ci.md) vignette
-for more information. In particular, clever use of the renv cache can
-help save time that might normally be spent on package installation. See
-<https://github.com/rstudio/renv/blob/main/.github/workflows/R-CMD-check.yaml>
-for an example of how renv uses itself for package management in its own
-CI tests.
+For an R package, a CI job can restore `renv.lock` to test against the
+versions you use locally. A separate job can install the current
+dependencies declared in `DESCRIPTION` to test compatibility with the
+package versions users can install today.
+
+See [Checking an R package against current
+dependencies](https://rstudio.github.io/renv/dev/articles/ci.html#checking-an-r-package-against-current-dependencies)
+for a GitHub Actions example that keeps renv active during local
+development.
 
 ## Submitting to CRAN
 

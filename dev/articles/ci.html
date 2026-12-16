@@ -102,9 +102,8 @@ the project library from <code>renv.lock</code>.</p></li>
 <li><p>Cache the project library and global renv cache on the CI
 service.</p></li>
 </ol>
-<p>Note that this workflow is not generally a good fit for CRAN
-packages, because CRAN itself runs <code>R CMD check</code> using the
-latest version of all dependencies.</p>
+<p>For package development, you can also <a href="#checking-an-r-package-against-current-dependencies">check against
+current dependencies</a>.</p>
 <div class="section level2">
 <h2 id="github-actions">GitHub actions<a class="anchor" aria-label="anchor" href="#github-actions"></a>
 </h2>
@@ -174,6 +173,34 @@ on GitHub actions.</p>
 </div>
 </div>
 <div class="section level2">
+<h2 id="checking-an-r-package-against-current-dependencies">Checking an R package against current dependencies<a class="anchor" aria-label="anchor" href="#checking-an-r-package-against-current-dependencies"></a>
+</h2>
+<p>Use a separate check job to test an R package against the current
+versions of its dependencies. Keep the renv files in version control for
+local development and for jobs that restore <code>renv.lock</code>.</p>
+<p>Set <code>RENV_CONFIG_AUTOLOADER_ENABLED</code> to
+<code>"false"</code> for the check job. R still reads the project’s
+<code>.Rprofile</code>, and renv skips activation. The dependency step
+then installs the dependencies declared in <code>DESCRIPTION</code> into
+the job’s R library.</p>
+<div class="sourceCode" id="cb3"><pre class="sourceCode yaml"><code class="sourceCode yaml"><span id="cb3-1"><a href="#cb3-1" tabindex="-1"></a><span class="fu">jobs</span><span class="kw">:</span></span>
+<span id="cb3-2"><a href="#cb3-2" tabindex="-1"></a><span class="at">  </span><span class="fu">package-check</span><span class="kw">:</span></span>
+<span id="cb3-3"><a href="#cb3-3" tabindex="-1"></a><span class="at">    </span><span class="fu">runs-on</span><span class="kw">:</span><span class="at"> ubuntu-latest</span></span>
+<span id="cb3-4"><a href="#cb3-4" tabindex="-1"></a><span class="at">    </span><span class="fu">env</span><span class="kw">:</span></span>
+<span id="cb3-5"><a href="#cb3-5" tabindex="-1"></a><span class="at">      </span><span class="fu">RENV_CONFIG_AUTOLOADER_ENABLED</span><span class="kw">:</span><span class="at"> </span><span class="st">"false"</span></span>
+<span id="cb3-6"><a href="#cb3-6" tabindex="-1"></a><span class="at">    </span><span class="fu">steps</span><span class="kw">:</span></span>
+<span id="cb3-7"><a href="#cb3-7" tabindex="-1"></a><span class="at">      </span><span class="kw">-</span><span class="at"> </span><span class="fu">uses</span><span class="kw">:</span><span class="at"> actions/checkout@v6</span></span>
+<span id="cb3-8"><a href="#cb3-8" tabindex="-1"></a><span class="at">      </span><span class="kw">-</span><span class="at"> </span><span class="fu">uses</span><span class="kw">:</span><span class="at"> r-lib/actions/setup-r@v2</span></span>
+<span id="cb3-9"><a href="#cb3-9" tabindex="-1"></a><span class="at">      </span><span class="kw">-</span><span class="at"> </span><span class="fu">uses</span><span class="kw">:</span><span class="at"> r-lib/actions/setup-r-dependencies@v2</span></span>
+<span id="cb3-10"><a href="#cb3-10" tabindex="-1"></a><span class="at">        </span><span class="fu">with</span><span class="kw">:</span></span>
+<span id="cb3-11"><a href="#cb3-11" tabindex="-1"></a><span class="at">          </span><span class="fu">extra-packages</span><span class="kw">:</span><span class="at"> any::rcmdcheck</span></span>
+<span id="cb3-12"><a href="#cb3-12" tabindex="-1"></a><span class="at">          </span><span class="fu">needs</span><span class="kw">:</span><span class="at"> check</span></span>
+<span id="cb3-13"><a href="#cb3-13" tabindex="-1"></a><span class="at">      </span><span class="kw">-</span><span class="at"> </span><span class="fu">uses</span><span class="kw">:</span><span class="at"> r-lib/actions/check-r-package@v2</span></span></code></pre></div>
+<p>The <a href="https://github.com/r-lib/actions/blob/v2-branch/examples/check-standard.yaml" class="external-link">r-lib
+package check workflow</a> shows a larger matrix for testing multiple R
+versions and operating systems.</p>
+</div>
+<div class="section level2">
 <h2 id="generating-a-lockfile-in-ci">Generating a lockfile in CI<a class="anchor" aria-label="anchor" href="#generating-a-lockfile-in-ci"></a>
 </h2>
 <p>In some CI workflows, you may want to generate or update a lockfile
@@ -182,7 +209,7 @@ can be resolved, or to produce a lockfile artifact in a lightweight
 container that doesn’t have compilation tools.</p>
 <p><code><a href="../reference/plan.html">renv::plan()</a></code> resolves the packages required by a project
 and writes a lockfile, without installing anything:</p>
-<div class="sourceCode" id="cb3"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb4"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="co"># resolve all project dependencies and write renv.lock</span></span>
 <span><span class="fu">renv</span><span class="fu">::</span><span class="fu"><a href="../reference/plan.html">plan</a></span><span class="op">(</span><span class="op">)</span></span>
 <span></span>
@@ -199,7 +226,7 @@ installation would be impractical.</p>
 one step and install them in a later step. <code><a href="../reference/retrieve.html">renv::retrieve()</a></code>
 downloads the packages required by a project (or a lockfile) without
 installing them:</p>
-<div class="sourceCode" id="cb4"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb5"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="co"># download all packages required by the lockfile</span></span>
 <span><span class="fu">renv</span><span class="fu">::</span><span class="fu"><a href="../reference/retrieve.html">retrieve</a></span><span class="op">(</span><span class="op">)</span></span>
 <span></span>
@@ -214,18 +241,18 @@ re-downloading.</p>
 </h2>
 <p>The following template can be used as a base when using renv with <a href="https://about.gitlab.com/solutions/continuous-integration/" class="external-link">GitLab
 CI</a>:</p>
-<div class="sourceCode" id="cb5"><pre class="sourceCode yaml"><code class="sourceCode yaml"><span id="cb5-1"><a href="#cb5-1" tabindex="-1"></a><span class="fu">variables</span><span class="kw">:</span></span>
-<span id="cb5-2"><a href="#cb5-2" tabindex="-1"></a><span class="at">  </span><span class="fu">RENV_PATHS_ROOT</span><span class="kw">:</span><span class="at"> ${CI_PROJECT_DIR}/renv</span></span>
-<span id="cb5-3"><a href="#cb5-3" tabindex="-1"></a></span>
-<span id="cb5-4"><a href="#cb5-4" tabindex="-1"></a><span class="fu">cache</span><span class="kw">:</span></span>
-<span id="cb5-5"><a href="#cb5-5" tabindex="-1"></a><span class="at">  </span><span class="fu">key</span><span class="kw">:</span><span class="at"> ${CI_PROJECT_NAME}</span></span>
-<span id="cb5-6"><a href="#cb5-6" tabindex="-1"></a><span class="at">  </span><span class="fu">paths</span><span class="kw">:</span></span>
-<span id="cb5-7"><a href="#cb5-7" tabindex="-1"></a><span class="at">    </span><span class="kw">-</span><span class="at"> ${RENV_PATHS_ROOT}</span></span>
-<span id="cb5-8"><a href="#cb5-8" tabindex="-1"></a></span>
-<span id="cb5-9"><a href="#cb5-9" tabindex="-1"></a><span class="fu">before_script</span><span class="kw">:</span></span>
-<span id="cb5-10"><a href="#cb5-10" tabindex="-1"></a><span class="kw">  - </span><span class="at">&lt; ... other pre-deploy steps ... </span><span class="ch">&gt;</span></span>
-<span id="cb5-11"><a href="#cb5-11" tabindex="-1"></a><span class="at">  </span><span class="kw">-</span><span class="at"> Rscript -e "if (!requireNamespace('renv', quietly = TRUE)) install.packages('renv')"</span></span>
-<span id="cb5-12"><a href="#cb5-12" tabindex="-1"></a><span class="at">  </span><span class="kw">-</span><span class="at"> Rscript -e "renv::restore()"</span></span></code></pre></div>
+<div class="sourceCode" id="cb6"><pre class="sourceCode yaml"><code class="sourceCode yaml"><span id="cb6-1"><a href="#cb6-1" tabindex="-1"></a><span class="fu">variables</span><span class="kw">:</span></span>
+<span id="cb6-2"><a href="#cb6-2" tabindex="-1"></a><span class="at">  </span><span class="fu">RENV_PATHS_ROOT</span><span class="kw">:</span><span class="at"> ${CI_PROJECT_DIR}/renv</span></span>
+<span id="cb6-3"><a href="#cb6-3" tabindex="-1"></a></span>
+<span id="cb6-4"><a href="#cb6-4" tabindex="-1"></a><span class="fu">cache</span><span class="kw">:</span></span>
+<span id="cb6-5"><a href="#cb6-5" tabindex="-1"></a><span class="at">  </span><span class="fu">key</span><span class="kw">:</span><span class="at"> ${CI_PROJECT_NAME}</span></span>
+<span id="cb6-6"><a href="#cb6-6" tabindex="-1"></a><span class="at">  </span><span class="fu">paths</span><span class="kw">:</span></span>
+<span id="cb6-7"><a href="#cb6-7" tabindex="-1"></a><span class="at">    </span><span class="kw">-</span><span class="at"> ${RENV_PATHS_ROOT}</span></span>
+<span id="cb6-8"><a href="#cb6-8" tabindex="-1"></a></span>
+<span id="cb6-9"><a href="#cb6-9" tabindex="-1"></a><span class="fu">before_script</span><span class="kw">:</span></span>
+<span id="cb6-10"><a href="#cb6-10" tabindex="-1"></a><span class="kw">  - </span><span class="at">&lt; ... other pre-deploy steps ... </span><span class="ch">&gt;</span></span>
+<span id="cb6-11"><a href="#cb6-11" tabindex="-1"></a><span class="at">  </span><span class="kw">-</span><span class="at"> Rscript -e "if (!requireNamespace('renv', quietly = TRUE)) install.packages('renv')"</span></span>
+<span id="cb6-12"><a href="#cb6-12" tabindex="-1"></a><span class="at">  </span><span class="kw">-</span><span class="at"> Rscript -e "renv::restore()"</span></span></code></pre></div>
 </div>
   </main><aside class="col-md-3"><nav id="toc" aria-label="Table of contents"><h2>On this page</h2>
     </nav></aside>

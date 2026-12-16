@@ -750,6 +750,10 @@ configuration option).
 
 ### Other improvements and fixes
 
+- Bootstrap now uses the `.zip` archive extension for Windows ARM64
+  binaries when the repository index omits the filename.
+  ([\#2663](https://github.com/rstudio/renv/issues/2663))
+
 - [`renv::status()`](https://rstudio.github.io/renv/dev/reference/status.md)
   now says how to install the packages a project uses but does not have
   installed: with
