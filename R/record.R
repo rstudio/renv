@@ -83,6 +83,11 @@ record <- function(records,
   for (i in seq_along(records)) {
     if (enrichable[[i]] && identical(records[[i]][["Source"]], "URL"))
       records[[i]][["Path"]] <- NULL
+
+    # A private cellar download lasts only for the current session.
+    private <- attr(records[[i]], "cellar_download", exact = TRUE)
+    if (!is.null(private) && identical(records[[i]][["Path"]], private))
+      records[[i]][["Path"]] <- NULL
   }
 
   names(records) <- enum_chr(records, function(package, record) {

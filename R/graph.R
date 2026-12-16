@@ -798,11 +798,10 @@ renv_graph_description_cellar <- function(record) {
   if (inherits(desc, "error"))
     return(record)
 
-  # For an update we just read the top-level package. A RemoteSubdir
-  # inside its DESCRIPTION belongs to the original repository. Leave it
-  # in the archive and install the same top-level package we resolved.
-  if (renv_graph_cellar_selected(record))
-    desc$RemoteSubdir <- NULL
+  # RemoteSubdir in a repacked archive describes the original repository.
+  # Install the top-level package we just read, keeping any subdirectory
+  # explicitly specified by the caller on the record itself.
+  desc$RemoteSubdir <- NULL
 
   # merge dependency (and any other) fields from the DESCRIPTION into the
   # resolved record, keeping the record's Source and cellar tags so the
@@ -2285,6 +2284,11 @@ renv_graph_install <- function(descriptions) {
       desc <- descriptions[[package]]
       record <- as.list(desc)
       record$Path <- info$destfile
+
+      # Remember which path we supplied so record() can omit it while
+      # preserving any path the caller explicitly substitutes.
+      if (identical(urlinfo[[package]]$type, "cellar") && renv_graph_cellar_selected(desc))
+        attr(record, "cellar_download") <- record$Path
 
       # tag repository records so renv_package_augment can write
       # RemoteRepos / RemoteReposName into the installed DESCRIPTION

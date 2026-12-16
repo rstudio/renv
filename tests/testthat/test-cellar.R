@@ -416,8 +416,7 @@ test_that("update() reads dependencies from the selected cellar archive", {
   renv_scope_options(renv.config.cache.enabled = TRUE)
   renv_tests_scope_repos_custom(c(
     "Package: cellarmetadata\nVersion: 2.0.0\nImports: repoimport",
-    "Package: repoimport\nVersion: 1.0.0",
-    "Package: cellarimport\nVersion: 1.0.0"
+    "Package: repoimport\nVersion: 1.0.0"
   ))
 
   # Cache a different build of the version we're about to update to.
@@ -465,6 +464,16 @@ test_that("update() reads dependencies from the selected cellar archive", {
       file.path("cellarmetadata", "DESCRIPTION")
     )
     tar(other, "cellarmetadata", compression = "gzip")
+
+    # The update also discovers a repacked dependency only in the cellar.
+    example <- file.path("cellarimport", "inst", "examples", "upstream", "pkg")
+    ensure_directory(example)
+    writeLines(c("Package: example", "Version: 0.1.0"), file.path(example, "DESCRIPTION"))
+    writeLines(
+      c("Package: cellarimport", "Version: 1.0.0", "RemoteSubdir: upstream/pkg"),
+      file.path("cellarimport", "DESCRIPTION")
+    )
+    tar(file.path(cellar, "cellarimport_1.0.0.tar.gz"), "cellarimport", compression = "gzip")
   })
 
   # An exact cache hit should use the dependencies of that build.
@@ -521,6 +530,21 @@ test_that("update() reads dependencies from the selected cellar archive", {
   # The returned record should remain usable after private staging ends.
   renv::remove("cellarmetadata")
   archive <- retrieve(updated["cellarmetadata"])
+  expect_identical(renv_description_read(archive[["cellarmetadata"]])$Imports, "cellarimport")
+
+  # Only the private download path is transient. An explicit replacement
+  # must still be recorded as supplied.
+  explicit <- updated["cellarmetadata"]
+  explicit$cellarmetadata$Path <- file.path(cellar, selected$File)
+  saved <- record(explicit, lockfile = lock)
+  expect_identical(saved$Packages$cellarmetadata$Path, explicit$cellarmetadata$Path)
+
+  renv_lockfile_write(renv_lockfile_init(getwd()), "renv.lock")
+  record(updated["cellarmetadata"], lockfile = "renv.lock")
+  saved <- renv_lockfile_read("renv.lock")
+  expect_null(saved$Packages$cellarmetadata$Path)
+  expect_true(file.remove(updated$cellarmetadata$Path))
+  archive <- retrieve(lockfile = "renv.lock")
   expect_identical(renv_description_read(archive[["cellarmetadata"]])$Imports, "cellarimport")
 
 })
