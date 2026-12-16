@@ -739,18 +739,20 @@ renv_pak_link_inode <- function(path) {
   NULL
 }
 
-# A directory rename cannot replace an occupied link. For Unix symlinks
-# a physical link preserves the inode and fails if the
-# name already exists. Passing the parent prevents following a rival
-# directory or link. Both entries have the same basename.
+# A physical link preserves the inode and fails if the name already
+# exists. Passing the parent prevents following a rival directory or
+# link. Both entries have the same basename.
+renv_pak_restore_link <- function(source, target) {
+  args <- c("-P", "--", renv_shell_path(source), renv_shell_path(dirname(target)))
+  status <- catchall(system2("ln", args, stdout = FALSE, stderr = FALSE))
+  identical(status, 0L)
+}
+
 renv_pak_restore_entry <- function(source, target) {
   if (renv_file_exists(target))
     return(FALSE)
-  if (renv_platform_unix() && nzchar(Sys.readlink(source))) {
-    args <- c("-P", "--", renv_shell_path(source), renv_shell_path(dirname(target)))
-    status <- catchall(system2("ln", args, stdout = FALSE, stderr = FALSE))
-    return(identical(status, 0L))
-  }
+  if (renv_platform_unix() && nzchar(Sys.readlink(source)))
+    return(renv_pak_restore_link(source, target))
   renv_file_rename(source, target)
 }
 
@@ -803,7 +805,7 @@ renv_pak_restore_publish <- function(packages, staging, library, links) {
     for (link in symlinks) {
       probe <- file.path(private, ".probe", basename(link))
       ensure_parent_directory(probe)
-      if (!renv_pak_restore_entry(link, probe) || !file.remove(probe))
+      if (!renv_pak_restore_link(link, probe) || !file.remove(probe))
         stopf("could not prepare cache links in %s", renv_path_pretty(library))
     }
   }

@@ -239,15 +239,25 @@ test_that("transactional restore rolls back cache changes on pak errors (#2659)"
     renv_scope_options(renv.config.cache.symlinks = TRUE, renv.cache.linkable = TRUE)
     library <- create_library()
     entry <- renv_pak_restore_entry
-    unavailable <- renv_platform_unix()
     local_mocked_bindings(renv_pak_restore_entry = function(source, target) {
-      if (unavailable && basename(dirname(target)) == ".probe" && dirname(source) == library)
-        return(FALSE)
       if (target == file.path(library, "biscuit"))
         return(FALSE)
       entry(source, target)
     })
-    if (unavailable) {
+    if (renv_platform_unix()) {
+      link <- renv_pak_restore_link
+      action <- "deny"
+      local_mocked_bindings(renv_pak_restore_link = function(source, target) {
+        if (dirname(source) == library) {
+          if (action == "deny")
+            return(FALSE)
+          if (action == "replace") {
+            unlink(source)
+            write_package(library, "bread", "3.0.0")
+          }
+        }
+        link(source, target)
+      })
       # A staged link may succeed while an original link cannot be restored.
       old <- file.path(cache, "old-bread")
       target <- file.path(library, "bread")
@@ -259,7 +269,7 @@ test_that("transactional restore rolls back cache changes on pak errors (#2659)"
       )
       expect_equal(Sys.readlink(target), old)
       expect_equal(version(library), "1.0.0")
-      unavailable <- FALSE
+      action <- "allow"
     }
     expect_error(
       quietly(restore_library(library, names(cached))),
@@ -267,6 +277,15 @@ test_that("transactional restore rolls back cache changes on pak errors (#2659)"
     )
     expect_equal(version(library), "1.0.0")
     expect_setequal(packages(library), "bread")
+
+    if (renv_platform_unix()) {
+      action <- "replace"
+      expect_error(
+        quietly(restore_library(library, names(cached))),
+        "could not prepare cache links"
+      )
+      expect_equal(version(library), "3.0.0")
+    }
   })
 
   # A separate copy or link to the same cache entry belongs to another session.
