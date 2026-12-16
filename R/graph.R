@@ -28,7 +28,8 @@ renv_graph_init <- function(remotes,
   # are resolved from the correct source (e.g. GitHub) even when the
   # caller doesn't explicitly include them in 'records'. this includes
   # Remotes for packages that are only indirect dependencies
-  pinned <- exact <- character()
+  pinned <- names(attr(records, "remotes")) %||% character()
+  exact <- attr(records, "exact") %||% character()
   if (!is.null(project) && config$install.remotes()) {
     projrecords <- renv_project_remotes(project)
     projremotes <- attr(projrecords, "remotes")
@@ -120,6 +121,8 @@ renv_graph_init <- function(remotes,
     for (package in intersect(candidates, names(descriptions))) {
 
       desc <- descriptions[[package]]
+      if (!is.null(attr(desc, "record_error", exact = TRUE)))
+        next
       record <- attr(desc, "record")
       choice <- choices[[package]]
       if (!identical(record, choice$record))
@@ -193,6 +196,14 @@ renv_graph_init <- function(remotes,
     seen <- c(seen, list(choices))
     choices <- needed
 
+  }
+
+  # A lazy record on a discarded path needn't be available. Propagate
+  # failures for every package that remains in the final graph.
+  for (desc in descriptions) {
+    error <- attr(desc, "record_error", exact = TRUE)
+    if (!is.null(error))
+      stop(error)
   }
 
   # warn about any remaining unsatisfied version requirements
@@ -276,15 +287,29 @@ renv_graph_resolve <- function(remote,
       record <- sources[[remote]] %||% record
     record
   }
-  record <- record %||% renv_remotes_resolve(remote)
 
-  # Unpinned project records infer a version from the library. For a
-  # package we can reuse, read and validate that description once below
-  # instead. Still resolve project Remotes and exact versions as specified.
-  if (is.function(record)) {
-    infer <- reuse && config$install.remotes() &&
-      !renv_graph_pinned_record(remote, records, pinned)
-    record <- if (infer) renv_remotes_resolve(remote) else record()
+  # Unpinned project records normally infer a version from the library.
+  # Read and validate the installed description below instead, even when
+  # processing of dependency Remotes is disabled.
+  if (is.function(record) && reuse && !renv_graph_pinned_record(remote, records, pinned))
+    record <- NULL
+
+  # A spec can require a network lookup. Resolve it once per graph, but
+  # register it as a source only while its declaring package is reachable.
+  if (is.null(record) && is.character(remote)) {
+    key <- paste0("spec:", remote)
+    record <- metadata[[key]] <- metadata[[key]] %||% renv_remotes_resolve(remote)
+  } else if (is.function(record)) {
+    key <- paste0("project:", remote)
+    record <- catch(metadata[[key]] <- metadata[[key]] %||% record())
+    if (inherits(record, "error")) {
+      if (!reuse)
+        stop(record)
+      envir[[remote]] <- structure(list(Package = remote), record_error = record)
+      return(character())
+    }
+  } else if (is.null(record)) {
+    record <- renv_remotes_resolve(remote)
   }
 
   # pak from r-lib is installed from the repository for this platform
@@ -391,6 +416,7 @@ renv_graph_resolve <- function(remote,
         sources  = sources,
         records  = records,
         override = TRUE,
+        metadata = metadata,
         pinned   = pinned
       ))
     }

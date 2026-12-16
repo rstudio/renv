@@ -195,6 +195,11 @@ test_that("a broken installed description on a discarded path does not prevent u
   expect_equal(graph$sauce$Version, "2.0.0")
   renv_dcf_write(desc, file = file.path(sauce, "DESCRIPTION"))
   writeLines("Imports: herb", "DESCRIPTION")
+  local({
+    renv_scope_options(renv.config.install.remotes = FALSE)
+    graph <- renv_graph_init("dish", renv_project_remotes(project), project)
+    expect_setequal(names(graph), c("dish", "sauce"))
+  })
 
   graph <- renv_graph_init("dish", project = project)
   expect_setequal(names(graph), c("dish", "sauce"))
@@ -375,5 +380,62 @@ test_that("a required upgrade tries the requested source before other repositori
     graph <- renv_graph_init(dish, project = project)
     expect_equal(graph$spice$Version, "2.0.0")
   }
+
+})
+
+test_that("a failed lazy project remote is reported only if still needed", {
+
+  project <- renv_tests_scope()
+  renv_tests_scope_repos_custom(list(
+    "Package: dish\nVersion: 1.0.0\nImports: sauce (>= 2.0.0)",
+    "Package: sauce\nVersion: 2.0.0"
+  ))
+  sauce <- file.path(renv_libpaths_active(), "sauce")
+  ensure_directory(sauce)
+  desc <- list(Package = "sauce", Version = "1.0.0", Imports = "herb")
+  renv_dcf_write(desc, file = file.path(sauce, "DESCRIPTION"))
+  writeLines("Remotes: herb=owner/herb", "DESCRIPTION")
+  resolve <- renv_remotes_resolve
+  local_mocked_bindings(renv_remotes_resolve = function(spec, ...) {
+    if (identical(spec, "herb=owner/herb")) stop("unavailable herb")
+    resolve(spec, ...)
+  })
+  graph <- renv_graph_init("dish", project = project)
+  expect_setequal(names(graph), c("dish", "sauce"))
+  expect_error(renv_graph_init("herb", project = project), "unavailable herb")
+
+})
+
+test_that("rebuilding the graph reuses a resolved remote specification", {
+
+  project <- renv_tests_scope()
+  renv_tests_scope_repos_custom(list("Package: sauce\nVersion: 2.0.0"))
+  sauce <- file.path(renv_libpaths_active(), "sauce")
+  dish <- file.path(project, "dish")
+  ensure_directory(c(sauce, dish))
+  desc <- list(Package = "sauce", Version = "1.0.0")
+  renv_dcf_write(desc, file = file.path(sauce, "DESCRIPTION"))
+  desc <- list(
+    Package = "dish",
+    Version = "1.0.0",
+    Imports = "sauce (>= 2.0.0), spice",
+    Remotes = "owner/spice"
+  )
+  renv_dcf_write(desc, file = file.path(dish, "DESCRIPTION"))
+  calls <- 0L
+  resolve <- renv_remotes_resolve
+  local_mocked_bindings(
+    renv_remotes_resolve = function(spec, ...) {
+      if (!identical(spec, "owner/spice"))
+        return(resolve(spec, ...))
+      calls <<- calls + 1L
+      if (calls > 1L) stop("remote unavailable")
+      list(Package = "spice", Version = "1.0.0", Source = "GitHub", RemoteSha = "abc123")
+    },
+    renv_graph_description_github = function(record) record
+  )
+  graph <- renv_graph_init(dish, project = project)
+  expect_equal(graph$spice$RemoteSha, "abc123")
+  expect_equal(calls, 1L)
 
 })
