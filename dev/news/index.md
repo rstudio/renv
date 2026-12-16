@@ -16,6 +16,14 @@
 - [`renv::install()`](https://rstudio.github.io/renv/dev/reference/install.md)
   and
   [`renv::restore()`](https://rstudio.github.io/renv/dev/reference/restore.md)
+  now tell binary packages from source packages by reading each
+  downloaded tarball’s headers, rather than by starting `tar` to list
+  the whole archive. On macOS, this makes installing 100 binary packages
+  about 2 seconds faster.
+
+- [`renv::install()`](https://rstudio.github.io/renv/dev/reference/install.md)
+  and
+  [`renv::restore()`](https://rstudio.github.io/renv/dev/reference/restore.md)
   now report, before installing anything, which packages are not
   available as binaries and so will be compiled from source. On Windows,
   when Rtools is not installed, the report also names the version of
