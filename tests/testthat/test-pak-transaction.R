@@ -50,6 +50,16 @@ test_that("transactional restore rolls back cache changes on pak errors (#2659)"
     toast = record("toast", "1.0.0")
   )
 
+  restore_library <- function(library, packages = NULL, transactional = TRUE, prompt = FALSE) {
+    restore(
+      lockfile = lockfile,
+      library = library,
+      transactional = transactional,
+      packages = packages,
+      prompt = prompt
+    )
+  }
+
   local_mocked_bindings(
     proceed = function(...) TRUE,
     renv_pak_init = function(...) invisible(NULL),
@@ -70,19 +80,14 @@ test_that("transactional restore rolls back cache changes on pak errors (#2659)"
   )
 
   library <- create_library()
-  expect_error(
-    quietly(restore(lockfile = lockfile, library = library,
-                    transactional = TRUE, prompt = FALSE)),
-    "mock pak failure"
-  )
+  expect_error(quietly(restore_library(library)), "mock pak failure")
   expect_equal(version(library), "1.0.0")
   expect_setequal(packages(library), "bread")
 
   library <- create_library()
   write_package(library, "toast", "0.9.0")
   expect_error(
-    quietly(restore(lockfile = lockfile, library = library,
-                    transactional = TRUE, prompt = TRUE)),
+    quietly(restore_library(library, prompt = TRUE)),
     "Aborted."
   )
   expect_equal(version(library), "1.0.0")
@@ -91,18 +96,14 @@ test_that("transactional restore rolls back cache changes on pak errors (#2659)"
 
   library <- create_library()
   expect_error(
-    quietly(restore(lockfile = lockfile, library = library,
-                    transactional = FALSE, prompt = FALSE)),
+    quietly(restore_library(library, transactional = FALSE)),
     "mock pak failure"
   )
   expect_equal(version(library), "2.0.0")
   expect_setequal(packages(library), c("bread", "biscuit"))
 
   library <- create_library()
-  expect_no_error(
-    quietly(restore(lockfile = lockfile, library = library,
-                    transactional = TRUE, packages = names(cached), prompt = FALSE))
-  )
+  expect_no_error(quietly(restore_library(library, names(cached))))
   expect_equal(version(library), "2.0.0")
   expect_setequal(packages(library), c("bread", "biscuit"))
 
@@ -116,11 +117,7 @@ test_that("transactional restore rolls back cache changes on pak errors (#2659)"
         stop("mock cache failure")
       copy(source, target, ...)
     })
-    expect_error(
-      quietly(restore(lockfile = lockfile, library = library,
-                      transactional = TRUE, prompt = FALSE)),
-      "mock cache failure"
-    )
+    expect_error(quietly(restore_library(library)), "mock cache failure")
   })
   expect_equal(version(library), "1.0.0")
   expect_equal(version(library, "biscuit"), "0.5.0")
@@ -130,15 +127,14 @@ test_that("transactional restore rolls back cache changes on pak errors (#2659)"
   local({
     rename <- renv_file_rename
     local_mocked_bindings(renv_file_rename = function(source, target) {
-      if (target == file.path(library, "biscuit") && basename(source) == "biscuit") {
+      if (target == file.path(library, "biscuit") && dirname(dirname(source)) == library) {
         expect_equal(version(library), "2.0.0")
         return(FALSE)
       }
       rename(source, target)
     })
     expect_error(
-      quietly(restore(lockfile = lockfile, library = library,
-                      transactional = TRUE, packages = names(cached), prompt = FALSE)),
+      quietly(restore_library(library, names(cached))),
       "could not install .*biscuit"
     )
   })
@@ -158,14 +154,16 @@ test_that("transactional restore rolls back cache changes on pak errors (#2659)"
         rename(source, target)
       },
       renv_file_copy_dir_impl = function(source, target) {
-        if (dirname(dirname(source)) == staging)
-          stop("mock cross-volume failure")
-        copy(source, target)
+        if (dirname(dirname(source)) != staging)
+          return(copy(source, target))
+        ensure_directory(target)
+        file.copy(file.path(source, "DESCRIPTION"), target)
+        warning("mock cross-volume failure")
+        invisible(NULL)
       }
     )
     expect_error(
-      quietly(restore(lockfile = lockfile, library = library,
-                      transactional = TRUE, packages = names(cached), prompt = FALSE)),
+      quietly(restore_library(library, names(cached))),
       "mock cross-volume failure"
     )
     expect_equal(version(library), "1.0.0")
@@ -178,11 +176,7 @@ test_that("transactional restore rolls back cache changes on pak errors (#2659)"
     renv_scope_envvars(RENV_PATHS_LIBRARY_STAGING = file.path(root, "stage[1]"))
     sibling <- file.path(root, "stage1", "1")
     write_package(sibling, "bread", "3.0.0")
-    expect_error(
-      quietly(restore(lockfile = lockfile, library = library,
-                      transactional = TRUE, prompt = FALSE)),
-      "could not activate staging library|mock pak failure"
-    )
+    expect_error(quietly(restore_library(library)), "could not activate staging library|mock pak failure")
     expect_equal(version(sibling), "3.0.0")
     expect_setequal(packages(sibling), "bread")
   })
@@ -200,8 +194,7 @@ test_that("transactional restore rolls back cache changes on pak errors (#2659)"
       }
     )
     expect_error(
-      quietly(restore(lockfile = lockfile, library = c(first, second),
-                      transactional = TRUE, prompt = FALSE)),
+      quietly(restore_library(c(first, second))),
       "no longer active"
     )
     expect_setequal(packages(second), "bread")
@@ -210,9 +203,11 @@ test_that("transactional restore rolls back cache changes on pak errors (#2659)"
 
   if (renv_platform_unix()) local({
     # neither a new link nor recovery of the old one can replace a rival
-    old <- file.path(cache, "older")
-    newer <- file.path(cache, "newer")
-    target <- file.path(cache, "occupied")
+    old <- file.path(cache, "older", "bread")
+    newer <- file.path(cache, "newer", "bread")
+    target <- file.path(cache, "occupied", "bread")
+    for (path in c(old, newer, target))
+      ensure_parent_directory(path)
     expect_true(file.symlink(cached$bread, old))
     expect_true(file.symlink(cached$bread, newer))
     expect_true(file.symlink(cached$biscuit, target))
@@ -221,19 +216,51 @@ test_that("transactional restore rolls back cache changes on pak errors (#2659)"
     expect_false(renv_pak_restore_entry(newer, target))
     expect_false(renv_pak_restore_entry(old, target))
     expect_equal(Sys.readlink(target), cached$biscuit)
+    expect_true(file.remove(target))
+    expect_true(dir.create(target))
+    expect_false(renv_pak_restore_entry(newer, target))
+    expect_length(packages(target), 0L)
   })
 
   # A successful commit must respect a concurrent removal.
   local({
     rename <- renv_file_rename
     local_mocked_bindings(renv_file_rename = function(source, target) {
-      if (target == file.path(library, "biscuit") && basename(source) == "biscuit")
+      if (target == file.path(library, "biscuit") && dirname(dirname(source)) == library)
         unlink(file.path(library, "bread"), recursive = TRUE)
       rename(source, target)
     })
-    quietly(restore(lockfile = lockfile, library = library,
-                    transactional = TRUE, packages = names(cached), prompt = FALSE))
+    quietly(restore_library(library, names(cached)))
     expect_setequal(packages(library), "biscuit")
+  })
+
+  # With links enabled an untouched first installation is rolled back too.
+  local({
+    renv_scope_options(renv.config.cache.symlinks = TRUE, renv.cache.linkable = TRUE)
+    library <- create_library()
+    entry <- renv_pak_restore_entry
+    unavailable <- renv_platform_unix()
+    local_mocked_bindings(renv_pak_restore_entry = function(source, target) {
+      if (unavailable && basename(dirname(target)) == ".probe")
+        return(FALSE)
+      if (target == file.path(library, "biscuit"))
+        return(FALSE)
+      entry(source, target)
+    })
+    if (unavailable) {
+      expect_error(
+        quietly(restore_library(library, names(cached))),
+        "could not prepare cache links"
+      )
+      expect_equal(version(library), "1.0.0")
+      unavailable <- FALSE
+    }
+    expect_error(
+      quietly(restore_library(library, names(cached))),
+      "could not install .*biscuit"
+    )
+    expect_equal(version(library), "1.0.0")
+    expect_setequal(packages(library), "bread")
   })
 
   # A different link to the same cache entry still belongs to another session.
@@ -242,8 +269,10 @@ test_that("transactional restore rolls back cache changes on pak errors (#2659)"
     library <- create_library()
     rename <- renv_pak_restore_entry
     local_mocked_bindings(renv_pak_restore_entry = function(source, target) {
-      if (target == file.path(library, "biscuit")) {
-        target <- file.path(library, "bread")
+      if (target == file.path(library, "biscuit"))
+        return(FALSE)
+      ok <- rename(source, target)
+      if (target == file.path(library, "bread") && basename(dirname(source)) != ".undo") {
         if (renv_platform_windows()) {
           renv_file_remove(target)
           renv_file_link(cached$bread, target)
@@ -252,14 +281,12 @@ test_that("transactional restore rolls back cache changes on pak errors (#2659)"
           expect_true(file.symlink(cached$bread, replacement))
           expect_true(file.rename(replacement, target))
         }
-        return(FALSE)
       }
-      rename(source, target)
+      ok
     })
     expect_warning(
       expect_error(
-        restore(lockfile = lockfile, library = library,
-                transactional = TRUE, packages = names(cached), prompt = FALSE),
+        restore_library(library, names(cached)),
         "could not install .*biscuit"
       ),
       "could not roll back 'bread'.*recovery files"
@@ -269,7 +296,7 @@ test_that("transactional restore rolls back cache changes on pak errors (#2659)"
       expect_equal(Sys.readlink(file.path(library, "bread")), cached$bread)
     recovery <- grep("^[.]renv-publish-", packages(library), value = TRUE)
     expect_length(recovery, 1L)
-    expect_equal(version(file.path(library, recovery), ".old-bread"), "1.0.0")
+    expect_equal(version(file.path(library, recovery, ".old")), "1.0.0")
   })
 
   # A concurrent installation must survive even if the cache copy fails.
@@ -279,11 +306,7 @@ test_that("transactional restore rolls back cache changes on pak errors (#2659)"
       write_package(library, "bread", "3.0.0")
       stop("copy interrupted")
     })
-    expect_error(
-      quietly(restore(lockfile = lockfile, library = library,
-                      transactional = TRUE, prompt = FALSE)),
-      "copy interrupted"
-    )
+    expect_error(quietly(restore_library(library)), "copy interrupted")
   })
   expect_equal(version(library), "3.0.0")
   expect_setequal(packages(library), "bread")
@@ -310,11 +333,7 @@ test_that("transactional restore rolls back cache changes on pak errors (#2659)"
       }
     )
     for (replace in c(FALSE, TRUE)) {
-      expect_error(
-        quietly(restore(lockfile = lockfile, library = library,
-                        transactional = TRUE, prompt = FALSE)),
-        "mock pak failure"
-      )
+      expect_error(quietly(restore_library(library)), "mock pak failure")
       expect_setequal(packages(library), "bread")
       expect_equal(Sys.readlink(target), if (replace) cached$bread else original)
       expect_equal(version(cache), "2.0.0")
@@ -334,11 +353,7 @@ test_that("transactional restore rolls back cache changes on pak errors (#2659)"
         data.frame(package = character(), type = character())
       }
     )
-    expect_error(
-      quietly(restore(lockfile = lockfile, library = library,
-                      transactional = TRUE, prompt = FALSE)),
-      "missing staged package 'biscuit'"
-    )
+    expect_error(quietly(restore_library(library)), "missing staged package 'biscuit'")
     expect_true(file.rename(removed, cached$biscuit))
     expect_setequal(packages(library), "bread")
     expect_equal(version(library), "1.0.0")
@@ -357,11 +372,7 @@ test_that("transactional restore rolls back cache changes on pak errors (#2659)"
         stop("mock pak failure")
       }
     )
-    expect_error(
-      quietly(restore(lockfile = lockfile, library = library,
-                      transactional = TRUE, prompt = FALSE)),
-      "mock pak failure"
-    )
+    expect_error(quietly(restore_library(library)), "mock pak failure")
     expect_setequal(packages(library), "bread")
     expect_equal(version(library), "1.0.0")
     expect_equal(version(sibling), "3.0.0")
@@ -377,10 +388,7 @@ test_that("transactional restore rolls back cache changes on pak errors (#2659)"
       return(TRUE)
     same(source, target)
   })
-  expect_no_error(
-    quietly(restore(lockfile = lockfile, library = library,
-                    transactional = TRUE, prompt = FALSE))
-  )
+  expect_no_error(quietly(restore_library(library)))
   expect_equal(version(library), "2.0.0")
   expect_setequal(packages(library), c("bread", "biscuit"))
 

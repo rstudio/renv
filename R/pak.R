@@ -746,15 +746,15 @@ renv_pak_entry_identity <- function(path) {
   list(info, unname(tools::md5sum(desc)))
 }
 
-# Unix rename can replace a competing symlink. Creating a link instead
-# fails atomically if another session has occupied the destination.
+# A directory rename cannot replace an occupied link. For Unix symlinks
+# a physical link preserves the inode and fails if the
+# name already exists. Passing the parent prevents following a rival
+# directory or link. Both entries have the same basename.
 renv_pak_restore_entry <- function(source, target) {
   if (renv_file_exists(target))
     return(FALSE)
   if (renv_platform_unix() && nzchar(Sys.readlink(source))) {
-    # file.symlink() can follow a competing link into the cache directory
-    flags <- if (renv_platform_linux()) "-sT" else "-sn"
-    args <- c(flags, "--", renv_shell_path(Sys.readlink(source)), renv_shell_path(target))
+    args <- c("-P", "--", renv_shell_path(source), renv_shell_path(dirname(target)))
     status <- catchall(system2("ln", args, stdout = FALSE, stderr = FALSE))
     return(identical(status, 0L))
   }
@@ -774,21 +774,47 @@ renv_pak_restore_publish <- function(packages, staging, library, links) {
   ensure_directory(private)
   keep <- FALSE
   defer(if (!keep) renv_pak_discard(private))
+  ensure_directory(file.path(private, ".old"))
+  ensure_directory(file.path(private, ".undo"))
 
+  # Windows cannot identify a junction independently of its target.
+  # Use a private copy until commit, then link it to the cache.
+  copies <- if (renv_platform_windows()) names(links)
+  marker <- basename(tempfile(".renv-owner-"))
   for (source in sources) {
     package <- basename(source)
     path <- file.path(private, package)
-    if (renv_file_rename(source, path))
-      next
-
-    # recreate cache links on the destination volume, including junctions
     cache <- links[[package]]
-    if (!is.null(cache)) {
+    if (package %in% copies) {
+      source <- cache
+    } else if (renv_file_rename(source, path)) {
+      next
+    } else if (!is.null(cache)) {
       renv_file_link(renv_path_normalize(cache, mustWork = TRUE), path)
-    } else {
-      copied <- renv_file_copy_dir_impl(source, path)
-      if (identical(copied, FALSE) || !file.exists(file.path(path, "DESCRIPTION")))
-        stopf("could not prepare staged package '%s'", package)
+      next
+    }
+
+    copied <- catchall(renv_file_copy_dir_impl(source, path))
+    if (inherits(copied, "condition"))
+      stop(conditionMessage(copied), call. = FALSE)
+    failed <- is.logical(copied) && !isTRUE(all(copied))
+    if (failed || !file.exists(file.path(path, "DESCRIPTION")))
+      stopf("could not prepare staged package '%s'", package)
+    if (package %in% copies && !file.create(file.path(path, marker)))
+      stopf("could not mark staged package '%s'", package)
+  }
+
+  # Check availability of physical links before moving any originals,
+  # including a link that may have to be restored during rollback.
+  if (renv_platform_unix()) {
+    paths <- c(file.path(private, packages), file.path(library, packages))
+    symlinks <- paths[renv_file_type(paths) == "symlink"]
+    if (length(symlinks)) {
+      link <- symlinks[[1L]]
+      probe <- file.path(private, ".probe", basename(link))
+      ensure_parent_directory(probe)
+      if (!renv_pak_restore_entry(link, probe))
+        stopf("could not prepare cache links in %s", renv_path_pretty(library))
     }
   }
 
@@ -797,18 +823,25 @@ renv_pak_restore_publish <- function(packages, staging, library, links) {
   publish <- function(package) {
 
     path <- file.path(private, package)
-    backup <- file.path(private, paste0(".old-", package))
+    backup <- file.path(private, ".old", package)
+    candidate <- file.path(private, ".undo", package)
     target <- file.path(library, package)
     original <- renv_file_exists(target)
-    identity <- NULL
+    identity <- renv_pak_entry_identity(path)
+    if (is.null(identity))
+      stopf("could not identify staged package '%s'", package)
     moved <- FALSE
 
     rollback <- function() {
       if (moved && renv_file_exists(target)) {
-        if (is.null(identity) || !renv_file_rename(target, path))
+        if (!renv_file_rename(target, candidate))
           return(FALSE)
-        if (!identical(identity, renv_pak_entry_identity(path))) {
-          renv_pak_restore_entry(path, target)
+        owned <- if (package %in% copies)
+          file.exists(file.path(candidate, marker))
+        else
+          identical(identity, renv_pak_entry_identity(candidate))
+        if (!owned) {
+          renv_pak_restore_entry(candidate, target)
           return(FALSE)
         }
       }
@@ -828,11 +861,6 @@ renv_pak_restore_publish <- function(packages, staging, library, links) {
       stopf("could not install %s", renv_path_pretty(target))
     moved <- TRUE
 
-    # base R cannot identify the junction itself on Windows. Keep it
-    # and the backup on rollback if another session might have replaced it.
-    if (!renv_platform_windows() || is.null(links[[package]]))
-      identity <- renv_pak_entry_identity(target)
-
   }
 
   suspendInterrupts({
@@ -840,6 +868,13 @@ renv_pak_restore_publish <- function(packages, staging, library, links) {
       publish(package)
     committed <- TRUE
   })
+
+  for (package in copies) {
+    target <- file.path(library, package)
+    tag <- file.path(target, marker)
+    if (file.exists(tag) && file.remove(tag))
+      renv_file_link(links[[package]], target, overwrite = TRUE)
+  }
 
 }
 
