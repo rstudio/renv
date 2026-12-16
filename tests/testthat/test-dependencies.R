@@ -1082,6 +1082,51 @@ test_that("dependencies() infers dbplyr from dplyr used with a DBI backend", {
 
   deps <- dependencies(file, quiet = TRUE)
   expect_contains(deps$Package, "dbplyr")
+  expect_false(anyNA(deps$Source))
+
+})
+
+test_that("dependencies() infers dbplyr from calls to dplyr's tbl() and copy_to()", {
+
+  check <- function(document) {
+    file <- renv_scope_tempfile("renv-test-", fileext = ".R")
+    writeLines(document, con = file)
+    deps <- dependencies(file, quiet = TRUE)
+    "dbplyr" %in% deps$Package
+  }
+
+  expect_true(check('dplyr::tbl(con, "cars")'))
+  expect_true(check('copy_to(con, cars)'))
+  expect_true(check('con %>% tbl("cars")'))
+
+  expect_false(check('other::tbl(con, "cars")'))
+  expect_false(check('con$tbl("cars")'))
+
+  # a variable with the same name is not a call
+  document <- heredoc('
+    library(dplyr)
+    tbl <- DBI::dbGetQuery(con, "SELECT * FROM cars")
+    summarise(tbl, n = n())
+  ')
+
+  expect_false(check(document))
+
+})
+
+test_that("using dplyr on the result of a SQL query does not imply dbplyr", {
+
+  # https://github.com/rstudio/renv/issues/2677
+  document <- heredoc('
+    con <- DBI::dbConnect(RSQLite::SQLite(), ":memory:")
+    rows <- DBI::dbGetQuery(con, "SELECT 1 AS a")
+    dplyr::filter(rows, a == 1)
+  ')
+
+  file <- renv_scope_tempfile("renv-test-", fileext = ".R")
+  writeLines(document, con = file)
+
+  deps <- dependencies(file, quiet = TRUE)
+  expect_setequal(deps$Package, c("DBI", "RSQLite", "dplyr"))
 
 })
 
@@ -1100,21 +1145,53 @@ test_that("dependencies() does not infer dbplyr from dplyr alone", {
 
 })
 
-test_that("implied dependency inference can be disabled", {
+test_that("renv.dependencies.implied rules infer a package from a combination", {
 
-  renv_scope_options(renv.dependencies.implied = list())
+  renv_scope_options(renv.dependencies.implied = list(
+    dbplyr = list(all = "dplyr", any = c("DBI", "odbc"))
+  ))
 
   document <- heredoc('
-    library(dplyr, warn.conflicts = FALSE)
-    con <- DBI::dbConnect(RSQLite::SQLite(), ":memory:")
-    mtcars2 <- tbl(con, "mtcars")
+    library(dplyr)
+    rows <- DBI::dbGetQuery(con, "SELECT 1 AS a")
   ')
 
   file <- renv_scope_tempfile("renv-test-", fileext = ".R")
   writeLines(document, con = file)
 
   deps <- dependencies(file, quiet = TRUE)
-  expect_false("dbplyr" %in% deps$Package)
+  expect_setequal(deps$Package, c("dplyr", "DBI", "dbplyr"))
+  expect_identical(deps$Source[deps$Package == "dbplyr"], NA_character_)
+
+  writeLines("library(dplyr)", con = file)
+  deps <- dependencies(file, quiet = TRUE)
+  expect_equal(deps$Package, "dplyr")
+
+})
+
+test_that("a rule met only by a development dependency implies a development dependency", {
+
+  # https://github.com/rstudio/renv/issues/2677
+  renv_tests_scope()
+
+  description <- heredoc('
+    Imports: dplyr, DBI
+    Suggests: odbc
+  ')
+
+  writeLines(description, con = "DESCRIPTION")
+
+  renv_scope_options(renv.dependencies.implied = list(
+    dbplyr = list(all = "dplyr", any = c("DBI", "odbc")),
+    extra  = list(all = "dplyr", any = "odbc")
+  ))
+
+  deps <- dependencies(quiet = TRUE)
+  expect_setequal(deps$Package, c("dplyr", "DBI", "dbplyr"))
+
+  deps <- dependencies(dev = TRUE, quiet = TRUE)
+  expect_identical(deps$Dev[deps$Package == "dbplyr"], FALSE)
+  expect_identical(deps$Dev[deps$Package == "extra"], TRUE)
 
 })
 
