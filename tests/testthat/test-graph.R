@@ -278,6 +278,20 @@ test_that("renv_graph_install uses a cache entry that appeared after its up-fron
   expect_equal(attr(records, "failed"), "egg")
   expect_false("bread" %in% built)
 
+  if (getRversion() >= "4.0") {
+    # but a late cache hit must still wait for runtime dependencies, even
+    # when LinkingTo is absent in PACKAGES or names the same dependency
+    remove("bread")
+    descriptions$bread$Imports <- "egg"
+    for (headers in c(NA_character_, "egg")) {
+      unlink(target, recursive = TRUE)
+      descriptions$bread$LinkingTo <- headers
+      records <- renv_graph_install(descriptions)
+      expect_equal(attr(records, "blocked"), "bread")
+      expect_false(renv_package_installed("bread"))
+    }
+  }
+
 })
 
 test_that("renv_graph_install installs cached packages while workers are busy", {

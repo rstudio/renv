@@ -2455,14 +2455,14 @@ renv_graph_install <- function(descriptions) {
 
   if (getRversion() >= "4.0") {
 
-    # a package cached while downloads ran no longer needs its build
-    # dependencies. check before a failed download can block it
+    # a package cached during downloads no longer needs build headers.
+    # keep it in the ready queue so it still waits for runtime dependencies
     if (!failed$empty()) {
       for (pkg in installnames) {
-        if (!is.null(descriptions[[pkg]]$LinkingTo) && cached(pkg)) {
-          external[[pkg]] <- descriptions[[pkg]]
-          remaining <- setdiff(remaining, pkg)
-        }
+        desc <- descriptions[[pkg]]
+        headers <- renv_description_parse_field(desc$LinkingTo)
+        if (NROW(headers) && !is.null(renv_graph_install_cache_find(desc, project)))
+          descriptions[[pkg]]$LinkingTo <- NULL
       }
     }
 
