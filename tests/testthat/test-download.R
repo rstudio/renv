@@ -536,3 +536,19 @@ test_that("renv_download_parallel reports failure for bad URLs", {
   unlink(destfiles)
 
 })
+
+test_that("an unreadable local tar archive leaves a cached package intact", {
+  directory <- renv_scope_tempfile("renv-local-")
+  ensure_directory(directory)
+  renv_scope_wd(directory)
+
+  writeLines("archive member", "member.txt")
+  utils::tar("package.tar", files = "member.txt", tar = "internal")
+  writeLines("broken", "broken.tar")
+  prefix <- if (renv_platform_windows()) "file:///" else "file://"
+  url <- paste0(prefix, utils::URLencode(normalizePath("broken.tar", winslash = "/")))
+
+  expect_error(download(url, "package.tar", quiet = TRUE), "archive cannot be read")
+  expect_equal(renv_archive_list("package.tar"), "member.txt")
+  expect_length(list.files(pattern = "^renv-staging-"), 0L)
+})

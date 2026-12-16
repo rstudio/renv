@@ -1226,7 +1226,7 @@ renv_download_local <- function(url, destfile, headers) {
 
   # check a local package archive before replacing a cached download,
   # just as we do for a package downloaded over HTTP
-  archive <- fileext(destfile) %in% renv_package_extensions()
+  archive <- renv_archive_type_extension(destfile) != "unknown"
   target <- destfile
   if (archive) {
     target <- renv_retrieve_path_staging(destfile)

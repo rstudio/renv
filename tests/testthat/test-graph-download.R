@@ -84,3 +84,45 @@ test_that("restore retries blocked dependents at their locked versions after a b
   for (tree in c(renv_paths_source(), renv_paths_binary()))
     expect_length(list.files(tree, pattern = "bread_0.1.0", recursive = TRUE), 0L)
 })
+
+test_that("a failed download blocks dependents through an installed package", {
+  skip_on_cran()
+  skip_if(getRversion() < "4.0")
+
+  renv_tests_scope(isolated = TRUE)
+  renv_scope_options(renv.config.cache.enabled = FALSE)
+  install("toast")
+  remove("bread")
+
+  # breakfast needs toast, which is already installed but can't load
+  # without bread. simulate a successful transfer of an unreadable archive
+  descriptions <- renv_graph_init("breakfast")
+  renv_scope_restore(
+    project  = getwd(),
+    library  = renv_libpaths_active(),
+    packages = "breakfast"
+  )
+  renv_scope_envvars(TESTTHAT = NULL, CI = "true")
+  renv_scope_options(renv.verbose = TRUE)
+  download <- renv_download_parallel
+  renv_scope_binding(
+    envir = asNamespace("renv"),
+    symbol = "renv_download_parallel",
+    replacement = function(urls, destfiles, types, callback, ...) {
+      callback(destfiles[["bread"]], "200", 7, 1, "0", "")
+      result <- download(urls, destfiles, types, ...)
+      result[["bread"]] <- NA_character_
+      result
+    }
+  )
+  renv_scope_binding(
+    envir = asNamespace("renv"),
+    symbol = "renv_retrieve_impl_one",
+    replacement = function(package) stop("archive unavailable")
+  )
+
+  output <- capture.output(records <- renv_graph_install(descriptions))
+  expect_true(any(grepl(boo("bread"), output, fixed = TRUE)))
+  expect_setequal(attr(records, "failed"), c("bread", "breakfast"))
+  expect_equal(attr(records, "blocked"), "breakfast")
+})

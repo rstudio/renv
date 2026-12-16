@@ -2388,9 +2388,15 @@ renv_graph_install <- function(descriptions) {
     }
   }
 
-  # packages linked from the cache are not part of the graph, but packages
-  # depending on them still have to wait for their dependencies
+  # packages linked from the cache or already installed are not part of
+  # the graph, but their dependents must wait for their dependencies. an
+  # installed package may be a different, compatible version
   external <- descriptions[names(cachehits)]
+  for (pkg in setdiff(packages, c(remaining, names(cachehits)))) {
+    path <- renv_package_find(pkg, lib.loc = renv_libpaths_all())
+    if (nzchar(path))
+      external[[pkg]] <- renv_description_read(path)
+  }
 
   if (getRversion() >= "4.0") {
 
