@@ -310,6 +310,7 @@ cache_list <- function(all = FALSE) {
 
   paths <- renv_cache_list(cache = caches) %||% character()
   paths <- paths[file.exists(file.path(paths, "DESCRIPTION"))]
+  paths <- Filter(renv_cache_package_validate, paths)
   entries <- renv_cache_path_components(paths)
   inventory <- unique(entries[c("Package", "Version")])
   rownames(inventory) <- NULL

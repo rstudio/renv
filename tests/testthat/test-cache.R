@@ -321,6 +321,17 @@ test_that("a cache entry containing the wrong package is not installed", {
   expect_warning(valid <- renv_cache_package_validate(path))
   expect_false(valid)
 
+  expect_warning(inventory <- cache_list(), "contains the wrong package")
+  expect_false(any(inventory$Package %in% c("bread", "toast")))
+
+  # A valid copy in a different slot should still be listed exactly once.
+  duplicate <- file.path(dirname(dirname(path)), "another-hash", "bread")
+  ensure_directory(duplicate)
+  desc$Package <- "bread"
+  renv_dcf_write(desc, file = file.path(duplicate, "DESCRIPTION"))
+  expect_warning(inventory <- cache_list(all = TRUE), "contains the wrong package")
+  expect_identical(inventory$Version[inventory$Package == "bread"], "1.0.0")
+
 })
 
 test_that("packages moved into a cache on another filesystem appear atomically", {
