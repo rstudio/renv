@@ -157,7 +157,9 @@ renv_sandbox_generate <- function(sandbox) {
     # remove broken links left behind by removed system packages
     entries <- list.files(sandbox, full.names = TRUE)
     stale <- entries[!basename(entries) %in% syspkgs$Package]
-    unlink(stale[renv_file_broken(stale)], recursive = FALSE, expand = FALSE)
+    broken <- stale[renv_file_broken(stale)]
+    if (length(broken))
+      file.remove(broken)
   }
 
   # link into sandbox
