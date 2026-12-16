@@ -82,6 +82,8 @@ bulk of day-to-day renv usage.
 
 ## Package Cache
 
+- [`cache_list()`](https://rstudio.github.io/renv/dev/reference/cache_list.md)
+  : List cached packages
 - [`isolate()`](https://rstudio.github.io/renv/dev/reference/isolate.md)
   : Isolate a project
 - [`rehash()`](https://rstudio.github.io/renv/dev/reference/rehash.md) :
