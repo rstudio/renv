@@ -1139,6 +1139,29 @@ test_that("only box aliases for dplyr qualify database calls", {
 
 })
 
+test_that("renamed box imports of database functions count only when called", {
+
+  renv_tests_scope("DBI")
+  renv_scope_options(renv.config.filebacked.cache = TRUE)
+  writeLines("box::use(dplyr[read = tbl, write = copy_to])", con = "imports.R")
+  writeLines("read(con, 'cars')", con = "read.R")
+  writeLines("con %>% write(cars)", con = "write.R")
+  writeLines("box::use(other[read = tbl], dplyr)", con = "other.R")
+
+  for (file in c("read.R", "write.R")) {
+    deps <- dependencies(c(file, "other.R", "dependencies.R"), dev = TRUE, quiet = TRUE)
+    expect_false("dbplyr" %in% deps$Package)
+
+    deps <- dependencies(c(file, "imports.R", "dependencies.R"), quiet = TRUE)
+    expect_contains(deps$Package, "dbplyr")
+  }
+
+  writeLines("other::read(con, 'cars')", con = "qualified.R")
+  deps <- dependencies(c("imports.R", "qualified.R", "dependencies.R"), dev = TRUE, quiet = TRUE)
+  expect_false("dbplyr" %in% deps$Package)
+
+})
+
 test_that("quoted package and function names count for dbplyr inference", {
 
   renv_tests_scope("DBI")
