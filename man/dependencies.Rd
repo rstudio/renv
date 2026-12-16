@@ -99,12 +99,16 @@ its suggested packages. For example, the \code{tidyr::separate_wider_delim()}
 function requires the \code{stringr} package, but \code{stringr} is only suggested,
 not required, by \code{tidyr}.
 
-For a small number of common cases, renv infers these indirect dependencies
-from the combination of packages in use. For example, a project that uses
-\code{dplyr} together with a database backend (such as \code{DBI} and \code{RSQLite}) is
-assumed to also require \code{dbplyr}, which \code{dplyr} loads at runtime when working
-with databases. These rules are defined by the \code{renv.dependencies.implied}
-\R option; set it to an empty list (\code{options(renv.dependencies.implied = list())}) to disable this inference entirely.
+In some cases, renv can infer these indirect dependencies. For example,
+\code{dplyr} loads \code{dbplyr} when you call \code{tbl()} or \code{copy_to()} on a database
+connection. By default, renv infers \code{dbplyr} if your project uses \code{dplyr}
+and \code{DBI} or a database backend such as \code{RSQLite}, and calls \code{tbl()} or
+\code{copy_to()}. The call and the connection can be in different files.
+
+If the inference relies on a development dependency or a call in your
+user profile, the inferred package is also a development dependency.
+You can override the rules with the \code{renv.dependencies.implied} \R option
+or disable them with \code{options(renv.dependencies.implied = list())}.
 
 A package inferred this way doesn't come from any one file, so it has \code{NA}
 in the \code{Source} column. If one of your files uses the package directly
