@@ -125,9 +125,9 @@ test_that("transactional restore rolls back cache changes on pak errors (#2659)"
 
   # A failed second publication must also restore the first package.
   local({
-    rename <- renv_file_rename
-    local_mocked_bindings(renv_file_rename = function(source, target) {
-      if (target == file.path(library, "biscuit") && dirname(dirname(source)) == library) {
+    rename <- renv_pak_restore_entry
+    local_mocked_bindings(renv_pak_restore_entry = function(source, target) {
+      if (target == file.path(library, "biscuit") && basename(dirname(source)) != ".old") {
         expect_equal(version(library), "2.0.0")
         return(FALSE)
       }
@@ -225,9 +225,9 @@ test_that("transactional restore rolls back cache changes on pak errors (#2659)"
 
   # A successful commit must respect a concurrent removal.
   local({
-    rename <- renv_file_rename
-    local_mocked_bindings(renv_file_rename = function(source, target) {
-      if (target == file.path(library, "biscuit") && dirname(dirname(source)) == library)
+    rename <- renv_pak_restore_entry
+    local_mocked_bindings(renv_pak_restore_entry = function(source, target) {
+      if (target == file.path(library, "biscuit") && basename(dirname(source)) != ".old")
         unlink(file.path(library, "bread"), recursive = TRUE)
       rename(source, target)
     })
@@ -346,12 +346,24 @@ test_that("transactional restore rolls back cache changes on pak errors (#2659)"
   })
 
   # A separate copy or link to the same cache entry belongs to another session.
-  changes <- c("copy", "repair", "remove", "link", if (renv_platform_unix()) "race")
+  changes <- c("copy", "repair", "remove", "link")
+  if (renv_platform_unix())
+    changes <- c(changes, "race", "reuse")
   for (change in changes) local({
     linked <- change %in% c("link", "race")
     renv_scope_options(renv.config.cache.symlinks = linked, renv.cache.linkable = linked)
     library <- create_library()
     bread <- file.path(library, "bread")
+    if (change == "reuse") {
+      # Simulate reuse of the old directory inode by an identical copy.
+      defer(Sys.chmod(c(cached$bread, bread), "0755"))
+      expect_true(Sys.chmod(cached$bread, "0555"))
+      renv_scope_options(renv.config.copy.method = "cp")
+      inode <- renv_pak_inode
+      local_mocked_bindings(renv_pak_inode = function(path) {
+        if (dir.exists(path)) "100" else inode(path)
+      })
+    }
     entry <- renv_pak_restore_entry
     local_mocked_bindings(renv_pak_restore_entry = function(source, target) {
       if (target == file.path(library, "biscuit"))
@@ -362,7 +374,7 @@ test_that("transactional restore rolls back cache changes on pak errors (#2659)"
           renv_package_augment_description(bread, list(RemoteType = "github"))
         } else if (change != "race") {
           renv_file_remove(bread)
-          if (change == "copy")
+          if (change %in% c("copy", "reuse"))
             renv_file_copy(cached$bread, bread)
           if (change == "link")
             renv_file_link(cached$bread, bread)
@@ -391,7 +403,7 @@ test_that("transactional restore rolls back cache changes on pak errors (#2659)"
     expect_warning(
       expect_error(
         restore_library(library, names(cached)),
-        "could not install .*biscuit"
+        if (change == "remove") "could not install .*bread" else "could not install .*biscuit"
       ),
       "could not roll back 'bread'.*recovery files"
     )
@@ -408,6 +420,42 @@ test_that("transactional restore rolls back cache changes on pak errors (#2659)"
     recovery <- grep("^[.]renv-publish-", packages(library), value = TRUE)
     expect_length(recovery, 1L)
     expect_equal(version(file.path(library, recovery, ".old")), "1.0.0")
+  })
+
+  # Exercise the Windows path budget with a short staging root and a
+  # destination at which only the final package paths fit.
+  local({
+    root <- renv_scope_tempfile("renv-paths-")
+    stage <- file.path(root, "s", "1")
+    library <- file.path(root, strrep("l", max(1L, 237L - nchar(root))))
+    write_package(library, "bread", "1.0.0")
+    entry <- renv_pak_restore_entry
+    local_mocked_bindings(
+      renv_platform_windows = function() TRUE,
+      renv_pak_restore_entry = function(source, target) {
+        if (dirname(target) == library && basename(dirname(source)) != ".old") {
+          expect_lt(nchar(file.path(source, "DESCRIPTION")), 260L)
+          expect_true(all(nchar(file.path(target, packages(source))) < 260L))
+          if (fail && basename(target) == "biscuit")
+            return(FALSE)
+        }
+        entry(source, target)
+      }
+    )
+    for (fail in c(TRUE, FALSE)) {
+      write_package(stage, "bread", "2.0.0")
+      write_package(stage, "biscuit", "1.0.0")
+      publish <- function() renv_pak_restore_publish(names(cached), stage, library, NULL)
+      if (fail) {
+        expect_error(publish(), "could not install .*biscuit")
+        expect_equal(version(library), "1.0.0")
+        expect_equal(packages(library), "bread")
+      } else {
+        expect_no_error(publish())
+        expect_equal(version(library), "2.0.0")
+        expect_setequal(packages(library), names(cached))
+      }
+    }
   })
 
   # Simulate Windows junction finalization on every platform. A failure

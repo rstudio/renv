@@ -766,7 +766,8 @@ renv_pak_restore_entry <- function(source, target) {
     return(FALSE)
   if (renv_platform_unix() && nzchar(Sys.readlink(source)))
     return(basename(source) == basename(target) && renv_pak_restore_link(source, target))
-  renv_file_rename(source, target)
+  # Record the rename itself. The destination can disappear afterwards.
+  isTRUE(catchall(file.rename(source, target)))
 }
 
 # Linux can deny a physical link to another user's symlink. If such a
@@ -797,6 +798,19 @@ renv_pak_restore_publish <- function(packages, staging, library, links) {
     stopf("missing staged package '%s' during pak restore", packages[!available][[1L]])
 
   private <- tempfile(".renv-publish-", tmpdir = library)
+  if (renv_platform_windows() && any(nchar(file.path(private, packages, "DESCRIPTION")) >= 260L)) {
+    # Start with a short name on the destination volume. A successful
+    # directory rename lets us use a shorter staging root on that volume.
+    for (i in 1:100) {
+      path <- file.path(library, paste0(".p", i))
+      if (!dir.create(path, showWarnings = FALSE))
+        next
+      short <- tempfile(".", tmpdir = dirname(staging))
+      use <- nchar(short) < nchar(path) && renv_file_rename(path, short)
+      private <- if (use) short else path
+      break
+    }
+  }
   ensure_directory(private)
   keep <- FALSE
   defer(if (!keep) renv_pak_discard(private))
@@ -826,7 +840,8 @@ renv_pak_restore_publish <- function(packages, staging, library, links) {
   # Windows cannot identify a junction independently of its target.
   # Use a private copy until commit, then link it to the cache.
   copies <- if (renv_platform_windows()) names(links)
-  marker <- basename(tempfile(".renv-owner-"))
+  # No longer than DESCRIPTION, including the leading dot.
+  marker <- paste0(".", substr(md5(tempfile()), 1L, 10L))
   for (source in sources) {
     package <- basename(source)
     path <- prepared[[package]]
@@ -877,7 +892,26 @@ renv_pak_restore_publish <- function(packages, staging, library, links) {
     linked <- renv_platform_unix() && nzchar(Sys.readlink(path))
     marked <- !linked && file.create(file.path(path, marker), showWarnings = FALSE)
     if (!marked) {
-      inode <- if (renv_platform_unix()) renv_pak_inode(path)
+      if (!renv_platform_unix())
+        stopf("could not mark staged package '%s'", package)
+
+      # Physical publication keeps a symlink's inode alive. For a
+      # read-only directory, retain its DESCRIPTION inode as well, so
+      # a separate copy cannot reuse the same identity during rollback.
+      if (!linked) {
+        desc <- file.path(path, "DESCRIPTION")
+        hold <- tempfile(".renv-hold-", tmpdir = private)
+        if (isTRUE(catchall(file.link(desc, hold)))) {
+          defer(file.remove(hold), scope = scope)
+        } else {
+          connection <- file(desc, open = "rb")
+          defer(close(connection), scope = scope)
+        }
+      }
+      identify <- function(path) {
+        renv_pak_inode(if (linked) path else file.path(path, "DESCRIPTION"))
+      }
+      inode <- identify(path)
       if (is.null(inode))
         stopf("could not identify staged package '%s'", package)
     }
@@ -892,7 +926,7 @@ renv_pak_restore_publish <- function(packages, staging, library, links) {
       tag <- file.path(path, marker)
       if (marked && !file.exists(tag))
         return(FALSE)
-      if (!marked && !identical(inode, renv_pak_inode(path)))
+      if (!marked && !identical(inode, identify(path)))
         return(FALSE)
       same <- linked || identical(hash, checksum(path))
       if (marked && (release || !same))
@@ -945,9 +979,9 @@ renv_pak_restore_publish <- function(packages, staging, library, links) {
         warningf(fmt, action, package, renv_path_pretty(location))
       }
     }, scope = scope)
-    if (!renv_pak_restore_entry(path, target))
+    moved <- renv_pak_restore_entry(path, target)
+    if (!moved || !renv_file_exists(target))
       stopf("could not install %s", renv_path_pretty(target))
-    moved <- TRUE
 
   }
 
