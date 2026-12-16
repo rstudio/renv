@@ -98,20 +98,32 @@ renv_graph_init <- function(remotes,
         sources  = sources,
         records  = records,
         pinned   = fixed,
+        reuse    = TRUE,
         excluded = excluded
       )
       queue <- c(queue, as.list(deps))
     }
 
+    # An upgrade can drop dependencies. Only those still reachable from
+    # the original requests contribute requirements or get installed. Keep
+    # the others in 'envir' in case a later upgrade needs them again.
+    descriptions <- as.list(envir)
+    if (length(upgraded)) {
+      roots <- names(resolved)
+      direct <- lapply(descriptions[roots], renv_graph_deps, fields, excluded)
+      deps <- renv_graph_deps_expand(unique(unlist(direct)), descriptions)
+      descriptions <- keep(descriptions, c(roots, deps))
+    }
+
     # phase 3: check version requirements; if a resolved package
     # doesn't satisfy constraints from other packages in the graph,
     # try to upgrade it to the latest available version
-    requirements <- renv_graph_requirements(as.list(envir), project = project)
+    requirements <- renv_graph_requirements(descriptions, project = project)
 
     queue <- list()
     count <- length(upgraded)
 
-    for (package in ls(envir = requirements)) {
+    for (package in intersect(ls(envir = requirements), names(descriptions))) {
 
       # read the description from the graph, as resolving a package upgraded
       # earlier in this pass can replace other packages through its Remotes
@@ -135,6 +147,7 @@ renv_graph_init <- function(remotes,
 
       if (ispinned) {
         attr(desc, "pinned") <- TRUE
+        descriptions[[package]] <- desc
         assign(package, desc, envir = envir)
       }
 
@@ -190,7 +203,6 @@ renv_graph_init <- function(remotes,
   }
 
   # warn about any remaining unsatisfied version requirements
-  descriptions <- as.list(envir)
   renv_graph_requirements_check(descriptions, requirements)
 
   descriptions
@@ -203,6 +215,7 @@ renv_graph_resolve <- function(remote,
                                records = NULL,
                                fields = NULL,
                                override = FALSE,
+                               reuse = FALSE,
                                pinned = character(),
                                excluded = NULL)
 {
@@ -292,9 +305,28 @@ renv_graph_resolve <- function(remote,
   # reserve the slot to prevent re-processing via dependency cycles
   assign(package, NULL, envir = envir)
 
-  # fetch DESCRIPTION-level metadata for this record;
-  # renv_graph_description_repository asks the cellar as well
-  desc <- catch(renv_graph_description(record, cache = TRUE))
+  # For an unpinned dependency, start with the copy we would keep. If
+  # another package needs a newer version, phase 3 will resolve it again
+  # from the repositories, with that version's own dependencies (#2658).
+  reuse <-
+    reuse &&
+    is.null(sources[[package]]) &&
+    !renv_graph_pinned_record(package, records, pinned) &&
+    renv_record_source(record, normalize = TRUE) %in% c("repository", "bioconductor")
+
+  desc <- NULL
+  if (reuse) {
+    path <- renv_package_find(package, lib.loc = renv_libpaths_all())
+    if (nzchar(path)) {
+      current <- renv_graph_description_installed(path, record)
+      if (is.null(record$Version) || identical(record$Version, current$Version))
+        desc <- current
+    }
+  }
+
+  if (is.null(desc))
+    desc <- catch(renv_graph_description(record, cache = TRUE))
+
   if (inherits(desc, "error")) {
     desc <- structure(list(),
       resolution_failed = TRUE,
@@ -746,6 +778,12 @@ renv_graph_description_cache <- function(record) {
   if (is.null(path))
     stopf("package '%s' is not available from the cache", record$Package)
 
+  renv_graph_description_installed(path, record)
+
+}
+
+renv_graph_description_installed <- function(path, record) {
+
   # an installed DESCRIPTION also says how that copy was built and installed
   # ('Built', 'RemoteType', ...). leave those fields out, so that what's left
   # is what the package's sources declare, and the remote fields are those of
@@ -754,7 +792,7 @@ renv_graph_description_cache <- function(record) {
   pattern <- "^(?:Built$|Github|Remote(?!s$))"
   desc <- desc[grep(pattern, names(desc), perl = TRUE, invert = TRUE)]
 
-  # the repository the cached copy came from only stands in for one that the
+  # the repository the installed copy came from only stands in for one that the
   # record doesn't name; it's still needed then, as it's what tells a CRAN
   # package that declares 'biocViews' from a Bioconductor package
   desc[["Repository"]] <- record[["Repository"]] %||% desc[["Repository"]]

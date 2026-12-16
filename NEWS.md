@@ -80,6 +80,10 @@
 
 ## Installing and restoring packages
 
+* When `renv::install()` or `renv::update()` keeps an installed dependency,
+  it now follows the requirements of that version. This avoids installing
+  or updating packages needed only by a newer version. (#2658)
+
 * The error from `renv::install()` now says why each package could not be
   installed; for example, the error reported by `R CMD INSTALL`, or the
   dependency that failed. Previously, it gave a reason only for packages
