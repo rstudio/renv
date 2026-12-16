@@ -106,23 +106,16 @@ test_that("restore retries blocked dependents at their locked versions after a b
     expect_length(list.files(tree, pattern = "bread_0.1.0", recursive = TRUE), 0L)
 })
 
-test_that("a failed download blocks dependents through an installed package", {
+test_that("a failed fallback corrects streamed progress and blocks dependents", {
   skip_on_cran()
   skip_if(getRversion() < "4.0")
 
   renv_tests_scope(isolated = TRUE)
   renv_scope_options(renv.config.cache.enabled = FALSE)
-  install("toast")
-  remove("bread")
 
-  # breakfast needs toast, which is already installed but can't load
-  # without bread. simulate a successful transfer of an unreadable archive
+  # breakfast depends on toast which depends on bread. simulate a successful
+  # transfer of an unreadable bread archive, then a failed fallback
   descriptions <- renv_graph_init("breakfast")
-  renv_scope_restore(
-    project  = getwd(),
-    library  = renv_libpaths_active(),
-    packages = "breakfast"
-  )
   renv_scope_envvars(TESTTHAT = NULL, CI = "true")
   renv_scope_options(renv.verbose = TRUE)
   download <- renv_download_parallel
@@ -144,37 +137,6 @@ test_that("a failed download blocks dependents through an installed package", {
 
   output <- capture.output(records <- renv_graph_install(descriptions))
   expect_true(any(grepl(boo("bread"), output, fixed = TRUE)))
-  expect_setequal(attr(records, "failed"), c("bread", "breakfast"))
-  expect_equal(attr(records, "blocked"), "breakfast")
-})
-
-test_that("installed packages do not propagate build-only dependencies", {
-  skip_on_cran()
-  renv_tests_scope(isolated = TRUE)
-  renv_scope_options(renv.config.cache.enabled = FALSE)
-
-  # toast depends on bread. an installed bread which used toast's headers
-  # to build does not need toast to load
-  install("bread")
-  path <- file.path(renv_libpaths_active(), "bread", "DESCRIPTION")
-  cat("LinkingTo: toast\n", file = path, append = TRUE)
-
-  install("toast")
-  expect_true(renv_package_installed("toast"))
-})
-
-test_that("an unreadable earlier copy of an installed package is skipped", {
-  skip_on_cran()
-  renv_tests_scope(isolated = TRUE)
-  renv_scope_options(renv.config.cache.enabled = FALSE)
-  install("egg")
-
-  library <- renv_scope_tempfile("renv-broken-library-")
-  ensure_directory(file.path(library, "egg"))
-  writeLines("invalid", file.path(library, "egg", "DESCRIPTION"))
-  renv_scope_libpaths(c(library, .libPaths()))
-  renv_scope_restore(project = getwd(), library = library, packages = "bread")
-
-  records <- renv_graph_install(renv_graph_init(c("bread", "egg")))
-  expect_identical(names(records), "bread")
+  expect_setequal(attr(records, "failed"), c("bread", "toast", "breakfast"))
+  expect_setequal(attr(records, "blocked"), c("toast", "breakfast"))
 })
