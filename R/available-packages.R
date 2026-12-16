@@ -869,6 +869,10 @@ renv_available_packages_cellar <- function(type, project = NULL) {
   project <- renv_project_resolve(project)
   roots <- renv_cellar_roots(project = project)
 
+  # The file URIs below need absolute paths, even when RENV_PATHS_CELLAR
+  # was set to a relative directory after startup.
+  roots <- renv_path_normalize(roots[nzchar(roots)])
+
   # look for packages, one root at a time so that earlier roots take
   # precedence when the same package is found in several cellars
   all <- uapply(

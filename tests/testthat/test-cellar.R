@@ -406,10 +406,11 @@ test_that("update() reads dependencies from the selected cellar archive", {
 
   skip_on_cran()
   renv_tests_scope(isolated = TRUE)
-  cellar <- renv_scope_tempfile("renv-cellar-2661-")
+  cellar <- renv_scope_tempfile("renv-cellar-2661-", tmpdir = getwd())
   ensure_directory(cellar)
   renv_scope_envvars(
     RENV_PATHS_CELLAR = cellar,
+    RENV_PATHS_SOURCE = renv_scope_tempfile("renv-source-2661-"),
     RENV_PATHS_CACHE = renv_scope_tempfile("renv-cache-2661-")
   )
   renv_scope_options(renv.config.cache.enabled = TRUE)
@@ -430,6 +431,7 @@ test_that("update() reads dependencies from the selected cellar archive", {
   )
   renv::remove(c("cellarmetadata", "repoimport"))
 
+  other <- renv_scope_tempfile("renv-other-2661-", fileext = ".tar.gz")
   local({
     sources <- renv_scope_tempfile("renv-cellar-sources-2661-")
     ensure_directory(sources)
@@ -448,6 +450,12 @@ test_that("update() reads dependencies from the selected cellar archive", {
       archive <- sprintf("cellarmetadata_%s.tar.gz", version)
       tar(file.path(cellar, archive), "cellarmetadata", compression = "gzip")
     }
+
+    writeLines(
+      c("Package: cellarmetadata", "Version: 2.0.0", "Title: Other build"),
+      file.path("cellarmetadata", "DESCRIPTION")
+    )
+    tar(other, "cellarmetadata", compression = "gzip")
   })
 
   # An exact cache hit should use the dependencies of that build.
@@ -470,7 +478,30 @@ test_that("update() reads dependencies from the selected cellar archive", {
   expect_true(renv_record_tagged(selected))
   expect_identical(renv_graph_description(selected)$Imports, "cellarimport")
 
+  # A cellar set after startup can be relative to the working directory.
+  renv_scope_envvars(RENV_PATHS_CELLAR = basename(cellar))
+  relative <- renv_update_find_cellar_impl(records$cellarmetadata)
+  expect_identical(renv_graph_description(relative)$Imports, "cellarimport")
+
+  # Simulate a second project publishing a different build of 2.0.0
+  # after our download has finished but before installation starts.
+  shared <- renv_graph_url_cellar(selected)$destfile
+  prepare <- renv_graph_install_unpack_and_prepare
+  replaced <- FALSE
+  local_mocked_bindings(
+    renv_graph_install_unpack_and_prepare = function(record, ...) {
+      if (identical(record$Package, "cellarmetadata")) {
+        ensure_parent_directory(shared)
+        renv_file_copy(other, shared, overwrite = TRUE)
+        replaced <<- TRUE
+      }
+      prepare(record, ...)
+    }
+  )
+
   update("cellarmetadata")
+  expect_true(replaced)
+  expect_identical(renv_description_read(shared)$Title, "Other build")
   expect_false(renv_package_installed("repoimport"))
   expect_identical(renv_package_version("cellarmetadata"), "2.0.0")
   expect_identical(renv_description_read(package = "cellarmetadata")$Imports, "cellarimport")

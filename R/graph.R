@@ -2113,7 +2113,16 @@ renv_graph_install <- function(descriptions) {
       names(alternates) <- names(downloadable)
 
       for (pkg in names(downloadable)) {
-        destfile <- downloadable[[pkg]]$destfile
+        info <- downloadable[[pkg]]
+
+        # Different projects can have different builds of the same version.
+        # Keep a selected cellar update private through installation.
+        if (identical(info$type, "cellar") && renv_graph_cellar_selected(descriptions[[pkg]])) {
+          downloadable[[pkg]]$destfile <- file.path(staging, basename(info$url))
+          next
+        }
+
+        destfile <- info$destfile
         if (renv_retrieve_path_staged(destfile)) {
           destinations[[pkg]] <- destfile
           alternates[[pkg]] <- renv_retrieve_path_candidates(destfile)
@@ -2228,7 +2237,7 @@ renv_graph_install <- function(descriptions) {
         if (identical(info$type, "cellar") && renv_graph_cellar_selected(restore$records[[pkg]])) {
           path <- renv_url_local_path(info$url)
           copy <- file.path(staging, basename(path))
-          renv_file_copy(path, copy)
+          renv_file_copy(path, copy, overwrite = TRUE)
           restore$records[[pkg]]$Path <- copy
         }
 
