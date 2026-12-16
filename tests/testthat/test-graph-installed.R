@@ -280,6 +280,18 @@ test_that("install() follows installed versions of automatically discovered root
   expect_equal(renv_package_version("dish"), "1.0.0")
   expect_equal(renv_package_version("sauce"), "1.0.0")
 
+  # With only a retained root, a failed import has no other packages
+  # to roll back. The repair must still report the failure.
+  remove("dish")
+  renv_tests_scope_repos_custom(list("Package: dish\nVersion: 1.0.0"))
+  path <- file.path(renv_libpaths_active(), "sauce", "DESCRIPTION")
+  desc <- as.list(renv_description_read(path))
+  desc$Imports <- "dish"
+  renv_dcf_write(desc, file = path)
+  writeLines("Imports: sauce", "DESCRIPTION")
+  local_mocked_bindings(renv_graph_install_prepare = function(...) stop("cannot prepare dish"))
+  expect_error(install(transactional = TRUE), "cannot prepare dish")
+
 })
 
 test_that("a dependency's remote is followed only if its version is needed", {
@@ -473,6 +485,12 @@ test_that("a failed lazy project remote is reported only if still needed", {
   expect_equal(graph$herb$Version, "1.0.0")
   expect_error(renv_graph_init("pie", project = project), "unavailable herb")
 
+  mint <- file.path(project, "mint")
+  ensure_directory(mint)
+  writeLines(c("Package: mint", "Version: 2.0.0"), file.path(mint, "DESCRIPTION"))
+  writeLines(paste0("Remotes: herb=", mint), "DESCRIPTION")
+  expect_error(renv_graph_init("pie", project = project), "herb.*mint")
+
 })
 
 test_that("rebuilding the graph reuses a resolved remote specification", {
@@ -525,7 +543,7 @@ test_that("the installer applies the upgrade that broke a Suggests cycle", {
 
   install("spice@1.0.0")
   remove("sesame")
-  install(dependencies = TRUE)
+  install(dependencies = c("Suggests", "Config/Needs/protein"))
   expect_equal(renv_package_version("spice"), "2.0.0")
   expect_true(renv_package_installed("cumin"))
   expect_false(renv_package_installed("garnish"))
@@ -731,5 +749,31 @@ test_that("a failed clean restore keeps a still-required package", {
     "failed to install .herb."
   )
   expect_equal(renv_package_version("herb"), "1.0.0")
+
+})
+
+test_that("compatible requests can be restored together after an upgrade", {
+
+  project <- renv_tests_scope()
+  renv_tests_scope_repos_custom(list(
+    "Package: spice\nVersion: 1.0.0\nImports: herb (== 1.0.0)",
+    "Package: spice\nVersion: 2.0.0\nImports: herb (>= 2.0.0)",
+    "Package: pepper\nVersion: 1.0.0\nImports: herb (== 1.0.0)",
+    "Package: pepper\nVersion: 2.0.0\nImports: herb (>= 2.0.0)",
+    "Package: herb\nVersion: 1.0.0",
+    "Package: herb\nVersion: 2.0.0",
+    "Package: sauce\nVersion: 2.0.0",
+    "Package: dish\nVersion: 1.0.0\nImports: sauce (>= 2.0.0)"
+  ))
+  sauce <- file.path(renv_libpaths_active(), "sauce")
+  ensure_directory(sauce)
+  desc <- list(Package = "sauce", Version = "1.0.0", Imports = "spice (>= 2.0.0), pepper (>= 2.0.0)")
+  renv_dcf_write(desc, file = file.path(sauce, "DESCRIPTION"))
+  packages <- c("spice", "pepper", "herb")
+  records <- lapply(paste0(packages, "@1.0.0"), renv_remotes_resolve)
+  names(records) <- packages
+  graph <- renv_graph_init(c("dish", packages), records, project)
+  for (package in packages)
+    expect_equal(graph[[package]]$Version, "1.0.0")
 
 })

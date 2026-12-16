@@ -360,6 +360,15 @@ renv_install_packages <- function(packages,
     pkg %in% needed || isTRUE(attr(descriptions[[pkg]], "resolution_failed"))
   }, intersect(requested, names(descriptions)))
 
+  # A retained root may still need a missing import repaired. If that
+  # repair failed, there might be no root to install or roll back.
+  failures <- attr(records, "failed", exact = TRUE)
+  if (length(failures)) {
+    retained <- setdiff(requested, needed)
+    required <- renv_graph_deps_expand(retained, descriptions)
+    expected <- union(expected, intersect(required, failures))
+  }
+
   failed <- renv_graph_install_failed(records, expected)
   if (length(failed)) {
     recorded <- attr(records, "reasons", exact = TRUE)

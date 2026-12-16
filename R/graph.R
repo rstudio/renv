@@ -218,9 +218,14 @@ renv_graph_init <- function(remotes,
     if (is.null(best))
       break
 
-    choices <- NULL
-    for (package in best$changes) {
-      choices <- renv_graph_try(best$choices, best$needed, package, seen)
+    # Two requests may need to change together, e.g. if they require
+    # the same older dependency. Try them together, then independently
+    # if the combined change introduces a conflict.
+    trials <- list(best$changes)
+    if (length(best$changes) > 1L)
+      trials <- c(trials, as.list(best$changes))
+    for (packages in trials) {
+      choices <- renv_graph_try(best$choices, best$needed, packages, seen)
       if (!is.null(choices))
         break
     }
@@ -313,7 +318,12 @@ renv_graph_lookup <- function(record, metadata) {
 
 renv_graph_project_record <- function(package, resolve, metadata) {
   key <- paste0("project:", package)
-  catch(metadata[[key]] <- metadata[[key]] %||% resolve())
+  catch({
+    record <- metadata[[key]] %||% resolve()
+    if (!identical(record$Package, package))
+      stopf("project remote for '%s' resolved to '%s'", package, record$Package)
+    metadata[[key]] <- record
+  })
 }
 
 renv_graph_resolve <- function(remote,
@@ -464,11 +474,11 @@ renv_graph_resolve <- function(remote,
   if (length(extra)) {
     pkgpath <- renv_package_find(package, lib.loc = renv_libpaths_all())
     if (nzchar(pkgpath)) {
-      installed <- catch(renv_description_read(pkgpath))
-      if (!inherits(installed, "error")) {
+      supplemental <- catch(renv_description_read(pkgpath))
+      if (!inherits(supplemental, "error")) {
         for (field in extra)
-          if (is.null(desc[[field]]) && !is.null(installed[[field]]))
-            desc[[field]] <- installed[[field]]
+          if (is.null(desc[[field]]) && !is.null(supplemental[[field]]))
+            desc[[field]] <- supplemental[[field]]
       }
     }
   }
