@@ -33,6 +33,22 @@ test_that("cache_list reports distinct package versions from the configured cach
   inventory <- cache_list(all = TRUE)
   expect_identical(inventory$Package, rep("bread", 2L))
   expect_setequal(inventory$Version, c("1.0", "2.0"))
+
+  # A prefix already used in this session should not leak into a new one.
+  renv_scope_envvars(RENV_PATHS_PREFIX = "other-prefix")
+  entry <- file.path(
+    roots[[1L]],
+    renv_cache_version(),
+    "other-prefix",
+    renv_bootstrap_platform_prefix_default(),
+    R.version$platform,
+    "toast/1.0/hash6/toast"
+  )
+  ensure_directory(entry)
+  writeLines("Package: toast", file.path(entry, "DESCRIPTION"))
+  expected <- data_frame(Package = "toast", Version = "1.0")
+  expect_identical(cache_list(), expected)
+  expect_identical(cache_list(all = TRUE), expected)
 })
 
 test_that("cache_list includes unprefixed entries when the prefix is automatic", {
@@ -48,16 +64,22 @@ test_that("cache_list includes unprefixed entries when the prefix is automatic",
 
   entries <- c(
     renv_paths_cache("bread/2.0/hash1/bread"),
+    file.path(root, renv_cache_version(), "test-os/R-older",
+              "other-platform", "toast/2.0/hash3/toast"),
     file.path(root, renv_cache_version(), "R-older",
               R.version$platform, "bread/1.0/hash2/bread")
   )
   for (entry in entries) {
     ensure_directory(entry)
-    writeLines("Package: bread", file.path(entry, "DESCRIPTION"))
+    writeLines(paste("Package:", basename(entry)), file.path(entry, "DESCRIPTION"))
   }
 
   expect_identical(cache_list(), data_frame(Package = "bread", Version = "2.0"))
-  expect_setequal(cache_list(all = TRUE)$Version, c("1.0", "2.0"))
+  inventory <- cache_list(all = TRUE)
+  expect_setequal(
+    paste(inventory$Package, inventory$Version),
+    c("bread 1.0", "bread 2.0", "toast 2.0")
+  )
 })
 
 test_that("issues within the cache are reported", {

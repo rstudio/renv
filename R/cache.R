@@ -292,9 +292,11 @@ renv_cache_callbacks <- function(cache) {
 #' @export
 cache_list <- function(all = FALSE) {
 
-  caches <- renv_paths_cache()
+  # Read the prefix afresh for both lookups. renv_paths_cache() remembers
+  # the platform prefix from the first lookup in the session.
+  roots <- renv_paths_common("cache", renv_cache_version())
+  caches <- file.path(roots, renv_bootstrap_platform_prefix())
   if (all) {
-    roots <- renv_paths_common("cache", renv_cache_version())
     configured <- renv_paths_override("prefix")
     prefix <- configured %||% renv_bootstrap_platform_prefix_impl()
     if (nzchar(prefix)) {
