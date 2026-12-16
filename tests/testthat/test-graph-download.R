@@ -11,8 +11,14 @@ test_that("graph install publishes only readable downloaded archives", {
   broken <- renv_scope_tempfile("renv-broken-", fileext = ".zip")
   writeLines("incomplete transfer", broken)
   prefix <- if (renv_platform_windows()) "file:///" else "file://"
+  original <- renv_url_local_path(downloads$egg$url)
   downloads$egg$url <- paste0(prefix, utils::URLencode(normalizePath(broken, winslash = "/")))
   downloads$egg$destfile <- sub("\\.tar\\.gz$", ".zip", downloads$egg$destfile)
+
+  # a usable copy in the cache should survive a failed transfer
+  target <- downloads$egg$destfile
+  ensure_parent_directory(target)
+  expect_true(file.copy(original, target))
 
   renv_scope_binding(
     envir = asNamespace("renv"),
@@ -44,7 +50,8 @@ test_that("graph install publishes only readable downloaded archives", {
   expect_equal(attr(records, "reasons")[["egg"]], "failed to download")
   expect_equal(names(records), "bread")
   expect_true(file.exists(downloads$bread$destfile))
-  expect_false(file.exists(downloads$egg$destfile))
+  expect_identical(unname(tools::md5sum(target)), unname(tools::md5sum(original)))
+  expect_true(renv_download_check_archive(target))
   expect_false(file.exists(renv_retrieve_path_retype(downloads$egg$destfile, "binary")))
   expect_length(list.files(dirname(downloads$egg$destfile), pattern = "^renv-staging-"), 0L)
 })
@@ -139,4 +146,35 @@ test_that("a failed download blocks dependents through an installed package", {
   expect_true(any(grepl(boo("bread"), output, fixed = TRUE)))
   expect_setequal(attr(records, "failed"), c("bread", "breakfast"))
   expect_equal(attr(records, "blocked"), "breakfast")
+})
+
+test_that("installed packages do not propagate build-only dependencies", {
+  skip_on_cran()
+  renv_tests_scope(isolated = TRUE)
+  renv_scope_options(renv.config.cache.enabled = FALSE)
+
+  # toast depends on bread. an installed bread which used toast's headers
+  # to build does not need toast to load
+  install("bread")
+  path <- file.path(renv_libpaths_active(), "bread", "DESCRIPTION")
+  cat("LinkingTo: toast\n", file = path, append = TRUE)
+
+  install("toast")
+  expect_true(renv_package_installed("toast"))
+})
+
+test_that("an unreadable earlier copy of an installed package is skipped", {
+  skip_on_cran()
+  renv_tests_scope(isolated = TRUE)
+  renv_scope_options(renv.config.cache.enabled = FALSE)
+  install("egg")
+
+  library <- renv_scope_tempfile("renv-broken-library-")
+  ensure_directory(file.path(library, "egg"))
+  writeLines("invalid", file.path(library, "egg", "DESCRIPTION"))
+  renv_scope_libpaths(c(library, .libPaths()))
+  renv_scope_restore(project = getwd(), library = library, packages = "bread")
+
+  records <- renv_graph_install(renv_graph_init(c("bread", "egg")))
+  expect_identical(names(records), "bread")
 })

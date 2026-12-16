@@ -2402,9 +2402,16 @@ renv_graph_install <- function(descriptions) {
   # installed package may be a different, compatible version
   external <- descriptions[names(cachehits)]
   for (pkg in setdiff(packages, c(remaining, names(cachehits)))) {
-    path <- renv_package_find(pkg, lib.loc = renv_libpaths_all())
-    if (nzchar(path))
-      external[[pkg]] <- renv_description_read(path)
+    path <- renv_restore_find(pkg, descriptions[[pkg]])
+    if (!nzchar(path))
+      path <- renv_package_find(pkg, lib.loc = renv_libpaths_all())
+    if (!nzchar(path))
+      next
+
+    # only runtime dependencies matter once the package is built
+    installed <- catch(renv_description_read(path))
+    if (!inherits(installed, "error"))
+      external[[pkg]] <- installed[c("Depends", "Imports")]
   }
 
   if (getRversion() >= "4.0") {
