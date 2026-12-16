@@ -22,7 +22,14 @@ actions <- function(action = c("snapshot", "restore"),
 
 renv_actions_merge <- function(snap, lock, diff) {
 
-  fields <- c("Package", "Version", "Source")
+  fields <- function(record) {
+    list(
+      Package = record$Package,
+      Version = record$Version %||% NA_character_,
+      Source  = record$Source %||% NA_character_
+    )
+  }
+
   defaults <- data.frame(
     "Package"          = character(),
     "Library Version"  = character(),
@@ -33,11 +40,11 @@ renv_actions_merge <- function(snap, lock, diff) {
     stringsAsFactors = FALSE
   )
 
-  lhs <- bapply(unname(renv_lockfile_records(snap)), `[`, fields)
+  lhs <- bapply(unname(renv_lockfile_records(snap)), fields)
   if (length(lhs))
     names(lhs) <- c("Package", paste("Library",  names(lhs)[-1L]))
 
-  rhs <- bapply(unname(renv_lockfile_records(lock)), `[`, fields)
+  rhs <- bapply(unname(renv_lockfile_records(lock)), fields)
   if (length(rhs))
     names(rhs) <- c("Package", paste("Lockfile", names(rhs)[-1L]))
 
@@ -72,7 +79,8 @@ renv_actions_snapshot <- function(project, library, lockfile, type) {
                    lockfile = NULL,
                    type = type)
 
-  diff <- renv_lockfile_diff_packages(lock, snap)
+  snap <- renv_snapshot_preserve_pak(lock, snap, project)
+  diff <- renv_snapshot_diff_packages(lock, snap)
   renv_actions_merge(snap, lock, diff)
 
 }

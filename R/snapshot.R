@@ -253,6 +253,9 @@ snapshot <- function(project  = NULL,
     # preserve records from alternate OSes in lockfile
     alt <- renv_snapshot_preserve(old, new)
 
+    if (is.null(packages) && !"pak" %in% exclude)
+      alt <- renv_snapshot_preserve_pak(old, alt, project)
+
     # check if there are any changes in the lockfile
     diff <- renv_lockfile_diff(old, alt)
     if (empty(diff)) {
@@ -272,7 +275,7 @@ snapshot <- function(project  = NULL,
       new$Packages[[package]] <- new$Packages[[package]] %||% old$Packages[[package]]
 
   # report actions to the user
-  actions <- renv_lockfile_diff_packages(old, new)
+  actions <- renv_snapshot_diff_packages(old, new)
   if (prompt || renv_verbose())
     renv_snapshot_report_actions(actions, old, new)
 
@@ -298,6 +301,27 @@ renv_snapshot_preserve <- function(old, new) {
   if (length(records))
     new$Packages[names(records)] <- records
   new
+}
+
+# A collaborator may snapshot before restoring pak. Keep the pin when
+# previewing or writing a snapshot, but leave the library snapshot alone so
+# status() and restore() still see that pak is missing.
+renv_snapshot_preserve_pak <- function(old, new, project) {
+  pak <- old$Packages[["pak"]]
+  if (!is.null(pak) &&
+      is.null(new$Packages[["pak"]]) &&
+      !"pak" %in% renv_project_ignored_packages(project))
+    new$Packages[["pak"]] <- pak
+  new
+}
+
+renv_snapshot_diff_packages <- function(old, new) {
+  actions <- renv_lockfile_diff_packages(old, new)
+  # Versionless records normally count as a crossgrade, but preserving
+  # the exact pak record does not change what the snapshot will write.
+  if (identical(old$Packages[["pak"]], new$Packages[["pak"]]))
+    actions[["pak"]] <- NULL
+  actions
 }
 
 renv_snapshot_preflight <- function(project, libpaths) {
