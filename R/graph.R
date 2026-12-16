@@ -292,6 +292,10 @@ renv_graph_resolve <- function(remote,
   # reserve the slot to prevent re-processing via dependency cycles
   assign(package, NULL, envir = envir)
 
+  # A saved cellar update can name a particular build. Resolve that
+  # file again, honoring a replacement archive provided by the caller.
+  record <- renv_cellar_recorded(record) %||% record
+
   # fetch DESCRIPTION-level metadata for this record;
   # renv_graph_description_repository asks the cellar as well
   desc <- catch(renv_graph_description(record, cache = TRUE))
@@ -690,7 +694,9 @@ renv_graph_description_repository_version <- function(record,
 # of package wanted, when it is other than the type being installed
 renv_graph_description_cellar_find <- function(package,
                                                version = NULL,
-                                               type = NULL)
+                                               type = NULL,
+                                               file = NULL,
+                                               project = NULL)
 {
   # use one cellar listing for an explicit binary or source request
   type <- type %||% the$install_pkg_type %||% ""
@@ -708,8 +714,8 @@ renv_graph_description_cellar_find <- function(package,
     # once per operation. the listing is NULL when the cellar has nothing of
     # this type, and dynamic() only remembers a NULL that is wrapped
     db <- dynamic(
-      key   = list(type = type),
-      value = list(renv_available_packages_cellar(type))
+      key   = list(type = type, project = project),
+      value = list(renv_available_packages_cellar(type, project))
     )[[1L]]
 
     if (is.null(db))
@@ -720,6 +726,8 @@ renv_graph_description_cellar_find <- function(package,
     keep <- db$Package == package & !is.na(parsed)
     if (!is.null(version))
       keep <- keep & db$Version == version
+    if (!is.null(file))
+      keep <- keep & db$File == file
 
     if (!any(keep))
       next
@@ -801,7 +809,13 @@ renv_graph_description_cellar <- function(record) {
   # RemoteSubdir in a repacked archive describes the original repository.
   # Install the top-level package we just read, keeping any subdirectory
   # explicitly specified by the caller on the record itself.
+  if (!is.null(desc$RemoteSubdir))
+    desc$RemoteType <- desc$RemoteType %||% "cellar"
   desc$RemoteSubdir <- NULL
+
+  # A commit in a repacked archive is not a request for a SHA-named file.
+  if (renv_graph_cellar_selected(record))
+    desc$RemoteSha <- NULL
 
   # merge dependency (and any other) fields from the DESCRIPTION into the
   # resolved record, keeping the record's Source and cellar tags so the

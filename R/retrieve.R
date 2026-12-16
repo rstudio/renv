@@ -275,6 +275,16 @@ renv_retrieve_impl_one <- function(package) {
   if (!is.null(path))
     return(renv_retrieve_successful(record, path))
 
+  # An update can have selected a source despite a same-version binary.
+  # Work on a private copy so cache settings never affect the cellar.
+  selected <- renv_cellar_recorded(record, state$project)
+  if (!is.null(selected)) {
+    info <- renv_graph_url_cellar(selected)
+    ensure_parent_directory(info$destfile)
+    renv_file_copy(renv_url_local_path(info$url), info$destfile)
+    return(renv_retrieve_successful(record, info$destfile))
+  }
+
   # try some early shortcut methods
   shortcuts <- if (rebuild) c(
     renv_retrieve_cellar
