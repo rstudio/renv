@@ -731,19 +731,12 @@ renv_pak_discard <- function(path) {
 }
 
 # On Unix file.info() follows links. Compare the link's own inode.
-renv_pak_entry_identity <- function(path) {
-  if (renv_platform_unix() && nzchar(Sys.readlink(path))) {
-    args <- c("-di", renv_shell_path(path))
-    info <- catchall(system2("ls", args, stdout = TRUE, stderr = FALSE))
-    if (is.character(info) && length(info) == 1L && is.null(attr(info, "status")))
-      return(sub("[[:space:]].*$", "", trimws(info)))
-    return(NULL)
-  }
-
-  desc <- file.path(path, "DESCRIPTION")
-  info <- renv_file_info(desc)[c("ctime", "mtime", "size")]
-  rownames(info) <- NULL
-  list(info, unname(tools::md5sum(desc)))
+renv_pak_link_inode <- function(path) {
+  args <- c("-di", renv_shell_path(path))
+  info <- catchall(system2("ls", args, stdout = TRUE, stderr = FALSE))
+  if (is.character(info) && length(info) == 1L && is.null(attr(info, "status")))
+    return(sub("[[:space:]].*$", "", trimws(info)))
+  NULL
 }
 
 # A directory rename cannot replace an occupied link. For Unix symlinks
@@ -800,8 +793,6 @@ renv_pak_restore_publish <- function(packages, staging, library, links) {
     failed <- is.logical(copied) && !isTRUE(all(copied))
     if (failed || !file.exists(file.path(path, "DESCRIPTION")))
       stopf("could not prepare staged package '%s'", package)
-    if (package %in% copies && !file.create(file.path(path, marker)))
-      stopf("could not mark staged package '%s'", package)
   }
 
   # Check availability of physical links before moving any originals,
@@ -826,34 +817,65 @@ renv_pak_restore_publish <- function(packages, staging, library, links) {
     candidate <- file.path(private, ".undo", package)
     target <- file.path(library, package)
     original <- renv_file_exists(target)
-    identity <- renv_pak_entry_identity(path)
-    if (is.null(identity))
-      stopf("could not identify staged package '%s'", package)
     moved <- FALSE
 
-    rollback <- function() {
+    # Copies can have identical DESCRIPTION metadata. Mark only our own
+    # directories, never a shared cache entry reached through a link.
+    linked <- renv_platform_unix() && nzchar(Sys.readlink(path))
+    if (linked) {
+      inode <- renv_pak_link_inode(path)
+      if (is.null(inode))
+        stopf("could not identify staged link '%s'", package)
+    } else if (!file.create(file.path(path, marker))) {
+      stopf("could not mark staged package '%s'", package)
+    }
+
+    finish <- function() {
+
+      # A Windows junction is optional. Prepare it privately first,
+      # keeping the complete copy if the cache is no longer available.
+      if (committed) {
+        tag <- file.path(target, marker)
+        if (linked || !file.exists(tag))
+          return(TRUE)
+        if (!package %in% copies)
+          return(file.remove(tag))
+        ready <- catchall(renv_file_junction(links[[package]], path))
+        if (!isTRUE(ready) || !file.exists(file.path(path, "DESCRIPTION")))
+          return(file.remove(tag))
+      }
+
+      # Both rollback and conversion must claim the entry before checking
+      # ownership. Put back an intervening installation without replacing it.
       if (moved && renv_file_exists(target)) {
         if (!renv_file_rename(target, candidate))
           return(FALSE)
-        owned <- if (package %in% copies)
-          file.exists(file.path(candidate, marker))
+        owned <- if (linked)
+          identical(inode, renv_pak_link_inode(candidate))
         else
-          identical(identity, renv_pak_entry_identity(candidate))
-        if (!owned) {
-          renv_pak_restore_entry(candidate, target)
-          return(FALSE)
+          file.exists(file.path(candidate, marker))
+        if (!owned)
+          return(renv_pak_restore_entry(candidate, target) && committed)
+        if (committed) {
+          if (renv_pak_restore_entry(path, target))
+            return(TRUE)
+          file.remove(file.path(candidate, marker))
+          return(renv_pak_restore_entry(candidate, target))
         }
       }
-      !original || renv_pak_restore_entry(backup, target)
+
+      committed || !original || renv_pak_restore_entry(backup, target)
+
     }
 
     if (original && !renv_file_rename(target, backup))
       stopf("could not back up %s", renv_path_pretty(target))
     defer({
-      if (!committed && !isTRUE(catchall(rollback()))) {
+      if (!isTRUE(catchall(finish()))) {
         keep <<- TRUE
-        fmt <- "could not roll back '%s', recovery files retained in %s"
-        warningf(fmt, package, renv_path_pretty(private))
+        action <- if (committed) "finalize" else "roll back"
+        fmt <- "could not %s '%s', recovery files retained in %s"
+        warningf(fmt, action, package, renv_path_pretty(private))
       }
     }, scope = scope)
     if (!renv_pak_restore_entry(path, target))
@@ -867,13 +889,6 @@ renv_pak_restore_publish <- function(packages, staging, library, links) {
       publish(package)
     committed <- TRUE
   })
-
-  for (package in copies) {
-    target <- file.path(library, package)
-    tag <- file.path(target, marker)
-    if (file.exists(tag) && file.remove(tag))
-      renv_file_link(links[[package]], target, overwrite = TRUE)
-  }
 
 }
 

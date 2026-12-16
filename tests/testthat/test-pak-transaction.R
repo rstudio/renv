@@ -269,9 +269,9 @@ test_that("transactional restore rolls back cache changes on pak errors (#2659)"
     expect_setequal(packages(library), "bread")
   })
 
-  # A different link to the same cache entry still belongs to another session.
-  local({
-    renv_scope_options(renv.config.cache.symlinks = TRUE, renv.cache.linkable = TRUE)
+  # A separate copy or link to the same cache entry belongs to another session.
+  for (linked in c(FALSE, TRUE)) local({
+    renv_scope_options(renv.config.cache.symlinks = linked, renv.cache.linkable = linked)
     library <- create_library()
     rename <- renv_pak_restore_entry
     local_mocked_bindings(renv_pak_restore_entry = function(source, target) {
@@ -279,7 +279,10 @@ test_that("transactional restore rolls back cache changes on pak errors (#2659)"
         return(FALSE)
       ok <- rename(source, target)
       if (target == file.path(library, "bread") && basename(dirname(source)) != ".undo") {
-        if (renv_platform_windows()) {
+        if (!linked) {
+          renv_file_remove(target)
+          renv_file_copy(cached$bread, target)
+        } else if (renv_platform_windows()) {
           renv_file_remove(target)
           renv_file_link(cached$bread, target)
         } else {
@@ -298,11 +301,48 @@ test_that("transactional restore rolls back cache changes on pak errors (#2659)"
       "could not roll back 'bread'.*recovery files"
     )
     expect_equal(version(library), "2.0.0")
-    if (renv_platform_unix())
+    if (linked && renv_platform_unix())
       expect_equal(Sys.readlink(file.path(library, "bread")), cached$bread)
     recovery <- grep("^[.]renv-publish-", packages(library), value = TRUE)
     expect_length(recovery, 1L)
     expect_equal(version(file.path(library, recovery, ".old")), "1.0.0")
+  })
+
+  # Simulate Windows junction finalization on every platform. A failure
+  # should leave the complete copy alone, without attempting a second copy.
+  local({
+    local_mocked_bindings(
+      renv_platform_windows = function() TRUE,
+      renv_file_copy_dir_impl = function(source, target) {
+        copies <<- copies + 1L
+        write_package(dirname(target), "bread", "2.0.0")
+        copies == 1L && file.create(file.path(target, "complete"))
+      },
+      renv_file_junction = function(source, target) {
+        if (action == "missing")
+          stop("cache unavailable")
+        if (action == "failed")
+          return(FALSE)
+        unlink(file.path(library, "bread"), recursive = TRUE)
+        if (action == "replaced")
+          write_package(library, "bread", "3.0.0")
+        write_package(dirname(target), "bread", "2.0.0")
+        TRUE
+      }
+    )
+    for (action in c("missing", "failed", "removed", "replaced")) {
+      library <- create_library()
+      copies <- 0L
+      expect_no_error(renv_pak_restore_publish("bread", cache, library, cached["bread"]))
+      expect_equal(copies, 1L)
+      if (action == "removed") {
+        expect_length(packages(library), 0L)
+      } else if (action == "replaced") {
+        expect_equal(version(library), "3.0.0")
+      } else {
+        expect_setequal(packages(file.path(library, "bread")), c("DESCRIPTION", "complete"))
+      }
+    }
   })
 
   # A concurrent installation must survive even if the cache copy fails.
