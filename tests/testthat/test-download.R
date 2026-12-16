@@ -552,3 +552,39 @@ test_that("an unreadable local tar archive leaves a cached package intact", {
   expect_equal(renv_archive_list("package.tar"), "member.txt")
   expect_length(list.files(pattern = "^renv-staging-"), 0L)
 })
+
+test_that("curl rejects a failed transfer even when the archive is readable", {
+  skip_if(is.null(renv_download_parallel_supported_curl()))
+
+  directory <- renv_scope_tempfile("renv-archives-")
+  ensure_directory(directory)
+  renv_scope_wd(directory)
+  writeLines("archive member", "member.txt")
+  files <- c(ok = "ok.tar.gz", failed = "failed.tar.gz", unknown = "unknown.tar.gz")
+  for (file in files)
+    utils::tar(file, files = "member.txt", compression = "gzip", tar = "internal")
+
+  # a transfer can fail even when curl wrote a readable file. older curl
+  # versions do not report exit codes, so still check those files
+  run <- function(command, callback) {
+    if (is.null(callback))
+      return()
+    codes <- c("0", "18", "")
+    for (i in seq_along(files))
+      callback(
+        destfile = files[[i]],
+        code = "200",
+        size = file.size(files[[i]]),
+        time = 1,
+        exitcode = codes[[i]],
+        error = ""
+      )
+  }
+  renv_scope_binding(asNamespace("renv"), "renv_download_parallel_curl_socket", run)
+  renv_scope_binding(asNamespace("renv"), "renv_download_parallel_curl_pipe", run)
+  urls <- paste0("https://example.org/", files)
+  names(urls) <- names(files)
+  types <- rep("unknown", length(files))
+  result <- renv_download_parallel_curl(urls, files, types, archives = TRUE)
+  expect_equal(result, c(ok = "source", failed = NA, unknown = "source"))
+})

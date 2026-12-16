@@ -564,13 +564,25 @@ renv_download_parallel_curl <- function(urls, destfiles, types, callback = NULL,
     nullfile()
   )
 
-  if (getRversion() >= "4.0") {
-    renv_download_parallel_curl_socket(command, callback)
-  } else {
-    renv_download_parallel_curl_pipe(command, callback)
+  # a failed transfer can leave a readable file. record failures even
+  # when progress isn't streamed. older versions of curl omit the exit code
+  failed <- character()
+  completed <- function(...) {
+    transfer <- list(...)
+    if (nzchar(transfer$exitcode) && transfer$exitcode != "0")
+      failed <<- c(failed, transfer$destfile)
+    if (!is.null(callback))
+      callback(...)
   }
 
-  ok <- renv_download_parallel_status(destfiles, archives)
+  if (getRversion() >= "4.0") {
+    renv_download_parallel_curl_socket(command, completed)
+  } else {
+    renv_download_parallel_curl_pipe(command, completed)
+  }
+
+  transferred <- !(destfiles %in% failed)
+  ok <- renv_download_parallel_status(destfiles, archives, transferred)
   names(ok) <- names
   ok
 
