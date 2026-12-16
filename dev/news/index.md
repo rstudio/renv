@@ -589,6 +589,15 @@ configuration option).
 ### Dependency discovery
 
 - [`renv::dependencies()`](https://rstudio.github.io/renv/dev/reference/dependencies.md)
+  now infers dbplyr from a call to dplyr’s `tbl()` or `copy_to()`,
+  rather than from a project using dplyr together with a DBI backend. A
+  project that only uses dplyr on data frames returned by SQL queries is
+  no longer reported as using dbplyr. The `renv.dependencies.implied` R
+  option has no rules by default; a package inferred from a rule that is
+  only met by development dependencies is now itself a development
+  dependency. ([\#2677](https://github.com/rstudio/renv/issues/2677))
+
+- [`renv::dependencies()`](https://rstudio.github.io/renv/dev/reference/dependencies.md)
   is now substantially faster: about four times faster on a project
   containing the sources of several large packages.
 

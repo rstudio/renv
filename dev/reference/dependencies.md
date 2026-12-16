@@ -121,17 +121,25 @@ function requires the `stringr` package, but `stringr` is only
 suggested, not required, by `tidyr`.
 
 For a small number of common cases, renv infers these indirect
-dependencies from the combination of packages in use. For example, a
-project that uses `dplyr` together with a database backend (such as
-`DBI` and `RSQLite`) is assumed to also require `dbplyr`, which `dplyr`
-loads at runtime when working with databases. These rules are defined by
-the `renv.dependencies.implied` R option; set it to an empty list
-(`options(renv.dependencies.implied = list())`) to disable this
-inference entirely.
+dependencies from the functions you call. For example, `dplyr` loads
+`dbplyr` when you call `tbl()` or `copy_to()` on a database connection,
+so renv treats a call to either function as a use of `dbplyr`. renv
+can't see a call that is made indirectly, as in
+`lapply(connections, dplyr::tbl)`; in that case, you'll need to declare
+`dbplyr` yourself.
 
-A package inferred this way doesn't come from any one file, so it has
-`NA` in the `Source` column. If one of your files uses the package
-directly (for example, with
+You can also tell renv that a combination of packages implies another,
+with the `renv.dependencies.implied` R option. For example, to infer
+`dbplyr` whenever a project uses `dplyr` together with `DBI` or `odbc`:
+
+    options(renv.dependencies.implied = list(
+      dbplyr = list(all = "dplyr", any = c("DBI", "odbc"))
+    ))
+
+A package inferred from such a rule doesn't come from any one file, so
+it has `NA` in the `Source` column, and it's a development dependency
+when the rule is only met by counting development dependencies. If one
+of your files uses the package directly (for example, with
 [`library(dbplyr)`](https://dbplyr.tidyverse.org/)), it's reported with
 that file as its `Source` instead, like any other dependency.
 
