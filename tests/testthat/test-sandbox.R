@@ -62,9 +62,10 @@ test_that("the sandbox drops links to removed system packages", {
   system <- renv_scope_tempfile()
   retired <- file.path(system, "retired")
   kept <- file.path(system, "kept")
-  ensure_directory(c(retired, kept, file.path(sandbox, "local")))
+  unlisted <- file.path(system, "unlisted")
+  ensure_directory(c(retired, kept, unlisted, file.path(sandbox, "local")))
 
-  packages <- c("retired", "kept")
+  packages <- c("retired", "kept", "unlisted")
   local_mocked_bindings(
     renv_libpaths_system = function() system,
     installed_packages = function(...) data.frame(
@@ -82,7 +83,8 @@ test_that("the sandbox drops links to removed system packages", {
   )
 
   renv_sandbox_generate(sandbox)
-  expect_setequal(list.files(sandbox), c("kept", "local"))
+  expect_setequal(list.files(sandbox), c("kept", "local", "unlisted"))
+  expect_identical(Sys.readlink(file.path(sandbox, "unlisted")), unlisted)
 })
 
 test_that(".Library.site isn't used even when sandbox is disabled", {
