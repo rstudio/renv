@@ -827,6 +827,10 @@ renv_pak_restore_cache <- function(records, packages, prompt, project) {
   for (package in intersect(restoring, names(requirements))) {
     reqs <- requirements[[package]]
     version <- records[[package]]$Version
+    # pak resolves the version of a remote the lockfile doesn't pin
+    if (is.null(version))
+      next
+
     conflicts <- which(renv_graph_unsatisfied(version, reqs))
     if (empty(conflicts))
       next

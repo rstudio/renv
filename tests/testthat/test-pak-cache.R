@@ -27,7 +27,7 @@ test_that("restore() rejects incompatible lockfile versions before installing ca
   renv_scope_options(renv.config.pak.enabled = TRUE)
   local_mocked_bindings(
     .package = "pak",
-    pkg_install = function(...) stop("unexpected call to pkg_install()")
+    pkg_install = function(pkg, ...) stop("pak called for ", pkg)
   )
 
   expect_error(quietly(restore(prompt = FALSE)), "kevin.*phone.*1[.]0[.]0.*0[.]1[.]0")
@@ -38,9 +38,32 @@ test_that("restore() rejects incompatible lockfile versions before installing ca
   )
   expect_length(list.files(library), 0L)
 
+  # a cache miss delegates phone to pak, but its version is still known
+  expect_error(
+    quietly(restore(rebuild = "phone", prompt = FALSE)),
+    "kevin.*phone.*1[.]0[.]0.*0[.]1[.]0"
+  )
+  expect_length(list.files(library), 0L)
+
   quietly(renv_lockfile_write(valid, file = path))
   quietly(restore(prompt = FALSE))
   expect_setequal(list.files(library), c("kevin", "phone"))
   expect_equal(renv_package_version("phone"), "1.0.0")
+
+  # a remote without a recorded version needs to be resolved by pak
+  unlink(list.files(library, full.names = TRUE), recursive = TRUE)
+  remote <- valid
+  remote$Packages$phone <- list(
+    Package = "phone",
+    Source = "GitHub",
+    RemoteType = "github",
+    RemoteUsername = "test",
+    RemoteRepo = "phone",
+    RemoteRef = "main"
+  )
+  expect_error(
+    quietly(restore(lockfile = remote, prompt = FALSE)),
+    "pak called for test/phone@main"
+  )
 
 })
