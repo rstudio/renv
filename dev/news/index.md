@@ -460,6 +460,17 @@
   requires those headers.
   ([\#2637](https://github.com/rstudio/renv/issues/2637))
 
+- Fixed an issue where
+  [`renv::install()`](https://rstudio.github.io/renv/dev/reference/install.md),
+  asked for a package without a version, installed the newest version in
+  the first repository that had the package, even when another
+  repository had a newer one. The newest version in any repository is
+  now installed, as it was with renv 1.1.7 and as
+  [`install.packages()`](https://rdrr.io/r/utils/install.packages.html)
+  does, and the dependencies of a package are chosen the same way. Use
+  `renv::install("<package>@<version>")` to install an older version.
+  ([\#2614](https://github.com/rstudio/renv/issues/2614))
+
 - Fixed an issue where a download taking less than a tenth of a second
   was reported with its time in milliseconds but labelled as seconds;
   for example, `[134 kB in 32s]` rather than `[134 kB in 32ms]`.
