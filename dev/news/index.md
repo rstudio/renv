@@ -504,12 +504,13 @@ configuration option).
   records pak keeps the record when a collaborator who has not enabled
   pak calls
   [`renv::snapshot()`](https://rstudio.github.io/renv/dev/reference/snapshot.md),
-  and
+  even before they have installed pak.
   [`renv::status()`](https://rstudio.github.io/renv/dev/reference/status.md)
   expects pak to be installed for them as well. Add `pak` to the
   `ignored.packages` project setting to keep it out of the lockfile.
   ([\#2168](https://github.com/rstudio/renv/issues/2168),
-  [\#2625](https://github.com/rstudio/renv/issues/2625))
+  [\#2625](https://github.com/rstudio/renv/issues/2625),
+  [\#2664](https://github.com/rstudio/renv/issues/2664))
 
 - Fixed an issue where
   [`renv::restore()`](https://rstudio.github.io/renv/dev/reference/restore.md)
