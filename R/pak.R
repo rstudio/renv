@@ -809,11 +809,10 @@ renv_pak_restore_publish <- function(packages, staging, library, links) {
   if (renv_platform_unix()) {
     paths <- c(file.path(private, packages), file.path(library, packages))
     symlinks <- paths[renv_file_type(paths) == "symlink"]
-    if (length(symlinks)) {
-      link <- symlinks[[1L]]
+    for (link in symlinks) {
       probe <- file.path(private, ".probe", basename(link))
       ensure_parent_directory(probe)
-      if (!renv_pak_restore_entry(link, probe))
+      if (!renv_pak_restore_entry(link, probe) || !file.remove(probe))
         stopf("could not prepare cache links in %s", renv_path_pretty(library))
     }
   }

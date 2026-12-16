@@ -241,17 +241,23 @@ test_that("transactional restore rolls back cache changes on pak errors (#2659)"
     entry <- renv_pak_restore_entry
     unavailable <- renv_platform_unix()
     local_mocked_bindings(renv_pak_restore_entry = function(source, target) {
-      if (unavailable && basename(dirname(target)) == ".probe")
+      if (unavailable && basename(dirname(target)) == ".probe" && dirname(source) == library)
         return(FALSE)
       if (target == file.path(library, "biscuit"))
         return(FALSE)
       entry(source, target)
     })
     if (unavailable) {
+      # A staged link may succeed while an original link cannot be restored.
+      old <- file.path(cache, "old-bread")
+      target <- file.path(library, "bread")
+      expect_true(file.rename(target, old))
+      expect_true(file.symlink(old, target))
       expect_error(
         quietly(restore_library(library, names(cached))),
         "could not prepare cache links"
       )
+      expect_equal(Sys.readlink(target), old)
       expect_equal(version(library), "1.0.0")
       unavailable <- FALSE
     }
