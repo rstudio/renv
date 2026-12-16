@@ -187,6 +187,42 @@ test_that("transactional restore rolls back cache changes on pak errors (#2659)"
     expect_setequal(packages(sibling), "bread")
   })
 
+  # Losing the original library must not redirect publication into the next.
+  local({
+    first <- create_library()
+    second <- create_library()
+    moved <- renv_scope_tempfile("renv-moved-library-")
+    local_mocked_bindings(
+      .package = "pak",
+      pkg_install = function(...) {
+        expect_true(file.rename(first, moved))
+        data.frame(package = character(), type = character())
+      }
+    )
+    expect_error(
+      quietly(restore(lockfile = lockfile, library = c(first, second),
+                      transactional = TRUE, prompt = FALSE)),
+      "no longer active"
+    )
+    expect_setequal(packages(second), "bread")
+    expect_equal(version(second), "1.0.0")
+  })
+
+  if (renv_platform_unix()) local({
+    # neither a new link nor recovery of the old one can replace a rival
+    old <- file.path(cache, "older")
+    newer <- file.path(cache, "newer")
+    target <- file.path(cache, "occupied")
+    expect_true(file.symlink(cached$bread, old))
+    expect_true(file.symlink(cached$bread, newer))
+    expect_true(file.symlink(cached$biscuit, target))
+    # simulate a rival arriving immediately after the existence check
+    local_mocked_bindings(renv_file_exists = function(path) FALSE)
+    expect_false(renv_pak_restore_entry(newer, target))
+    expect_false(renv_pak_restore_entry(old, target))
+    expect_equal(Sys.readlink(target), cached$biscuit)
+  })
+
   # A successful commit must respect a concurrent removal.
   local({
     rename <- renv_file_rename
@@ -201,15 +237,21 @@ test_that("transactional restore rolls back cache changes on pak errors (#2659)"
   })
 
   # A different link to the same cache entry still belongs to another session.
-  if (renv_platform_unix()) local({
+  local({
     renv_scope_options(renv.config.cache.symlinks = TRUE, renv.cache.linkable = TRUE)
     library <- create_library()
-    rename <- renv_file_rename
-    local_mocked_bindings(renv_file_rename = function(source, target) {
+    rename <- renv_pak_restore_entry
+    local_mocked_bindings(renv_pak_restore_entry = function(source, target) {
       if (target == file.path(library, "biscuit")) {
-        replacement <- file.path(library, "replacement")
-        expect_true(file.symlink(cached$bread, replacement))
-        expect_true(file.rename(replacement, file.path(library, "bread")))
+        target <- file.path(library, "bread")
+        if (renv_platform_windows()) {
+          renv_file_remove(target)
+          renv_file_link(cached$bread, target)
+        } else {
+          replacement <- file.path(library, "replacement")
+          expect_true(file.symlink(cached$bread, replacement))
+          expect_true(file.rename(replacement, target))
+        }
         return(FALSE)
       }
       rename(source, target)
@@ -222,7 +264,9 @@ test_that("transactional restore rolls back cache changes on pak errors (#2659)"
       ),
       "could not roll back 'bread'.*recovery files"
     )
-    expect_equal(Sys.readlink(file.path(library, "bread")), cached$bread)
+    expect_equal(version(library), "2.0.0")
+    if (renv_platform_unix())
+      expect_equal(Sys.readlink(file.path(library, "bread")), cached$bread)
     recovery <- grep("^[.]renv-publish-", packages(library), value = TRUE)
     expect_length(recovery, 1L)
     expect_equal(version(file.path(library, recovery), ".old-bread"), "1.0.0")

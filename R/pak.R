@@ -691,11 +691,15 @@ renv_pak_restore <- function(lockfile,
 
   # pak can leave auxiliary directories (e.g. _cache) in the staging library
   if (!is.null(staging)) {
-    packages <- union(restored$pending, renv_pak_installed(result))
-    renv_pak_restore_publish(packages, staging, renv_libpaths_active())
+    installed <- renv_pak_installed(result)
+    packages <- union(restored$pending, installed)
+    links <- restored$links[setdiff(names(restored$links), installed)]
+    renv_pak_restore_publish(packages, staging, renv_pak_restore_library(), links)
   }
 
   if (length(remotes)) {
+    if (!is.null(staging))
+      renv_pak_restore_library()
     renv_pak_augment(result, requests)
     renv_pak_cache_synchronize(result, requests, project)
   }
@@ -703,6 +707,14 @@ renv_pak_restore <- function(lockfile,
   # return installed records
   records
 
+}
+
+# Restoring .libPaths() drops directories that disappeared while pak ran.
+renv_pak_restore_library <- function() {
+  library <- renv_restore_state("library")
+  if (!dir.exists(library) || !renv_path_same(library, renv_libpaths_active()))
+    stopf("restore library %s is no longer active", renv_path_pretty(library))
+  library
 }
 
 # .libPaths() can expand wildcards in the configured staging root.
@@ -718,24 +730,40 @@ renv_pak_discard <- function(path) {
   unlink(basename(path), recursive = TRUE)
 }
 
-# On Unix file.info() follows links. Compare the link's own inode at the
-# same private path before publication and after moving it back on failure.
+# On Unix file.info() follows links. Compare the link's own inode.
 renv_pak_entry_identity <- function(path) {
   if (renv_platform_unix() && nzchar(Sys.readlink(path))) {
     args <- c("-di", renv_shell_path(path))
     info <- catchall(system2("ls", args, stdout = TRUE, stderr = FALSE))
     if (is.character(info) && length(info) == 1L && is.null(attr(info, "status")))
-      return(info)
+      return(sub("[[:space:]].*$", "", trimws(info)))
     return(NULL)
   }
 
   desc <- file.path(path, "DESCRIPTION")
-  list(renv_file_info(desc)[c("ctime", "mtime", "size")], tools::md5sum(desc))
+  info <- renv_file_info(desc)[c("ctime", "mtime", "size")]
+  rownames(info) <- NULL
+  list(info, unname(tools::md5sum(desc)))
+}
+
+# Unix rename can replace a competing symlink. Creating a link instead
+# fails atomically if another session has occupied the destination.
+renv_pak_restore_entry <- function(source, target) {
+  if (renv_file_exists(target))
+    return(FALSE)
+  if (renv_platform_unix() && nzchar(Sys.readlink(source))) {
+    # file.symlink() can follow a competing link into the cache directory
+    flags <- if (renv_platform_linux()) "-sT" else "-sn"
+    args <- c(flags, "--", renv_shell_path(Sys.readlink(source)), renv_shell_path(target))
+    status <- catchall(system2("ln", args, stdout = FALSE, stderr = FALSE))
+    return(identical(status, 0L))
+  }
+  renv_file_rename(source, target)
 }
 
 # Prepare all entries on the destination filesystem before touching the
 # live packages. Publication and rollback can then use checked renames.
-renv_pak_restore_publish <- function(packages, staging, library) {
+renv_pak_restore_publish <- function(packages, staging, library, links) {
 
   sources <- file.path(staging, packages)
   available <- file.exists(file.path(sources, "DESCRIPTION"))
@@ -748,13 +776,20 @@ renv_pak_restore_publish <- function(packages, staging, library) {
   defer(if (!keep) renv_pak_discard(private))
 
   for (source in sources) {
-    path <- file.path(private, basename(source))
+    package <- basename(source)
+    path <- file.path(private, package)
     if (renv_file_rename(source, path))
       next
-    if (renv_file_type(source) == "symlink")
-      renv_file_link(renv_path_normalize(source), path)
-    else
-      renv_file_copy(source, path)
+
+    # recreate cache links on the destination volume, including junctions
+    cache <- links[[package]]
+    if (!is.null(cache)) {
+      renv_file_link(renv_path_normalize(cache, mustWork = TRUE), path)
+    } else {
+      copied <- renv_file_copy_dir_impl(source, path)
+      if (identical(copied, FALSE) || !file.exists(file.path(path, "DESCRIPTION")))
+        stopf("could not prepare staged package '%s'", package)
+    }
   }
 
   scope <- environment()
@@ -765,20 +800,19 @@ renv_pak_restore_publish <- function(packages, staging, library) {
     backup <- file.path(private, paste0(".old-", package))
     target <- file.path(library, package)
     original <- renv_file_exists(target)
-    identity <- renv_pak_entry_identity(path)
+    identity <- NULL
     moved <- FALSE
 
     rollback <- function() {
       if (moved && renv_file_exists(target)) {
-        if (!renv_file_rename(target, path))
+        if (is.null(identity) || !renv_file_rename(target, path))
           return(FALSE)
-        if (is.null(identity) || !identical(identity, renv_pak_entry_identity(path))) {
-          if (!renv_file_exists(target))
-            renv_file_rename(path, target)
+        if (!identical(identity, renv_pak_entry_identity(path))) {
+          renv_pak_restore_entry(path, target)
           return(FALSE)
         }
       }
-      !original || (!renv_file_exists(target) && renv_file_rename(backup, target))
+      !original || renv_pak_restore_entry(backup, target)
     }
 
     if (original && !renv_file_rename(target, backup))
@@ -790,9 +824,14 @@ renv_pak_restore_publish <- function(packages, staging, library) {
         warningf(fmt, package, renv_path_pretty(private))
       }
     }, scope = scope)
-    if (!renv_file_rename(path, target))
+    if (!renv_pak_restore_entry(path, target))
       stopf("could not install %s", renv_path_pretty(target))
     moved <- TRUE
+
+    # base R cannot identify the junction itself on Windows. Keep it
+    # and the backup on rollback if another session might have replaced it.
+    if (!renv_platform_windows() || is.null(links[[package]]))
+      identity <- renv_pak_entry_identity(target)
 
   }
 
@@ -947,6 +986,8 @@ renv_pak_restore_cache <- function(records, packages, prompt, project) {
     renv_pak_scope_staging(staging)
     restored$staging <- staging
     restored$pending <- pending
+    if (linkable)
+      restored$links <- caches[pending]
   }
 
   for (package in pending)
