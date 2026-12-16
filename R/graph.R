@@ -169,8 +169,6 @@ renv_graph_init <- function(remotes,
 
       if (renv_graph_pinned(package, records, candidate, pinned))
         attr(desc, "pinned") <- TRUE
-      if (!is.null(choice$base))
-        attr(desc, "upgraded") <- TRUE
       descriptions[[package]] <- desc
 
       reqs <- renv_graph_requirements_active(requirements[[package]], desc)
@@ -280,12 +278,8 @@ renv_graph_replacement <- function(record, base, requirements, metadata) {
 
   requested <- renv_graph_lookup(record, metadata)
   if (!inherits(requested, "error") && !is.null(requested$Version) &&
-      renv_graph_compatible(requested$Version, requirements)) {
-    # Sequential retrieval must use the version approved for this upgrade,
-    # even when the original request named only a repository.
-    record$Version <- requested$Version
+      renv_graph_compatible(requested$Version, requirements))
     return(record)
-  }
 
   # A strict repository can have an older version than the recorded one.
   # Only take that version if it satisfies the request.
@@ -434,7 +428,8 @@ renv_graph_resolve <- function(remote,
   else if (is.null(desc))
     desc <- renv_graph_installed(package, record)
 
-  if (is.null(desc))
+  installed <- !is.null(desc)
+  if (!installed)
     desc <- renv_graph_lookup(record, metadata)
 
   if (inherits(desc, "error")) {
@@ -444,8 +439,10 @@ renv_graph_resolve <- function(remote,
     )
   }
 
-  # merge record fields (Source, Remote* fields) into description
-  for (field in names(record))
+  # A retained DESCRIPTION is authoritative even where a field is
+  # absent. In particular, do not add imports from a v2 lockfile.
+  attrs <- if (installed) renv_record_names(record, "Source") else names(record)
+  for (field in attrs)
     if (is.null(desc[[field]]))
       desc[[field]] <- record[[field]]
 
@@ -477,6 +474,7 @@ renv_graph_resolve <- function(remote,
   # retrieved from the same record; the caller's record can differ, e.g. when
   # a dependency's Remotes replaced it or the project's Remotes supplied it
   attr(desc, "record") <- record
+  attr(desc, "installed") <- installed
 
   # store the resolved description
   assign(package, desc, envir = envir)
@@ -1609,16 +1607,19 @@ renv_graph_needs_update <- function(pkg, record, requirements) {
   installed <- renv_graph_installed(pkg, record)
   if (is.null(installed))
     return(TRUE)
-  if (identical(installed$Version, record$Version))
-    return(FALSE)
+  # A selected replacement can remove the very requirement that caused
+  # it. It can even keep the version but change the package's source.
+  resolved <- identical(attr(record, "installed", exact = TRUE), FALSE)
+  if (identical(installed$Version, record$Version)) {
+    if (!resolved)
+      return(FALSE)
+    library <- dirname(renv_package_find(pkg, lib.loc = renv_libpaths_all()))
+    return(!nzchar(renv_restore_find_impl(pkg, record, library)))
+  }
 
   reqs <- renv_graph_requirements_active(requirements[[pkg]], record)
-  if (!renv_graph_compatible(installed$Version, reqs))
-    return(TRUE)
-
-  # A successful upgrade can remove the very dependency that required it.
-  isTRUE(attr(record, "upgraded", exact = TRUE)) &&
-    renv_graph_compatible(record$Version, reqs)
+  !renv_graph_compatible(installed$Version, reqs) ||
+    (resolved && renv_graph_compatible(record$Version, reqs))
 
 }
 
@@ -2351,9 +2352,17 @@ renv_graph_install <- function(descriptions) {
     # package comes from the same source as its metadata
     restore <- renv_restore_state()
     for (pkg in packages) {
-      resolved <- attr(descriptions[[pkg]], "record", exact = TRUE)
-      if (!is.null(resolved))
-        restore$records[[pkg]] <- resolved
+      desc <- descriptions[[pkg]]
+      resolved <- attr(desc, "record", exact = TRUE)
+      if (is.null(resolved))
+        next
+      # A repository lookup selected a specific version. An installed
+      # description, by contrast, says nothing about what's available.
+      if (identical(attr(desc, "installed", exact = TRUE), FALSE) &&
+          is.null(resolved$Version) &&
+          renv_record_source(resolved, normalize = TRUE) %in% c("repository", "bioconductor"))
+        resolved$Version <- desc$Version
+      restore$records[[pkg]] <- resolved
     }
 
     # The graph already decided what needs installing. A matching copy

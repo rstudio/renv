@@ -539,13 +539,16 @@ test_that("sequential retrieval installs the selected upgrade in the first libra
   renv_tests_scope_repos_custom(list(
     "Package: spice\nVersion: 1.0.0",
     "Package: spice\nVersion: 3.0.0",
+    "Package: sauce\nVersion: 1.0.0\nImports: spice",
     "Package: dish\nVersion: 1.0.0\nImports: sauce, spice (>= 2.0.0)"
   ))
   second <- getOption("repos")[["CRAN"]]
   renv_scope_options(repos = c(FIRST = first, SECOND = second))
   later <- file.path(project, "later")
   sauce <- file.path(renv_libpaths_active(), "sauce")
-  ensure_directory(c(later, sauce))
+  ensure_directory(later)
+  install("sauce")
+  remove("spice")
   install("spice@2.0.0", library = later)
   urls <- renv_graph_urls
   local_mocked_bindings(renv_graph_urls = function(descriptions) {
@@ -554,13 +557,20 @@ test_that("sequential retrieval installs the selected upgrade in the first libra
     info
   })
 
-  for (spec in c("FIRST::spice", "FIRST::spice", "spice@2.0.0")) {
+  # First install spice from scratch, then replace an older copy in
+  # the project library with and without a matching copy later on.
+  file <- file.path(sauce, "DESCRIPTION")
+  desc <- as.list(renv_description_read(file))
+  desc$Remotes <- "FIRST::spice"
+  renv_dcf_write(desc, file = file)
+  install("dish")
+  expect_equal(renv_package_version("spice"), "2.0.0")
+  for (spec in c("FIRST::spice", "spice@2.0.0")) {
     install("spice@1.0.0")
-    desc <- list(Package = "sauce", Version = "1.0.0", Imports = "spice", Remotes = spec)
-    renv_dcf_write(desc, file = file.path(sauce, "DESCRIPTION"))
+    desc$Remotes <- spec
+    renv_dcf_write(desc, file = file)
     install("dish")
     expect_equal(renv_package_version("spice"), "2.0.0")
-    # Repeat with a matching copy shadowed by the project library.
     renv_scope_libpaths(c(renv_libpaths_all(), later))
   }
 
@@ -576,6 +586,7 @@ test_that("restore follows the compatible installed copy of an excluded package"
     "Package: spice\nVersion: 1.0.0",
     "Package: spice\nVersion: 2.0.0\nImports: herb",
     "Package: spice\nVersion: 3.0.0",
+    "Package: cumin\nVersion: 1.0.0",
     "Package: herb\nVersion: 1.0.0",
     "Package: dish\nVersion: 1.0.0\nImports: spice (== 2.0.0)"
   ))
@@ -583,12 +594,15 @@ test_that("restore follows the compatible installed copy of an excluded package"
   lockfile <- renv_lockfile_init(project)
   lockfile$Packages$dish <- renv_remotes_resolve("dish@1.0.0")
   lockfile$Packages$spice <- renv_remotes_resolve("spice@1.0.0")
+  # Only the lockfile copy depends on cumin.
+  lockfile$Packages$spice$Depends <- list(cumin = "*")
   renv_lockfile_write(lockfile, "renv.lock")
   for (pkgs in list(NULL, "dish")) {
     remove("herb")
     restore(packages = pkgs, exclude = "spice", prompt = FALSE, retry = FALSE)
     expect_equal(renv_package_version("spice"), "2.0.0")
     expect_true(renv_package_installed("herb"))
+    expect_false(renv_package_installed("cumin"))
     remove("dish")
   }
 
@@ -630,5 +644,30 @@ test_that("loading a retained dependency does not need its build dependencies", 
   )
   expect_equal(graph$indegree[["dish"]], 2L)
   expect_equal(graph$indegree[["herb"]], 0L)
+
+})
+
+test_that("a selected replacement can change source at the same version", {
+
+  project <- renv_tests_scope()
+  renv_scope_restore(project = project, packages = "dish")
+  renv_scope_binding(the, "install_dependency_fields", "Suggests")
+  renv_tests_scope_repos_custom(list(
+    "Package: dish\nVersion: 1.0.0\nImports: spice",
+    "Package: garnish\nVersion: 1.0.0\nImports: spice (>= 2.0.0)"
+  ))
+  spice <- file.path(renv_libpaths_active(), "spice")
+  local <- file.path(project, "spice")
+  ensure_directory(c(spice, local))
+  desc <- list(Package = "spice", Version = "1.0.0")
+  renv_dcf_write(desc, file = file.path(local, "DESCRIPTION"))
+  desc$Suggests <- "garnish"
+  renv_dcf_write(desc, file = file.path(spice, "DESCRIPTION"))
+  writeLines(paste("Remotes:", local), "DESCRIPTION")
+
+  graph <- renv_graph_init(c("dish", "spice"), project = project)
+  expect_null(graph$garnish)
+  expect_equal(graph$spice$RemoteUrl, local)
+  expect_true(renv_graph_needs_update("spice", graph$spice, renv_graph_requirements(graph)))
 
 })
