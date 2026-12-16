@@ -73,6 +73,9 @@ renv_archive_type_sniff <- function(archive) {
 # that can't be read this way, for the caller to list it with tar instead
 renv_archive_tar_contains <- function(archive, pattern, limit = 100L) {
 
+  # gzfile() reads tarballs compressed with gzip, bzip2, xz and (when R was
+  # built with it) zstd, and uncompressed ones; see ?connections. without zstd
+  # support, a zstd archive is read as it is, and fails the header checksum
   con <- gzfile(archive, open = "rb")
   defer(close(con))
 

@@ -323,6 +323,16 @@ test_that("tarball entries are found by reading the archive's headers", {
   expect_true(renv_archive_tar_contains("binary.tar", pattern))
   expect_false(renv_archive_tar_contains("source.tar.gz", pattern))
 
+  # the other compressions R can write are read too; zstd only when R was
+  # built with it
+  for (compression in c("bzip2", "xz", "zstd")) {
+    tarfile <- paste0("binary.tar.", compression)
+    status <- catch(suppressWarnings(tar(tarfile, files = "pkg", compression = compression, tar = "internal")))
+    if (inherits(status, "error"))
+      next
+    expect_true(renv_archive_tar_contains(tarfile, pattern))
+  }
+
   # a compressed file that isn't a tarball can't be read this way
   con <- gzfile("text.gz", open = "wb")
   writeLines("oh no", con = con)
