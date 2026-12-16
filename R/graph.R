@@ -302,15 +302,8 @@ renv_graph_resolve <- function(remote,
     )
   }
 
-  # Merge provenance from the record, but don't reintroduce dependencies
-  # that the selected cellar build no longer declares.
-  metadata <- names(record)
-  if (identical(renv_record_source(record), "cellar") && renv_record_tagged(desc)) {
-    deps <- c("Depends", "Imports", "LinkingTo", "Suggests", "Enhances", "Remotes")
-    metadata <- setdiff(metadata, deps)
-  }
-
-  for (field in metadata)
+  # merge record fields (Source, Remote* fields) into description
+  for (field in names(record))
     if (is.null(desc[[field]]))
       desc[[field]] <- record[[field]]
 
@@ -381,7 +374,7 @@ renv_graph_description <- function(record, cache = FALSE) {
 
   # update() has already selected the exact cellar archive. Read its
   # dependencies before asking a repository for the same version.
-  if (identical(source, "cellar") && renv_record_tagged(record))
+  if (identical(source, "cellar") && renv_graph_cellar_selected(record))
     return(as.list(renv_graph_description_cellar(record)))
 
   case(
@@ -773,6 +766,12 @@ renv_graph_description_cache <- function(record) {
 
   desc
 
+}
+
+# Only update() commits to a particular cellar build before installation.
+# A listing obtained by rebuild() can predate its requested package type.
+renv_graph_cellar_selected <- function(record) {
+  identical(record$Cacheable, FALSE) && renv_record_tagged(record)
 }
 
 renv_graph_description_cellar <- function(record) {
@@ -2226,7 +2225,7 @@ renv_graph_install <- function(descriptions) {
         # Retry the same cellar archive even if another type is available.
         # As for parallel retrieval, work on a copy of the original.
         info <- urlinfo[[pkg]]
-        if (identical(info$type, "cellar") && renv_record_tagged(restore$records[[pkg]])) {
+        if (identical(info$type, "cellar") && renv_graph_cellar_selected(restore$records[[pkg]])) {
           path <- renv_url_local_path(info$url)
           copy <- file.path(staging, basename(path))
           renv_file_copy(path, copy)

@@ -470,23 +470,47 @@ test_that("update() reads dependencies from the selected cellar archive", {
   expect_true(renv_record_tagged(selected))
   expect_identical(renv_graph_description(selected)$Imports, "cellarimport")
 
-  # An older archive has no Imports at all. Don't restore an obsolete field
-  # when the repository has no entry and the cellar supplies the description.
-  stale <- list(
-    Package = "cellarmetadata",
-    Version = "1.0.0",
-    Source = "Cellar",
-    Imports = "repoimport"
-  )
-  graph <- renv_graph_init("cellarmetadata", records = list(cellarmetadata = stale))
-  expect_identical(names(graph), "cellarmetadata")
-  expect_null(graph$cellarmetadata$Imports)
-
   update("cellarmetadata")
   expect_false(renv_package_installed("repoimport"))
   expect_identical(renv_package_version("cellarmetadata"), "2.0.0")
   expect_identical(renv_description_read(package = "cellarmetadata")$Imports, "cellarimport")
   expect_true(renv_package_installed("cellarimport"))
+
+})
+
+test_that("selective restore retains the imports of an installed or cached cellar build", {
+
+  skip_on_cran()
+  project <- renv_tests_scope(isolated = TRUE)
+  renv_tests_scope_repos_custom("Package: cellarimport\nVersion: 1.0.0")
+  cellar <- renv_scope_tempfile("renv-cellar-2661-")
+  ensure_directory(cellar)
+  renv_scope_envvars(
+    RENV_PATHS_CELLAR = cellar,
+    RENV_PATHS_CACHE = renv_scope_tempfile("renv-cache-2661-")
+  )
+  renv_scope_options(renv.config.cache.enabled = TRUE)
+
+  archive <- function(imports = NULL) {
+    renv_scope_tempdir()
+    ensure_directory("cellarmetadata")
+    desc <- c("Package: cellarmetadata", "Version: 1.0.0", imports)
+    writeLines(desc, file.path("cellarmetadata", "DESCRIPTION"))
+    path <- file.path(cellar, "cellarmetadata_1.0.0.tar.gz")
+    tar(path, "cellarmetadata", compression = "gzip")
+  }
+
+  archive("Imports: cellarimport")
+  install("cellarmetadata@1.0.0")
+  lock <- snapshot(type = "all", lockfile = NULL, project = project)
+  archive()
+
+  for (packages in list("cellarimport", c("cellarmetadata", "cellarimport"))) {
+    renv::remove(packages)
+    restore(lockfile = lock, packages = "cellarmetadata", prompt = FALSE)
+    expect_true(renv_package_installed("cellarimport"))
+    expect_identical(renv_description_read(package = "cellarmetadata")$Imports, "cellarimport")
+  }
 
 })
 
@@ -515,6 +539,12 @@ test_that("a failed parallel transfer retries the selected cellar source", {
     tar("cellarmetadata_2.0.0.tar.gz", "cellarmetadata", compression = "gzip")
     file.copy(list.files(pattern = "^cellarmetadata_"), cellar)
   })
+
+  # A preliminary lookup for a missing package can prefer the binary.
+  # The explicit source request still wins once rebuild() calls install().
+  rebuild("cellarmetadata", type = "source")
+  expect_identical(renv_description_read(package = "cellarmetadata")$Imports, "cellarimport")
+  renv::remove(c("cellarmetadata", "cellarimport"))
 
   install("cellarmetadata@1.0.0")
   local_mocked_bindings(
