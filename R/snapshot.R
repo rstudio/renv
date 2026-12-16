@@ -275,7 +275,7 @@ snapshot <- function(project  = NULL,
       new$Packages[[package]] <- new$Packages[[package]] %||% old$Packages[[package]]
 
   # report actions to the user
-  actions <- renv_lockfile_diff_packages(old, new)
+  actions <- renv_snapshot_diff_packages(old, new)
   if (prompt || renv_verbose())
     renv_snapshot_report_actions(actions, old, new)
 
@@ -313,6 +313,15 @@ renv_snapshot_preserve_pak <- function(old, new, project) {
       !"pak" %in% renv_project_ignored_packages(project))
     new$Packages[["pak"]] <- pak
   new
+}
+
+renv_snapshot_diff_packages <- function(old, new) {
+  actions <- renv_lockfile_diff_packages(old, new)
+  # Versionless records normally count as a crossgrade, but preserving
+  # the exact pak record does not change what the snapshot will write.
+  if (identical(old$Packages[["pak"]], new$Packages[["pak"]]))
+    actions[["pak"]] <- NULL
+  actions
 }
 
 renv_snapshot_preflight <- function(project, libpaths) {

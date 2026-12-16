@@ -80,7 +80,7 @@ renv_actions_snapshot <- function(project, library, lockfile, type) {
                    type = type)
 
   snap <- renv_snapshot_preserve_pak(lock, snap, project)
-  diff <- renv_lockfile_diff_packages(lock, snap)
+  diff <- renv_snapshot_diff_packages(lock, snap)
   renv_actions_merge(snap, lock, diff)
 
 }

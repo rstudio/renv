@@ -47,10 +47,6 @@ renv_lockfile_diff_impl <- function(lhs, rhs, compare) {
 
 renv_lockfile_diff_record <- function(before, after) {
 
-  # A snapshot can preserve a record verbatim, even one with no version.
-  if (identical(before, after))
-    return(NULL)
-
   before <- renv_record_normalize(before)
   after  <- renv_record_normalize(after)
 
