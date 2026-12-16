@@ -130,9 +130,7 @@ renv_package_type <- function(path, quiet = FALSE, default = "source") {
     if (inherits(files, "error"))
       next
 
-    hasmeta <- any(grepl("^[^/]+/Meta/?$", files))
-    type <- if (hasmeta) "binary" else "source"
-    return(type)
+    return(renv_package_type_from_files(files))
 
   }
 
@@ -143,6 +141,11 @@ renv_package_type <- function(path, quiet = FALSE, default = "source") {
 
   default
 
+}
+
+renv_package_type_from_files <- function(files) {
+  hasmeta <- any(grepl("^[^/]+/Meta/?$", files))
+  if (hasmeta) "binary" else "source"
 }
 
 # the archive extensions R recognizes for packages. with 'type', only the

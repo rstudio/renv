@@ -417,7 +417,9 @@ renv_download_curl_config <- function() {
 
 # 'alternates' lists, for each download, other paths that the file may have
 # been saved to by an earlier download; see download(). only the sequential
-# backend looks for an earlier download, as the parallel ones always download
+# backend looks for an earlier download, as the parallel ones always download.
+# for package archives return each package's type, or NA for failed downloads.
+# for other files return whether each download succeeded.
 renv_download_parallel <- function(urls,
                                    destfiles,
                                    types,
@@ -790,13 +792,25 @@ renv_download_parallel_libcurl <- function(urls, destfiles, types, archives = FA
 
 }
 
-renv_download_parallel_status <- function(destfiles, archives) {
-  ok <- file.exists(destfiles) & (file.size(destfiles) > 0L)
+renv_download_parallel_status <- function(destfiles, archives, transferred = TRUE) {
+
+  ok <- transferred & file.exists(destfiles) & (file.size(destfiles) > 0L)
+  if (archives) {
+    # list the whole archive to check that it's readable. reuse the listing
+    # to tell source and binary packages apart, without decompressing twice
+    types <- rep(NA_character_, length(destfiles))
+    types[ok] <- vapply(destfiles[ok], function(file) {
+      files <- catch(renv_archive_list(file))
+      if (inherits(files, "error")) NA_character_ else renv_package_type_from_files(files)
+    }, character(1L))
+    return(types)
+  }
+
   ok[ok] <- vapply(destfiles[ok], function(file) {
-    status <- renv_download_check_archive(file)
-    if (archives) isTRUE(status) else !inherits(status, "error")
+    !inherits(renv_download_check_archive(file), "error")
   }, logical(1L))
   ok
+
 }
 
 renv_download_parallel_sequential <- function(urls, destfiles, types, alternates = NULL, archives = FALSE) {
@@ -810,7 +824,7 @@ renv_download_parallel_sequential <- function(urls, destfiles, types, alternates
   ))
 
   if (archives)
-    ok[ok] <- renv_download_parallel_status(destfiles[ok], archives)
+    ok <- renv_download_parallel_status(destfiles, archives, transferred = ok)
 
   names(ok) <- names(urls) %||% urls
   ok
@@ -1210,6 +1224,15 @@ renv_download_local <- function(url, destfile, headers) {
   if (!ok)
     return(FALSE)
 
+  # check a local package archive before replacing a cached download,
+  # just as we do for a package downloaded over HTTP
+  archive <- fileext(destfile) %in% renv_package_extensions()
+  target <- destfile
+  if (archive) {
+    target <- renv_retrieve_path_staging(destfile)
+    defer(unlink(target))
+  }
+
   methods <- list(
     renv_download_local_copy,
     renv_download_local_default
@@ -1219,12 +1242,18 @@ renv_download_local <- function(url, destfile, headers) {
 
     # perform the copy
     before <- Sys.time()
-    status <- catch(method(url, destfile, headers))
+    status <- catch(method(url, target, headers))
     after  <- Sys.time()
 
     # check for success
     if (!identical(status, TRUE))
       next
+
+    if (archive) {
+      if (!isTRUE(renv_download_check_archive(target)))
+        renv_download_error(url, "%s", "archive cannot be read")
+      renv_file_move(target, destfile, overwrite = TRUE)
+    }
 
     # report download summary
     elapsed <- difftime(after, before, units = "auto")

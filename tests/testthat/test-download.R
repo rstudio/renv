@@ -91,12 +91,11 @@ test_that("an up-to-date copy of a file at an alternate path is used as-is", {
 })
 
 test_that("parallel downloads reject unreadable archives", {
-  backends <- list()
+  backends <- list(sequential = renv_download_parallel_sequential)
   if (!is.null(renv_download_parallel_supported_curl()))
     backends$curl <- renv_download_parallel_curl
   if (!is.null(renv_download_parallel_supported_libcurl()) && capabilities("libcurl"))
     backends$libcurl <- renv_download_parallel_libcurl
-  skip_if(!length(backends), "no parallel downloader available")
 
   directory <- renv_scope_tempfile("renv-archives-")
   ensure_directory(directory)
@@ -104,14 +103,16 @@ test_that("parallel downloads reject unreadable archives", {
 
   writeLines("archive member", "member.txt")
   utils::tar("complete.tar.gz", files = "member.txt", compression = "gzip", tar = "internal")
+  ensure_directory("pkg/Meta")
+  utils::tar("binary.tar.gz", files = "pkg", compression = "gzip", tar = "internal")
   writeLines("incomplete transfer", "broken.tar.gz")
   writeLines("incomplete transfer", "broken.zip")
   writeLines("metadata", "metadata.txt")
 
-  files <- c("complete.tar.gz", "broken.tar.gz", "broken.zip", "metadata.txt")
+  files <- c("complete.tar.gz", "binary.tar.gz", "broken.tar.gz", "broken.zip", "metadata.txt")
   paths <- normalizePath(files, winslash = "/")
   urls <- paste0(if (renv_platform_windows()) "file:///" else "file://", utils::URLencode(paths))
-  names(urls) <- c("complete", "tar", "zip", "metadata")
+  names(urls) <- c("complete", "binary", "tar", "zip", "metadata")
   types <- rep("unknown", length(urls))
 
   for (method in names(backends)) {
@@ -119,11 +120,11 @@ test_that("parallel downloads reject unreadable archives", {
     destfiles <- file.path(directory, method, files)
     expect_equal(
       backend(urls, destfiles, types),
-      c(complete = TRUE, tar = FALSE, zip = FALSE, metadata = TRUE)
+      c(complete = TRUE, binary = TRUE, tar = FALSE, zip = FALSE, metadata = TRUE)
     )
     expect_equal(
       backend(urls, destfiles, types, archives = TRUE),
-      c(complete = TRUE, tar = FALSE, zip = FALSE, metadata = FALSE)
+      c(complete = "source", binary = "binary", tar = NA, zip = NA, metadata = NA)
     )
   }
 

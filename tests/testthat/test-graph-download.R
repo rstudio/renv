@@ -33,15 +33,54 @@ test_that("graph install publishes only readable downloaded archives", {
     symbol = "renv_retrieve_impl_one",
     replacement = function(package) {
       fallback <<- c(fallback, package)
-      stop("archive unavailable")
+      # returning without an install record must also discard the failed download
+      NULL
     }
   )
 
   records <- renv_graph_install(descriptions)
   expect_equal(fallback, "egg")
+  expect_equal(attr(records, "failed"), "egg")
+  expect_equal(attr(records, "reasons")[["egg"]], "failed to download")
   expect_equal(names(records), "bread")
   expect_true(file.exists(downloads$bread$destfile))
   expect_false(file.exists(downloads$egg$destfile))
   expect_false(file.exists(renv_retrieve_path_retype(downloads$egg$destfile, "binary")))
   expect_length(list.files(dirname(downloads$egg$destfile), pattern = "^renv-staging-"), 0L)
+})
+
+test_that("restore retries blocked dependents at their locked versions after a bad download", {
+  skip_on_cran()
+  skip_if(getRversion() < "4.0")
+
+  project <- renv_tests_scope("toast", isolated = TRUE)
+  renv_scope_options(
+    renv.config.cache.enabled = FALSE,
+    renv.config.install.jobs = 1L,
+    renv.config.install.transactional = TRUE,
+    renv.index.enabled = FALSE
+  )
+
+  # leave the index intact but break the archive for the locked version
+  repo <- renv_tests_scope_repos_custom(c(
+    "Package: bread\nVersion: 0.1.0",
+    "Package: bread\nVersion: 1.0.0",
+    "Package: toast\nVersion: 0.1.0\nImports: bread",
+    "Package: toast\nVersion: 1.0.0\nImports: bread"
+  ))
+  writeLines("broken", file.path(repo, "src/contrib/bread_0.1.0.tar.gz"))
+
+  record <- function(package) {
+    list(Package = package, Version = "0.1.0", Source = "Repository", Repository = "CRAN")
+  }
+  lockfile <- renv_lockfile_init(project)
+  lockfile$Packages <- list(bread = record("bread"), toast = record("toast"))
+
+  # only bread needs a newer version. neither the parallel downloader nor
+  # its sequential fallback should publish the unreadable archive
+  restore(lockfile = lockfile, prompt = FALSE, retry = TRUE)
+  expect_equal(renv_package_version("bread"), "1.0.0")
+  expect_equal(renv_package_version("toast"), "0.1.0")
+  for (tree in c(renv_paths_source(), renv_paths_binary()))
+    expect_length(list.files(tree, pattern = "bread_0.1.0", recursive = TRUE), 0L)
 })

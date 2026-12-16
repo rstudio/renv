@@ -2096,10 +2096,6 @@ renv_graph_install <- function(descriptions) {
         downloadable[[pkg]]$destfile <- staged_downloads[[pkg]]
       }
 
-      # clean up those left unpublished, e.g. by a failed download
-      unpublished <- map_chr(downloadable[names(destinations)], `[[`, "destfile")
-      defer(unlink(unpublished))
-
       urls      <- vapply(downloadable, `[[`, character(1L), "url")
       destfiles <- vapply(downloadable, `[[`, character(1L), "destfile")
       types     <- vapply(downloadable, `[[`, character(1L), "type")
@@ -2136,11 +2132,9 @@ renv_graph_install <- function(descriptions) {
           elapsed <- as.difftime(time, units = "secs")
           status <- sprintf("%s in %s", renv_pretty_bytes(size), renv_difftime_format_short(elapsed))
           writef("%s %s [%s]", yay(), format(pkgver, width = the$install_step_width), status)
-        } else {
-          writef("%s %s", boo(), format(pkgver, width = the$install_step_width))
+          streamed <<- c(streamed, pkg)
         }
 
-        streamed <<- c(streamed, pkg)
         awaiting <<- setdiff(awaiting, pkg)
 
         if (showprogress && length(awaiting) > 0L)
@@ -2158,7 +2152,7 @@ renv_graph_install <- function(descriptions) {
       }
 
       # perform the actual download
-      ok <- renv_download_parallel(
+      archive_types <- renv_download_parallel(
         urls       = urls,
         destfiles  = destfiles,
         types      = types,
@@ -2170,10 +2164,12 @@ renv_graph_install <- function(descriptions) {
       # clear up and determine what packages need 'fallback' downloads
       if (showprogress)
         progress$clear()
-      for (pkg in names(downloadable)) {
-        if (!isTRUE(ok[[pkg]]))
-          fallbacks <- c(fallbacks, pkg)
-      }
+      rejected <- names(archive_types)[is.na(archive_types)]
+      fallbacks <- c(fallbacks, rejected)
+
+      # a completed transfer may have delivered an unreadable archive.
+      # report the result of retrieving it again, even if curl printed success
+      streamed <- setdiff(streamed, rejected)
 
     }
 
@@ -2295,13 +2291,13 @@ renv_graph_install <- function(descriptions) {
       next
     }
 
-    type <- renv_graph_install_classify(record)
-
-    # an archive downloaded to a private file can be published, now that we
-    # know the type of package it contains. should that fail outright, the
-    # archive is still installed from the private file
+    # we already know the type of a validated download, so publish it
+    # now. should that fail, install it directly from the private file
     path <- destinations[[package]]
-    if (!is.null(path)) {
+    if (is.null(path)) {
+      type <- renv_graph_install_classify(record)
+    } else {
+      type <- archive_types[[package]]
       published <- catch(renv_retrieve_path_publish(record$Path, path, type))
       if (!inherits(published, "error"))
         record$Path <- published
@@ -2314,7 +2310,6 @@ renv_graph_install <- function(descriptions) {
   showstatus <- !testing() && !verbose && !ci()
 
   installnames <- setdiff(names(entries), failed$data())
-  installdescs <- descriptions[intersect(installnames, names(descriptions))]
 
   # another process sharing the cache (e.g. a concurrent restore) may have
   # cached a package since we checked the cache up front; so, just before
@@ -2400,9 +2395,13 @@ renv_graph_install <- function(descriptions) {
   if (getRversion() >= "4.0") {
 
     # ready-queue event loop (live Kahn's algorithm)
-    graph <- renv_graph_adjacency(installdescs, external = external)
+    graph <- renv_graph_adjacency(descriptions[remaining], external = external)
     indegree <- graph$indegree
     revadj <- graph$revadj
+
+    # keep failed downloads in the graph so their dependents stay blocked,
+    # but never enqueue them, even after their own dependencies are installed
+    indegree[failed$data()] <- Inf
 
     ready <- sort(names(indegree)[indegree == 0L])
 
@@ -2883,7 +2882,7 @@ renv_graph_install <- function(descriptions) {
   } else {
 
     # R < 4.0 fallback: wave-based, pipe-based collection
-    waves <- renv_graph_waves(installdescs, external = external)
+    waves <- renv_graph_waves(descriptions[installnames], external = external)
 
     remaining <- installnames
 
