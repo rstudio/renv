@@ -89,9 +89,6 @@ test_that("package types are read from tarballs without running tar", {
 
   renv_scope_tempdir()
 
-  # untar() would fail to list either archive
-  renv_scope_envvars(TAR = "renv-no-such-tar")
-
   dir.create("pkg/Meta", recursive = TRUE)
   writeLines("Package: pkg", "pkg/DESCRIPTION")
   saveRDS(list(), "pkg/Meta/package.rds")
@@ -100,7 +97,16 @@ test_that("package types are read from tarballs without running tar", {
   unlink("pkg/Meta", recursive = TRUE)
   tar("source.tar.gz", files = "pkg", compression = "gzip", tar = "internal")
 
+  # with this tar, untar() can't list the binary, which would then be taken
+  # for a source package
+  renv_scope_envvars(TAR = "renv-no-such-tar")
   expect_equal(renv_package_type("binary.tar.gz"), "binary")
+
+  # and this one reports a Meta directory in any archive
+  skip_on_os("windows")
+  writeLines(c("#!/bin/sh", "echo pkg/Meta/"), "tar")
+  Sys.chmod("tar", "0755")
+  renv_scope_envvars(TAR = file.path(getwd(), "tar"))
   expect_equal(renv_package_type("source.tar.gz"), "source")
 
 })
