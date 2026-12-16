@@ -9,6 +9,11 @@
   very long path may need `RENV_PATHS_LIBRARY_STAGING` set to a shorter
   location.
 
+* `renv::install()` and `renv::restore()` now tell binary packages from
+  source packages by reading each downloaded tarball's headers, rather than
+  by starting `tar` to list the whole archive. On macOS, this makes
+  installing 100 binary packages about 2 seconds faster.
+
 * `renv::install()` and `renv::restore()` now report, before installing
   anything, which packages are not available as binaries and so will be
   compiled from source. On Windows, when Rtools is not installed, the report
@@ -203,6 +208,9 @@
   `renv::install("<package>@<version>")` or a lockfile record, and a version
   that a dependency requires when the repositories do not have one. (#2666)
 
+* `renv::update()` now resolves dependencies from the selected cellar archive
+  when a repository has a different build of the same version. (#2661)
+
 * renv no longer contacts <https://crandb.r-pkg.org> when the
   `renv.config.crandb.enabled` option is set to `FALSE`, and otherwise stops
   querying it for the rest of the R session, with a warning, once it cannot
@@ -313,6 +321,14 @@
   or one whose first download attempt had failed. Such a package could not be
   installed from a repository that requires those headers. (#2637)
 
+* Fixed an issue where `renv::install()`, asked for a package without a
+  version, installed the newest version in the first repository that had
+  the package, even when another repository had a newer one. The newest
+  version in any repository is now installed, as it was with renv 1.1.7 and
+  as `install.packages()` does, and the dependencies of a package are chosen
+  the same way. Use `renv::install("<package>@<version>")` to install an
+  older version. (#2614)
+
 * Fixed an issue where a download taking less than a tenth of a second was
   reported with its time in milliseconds but labelled as seconds; for
   example, `[134 kB in 32s]` rather than `[134 kB in 32ms]`. (#2616)
@@ -401,6 +417,14 @@ configuration option).
   are not recorded in the lockfile. (#2635)
 
 ## Dependency discovery
+
+* `renv::dependencies()` now infers dbplyr from a call to dplyr's `tbl()` or
+  `copy_to()`, rather than from a project using dplyr together with a DBI
+  backend. A project that only uses dplyr on data frames returned by SQL
+  queries is no longer reported as using dbplyr. The
+  `renv.dependencies.implied` R option has no rules by default; a package
+  inferred from a rule that is only met by development dependencies is now
+  itself a development dependency. (#2677)
 
 * `renv::dependencies()` is now substantially faster: about four times
   faster on a project containing the sources of several large packages.
@@ -507,8 +531,8 @@ configuration option).
 
 ## Other improvements and fixes
 
-* `renv::update()` now resolves dependencies from the selected cellar archive
-  when a repository has a different build of the same version. (#2661)
+* Bootstrap now uses the `.zip` archive extension for Windows ARM64 binaries
+  when the repository index omits the filename. (#2663)
 
 * `renv::status()` now says how to install the packages a project uses but
   does not have installed: with `renv::restore()` for packages recorded in
