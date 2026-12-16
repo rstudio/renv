@@ -273,6 +273,18 @@ test_that("renv_graph_install uses a cache entry that appeared after its up-fron
     renv_graph_urls = function(descriptions) plan,
     renv_retrieve_impl_one = function(package) stop("headers unavailable")
   )
+
+  # if linking from the cache fails, a source build still needs headers
+  if (getRversion() >= "4.0") {
+    local({
+      local_mocked_bindings(renv_install_package_cache = function(...) stop("copy failed"))
+      records <- renv_graph_install(descriptions)
+      expect_equal(attr(records, "blocked"), "bread")
+      expect_false("bread" %in% built)
+    })
+    unlink(target, recursive = TRUE)
+  }
+
   records <- renv_graph_install(descriptions)
   expect_equal(names(records), "bread")
   expect_equal(attr(records, "failed"), "egg")

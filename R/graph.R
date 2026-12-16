@@ -2455,17 +2455,6 @@ renv_graph_install <- function(descriptions) {
 
   if (getRversion() >= "4.0") {
 
-    # a package cached during downloads no longer needs build headers.
-    # keep it in the ready queue so it still waits for runtime dependencies
-    if (!failed$empty()) {
-      for (pkg in installnames) {
-        desc <- descriptions[[pkg]]
-        headers <- renv_description_parse_field(desc$LinkingTo)
-        if (NROW(headers) && !is.null(renv_graph_install_cache_find(desc, project)))
-          descriptions[[pkg]]$LinkingTo <- NULL
-      }
-    }
-
     # ready-queue event loop (live Kahn's algorithm)
     graph <- renv_graph_adjacency(descriptions[remaining], external = external)
     indegree <- graph$indegree
@@ -2647,8 +2636,34 @@ renv_graph_install <- function(descriptions) {
 
       }
 
-      if (length(active) == 0L && length(ready) == 0L)
-        break
+      if (length(active) == 0L && length(ready) == 0L) {
+
+        if (!is.null(aborted) || failed$empty())
+          break
+
+        # a package waiting only for unavailable build headers can still
+        # be installed from a late cache hit. leave its dependencies intact
+        # until linking succeeds, so a failed link never forces a build
+        pending <- setdiff(remaining, names(all))
+        hit <- Find(function(pkg) {
+          desc <- descriptions[[pkg]]
+          headers <- renv_description_parse_field(desc$LinkingTo)$Package
+          if (!any(headers %in% pending))
+            return(FALSE)
+          runtime <- renv_graph_deps_expand(desc[c("Depends", "Imports")], external)
+          !any(runtime %in% pending) && cached(pkg)
+        }, setdiff(pending, failed$data()))
+
+        if (is.null(hit))
+          break
+
+        # resume scheduling with the packages unblocked by this cache hit
+        indegree[[hit]] <- 0L
+        if (showstatus) progress$tick()
+        release(hit)
+        next
+
+      }
 
       if (showstatus)
         progress$update(names(active))
