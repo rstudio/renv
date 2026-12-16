@@ -485,7 +485,8 @@ local({
       return(".tar.gz")
 
     pkgtype <- .Platform$pkgType
-    if (grepl("^win[.]binary", pkgtype))
+    # Match renv_pkgtype_windows() without requiring the installed package.
+    if (grepl("^win(dows)?[.]binary(|[.].*)$", pkgtype))
       ".zip"
     else if (grepl("^mac[.]binary", pkgtype))
       ".tgz"
