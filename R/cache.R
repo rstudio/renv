@@ -35,16 +35,21 @@ renv_cache_find <- function(record) {
 
   }
 
-  # A cellar archive can be a different build of a repository version.
-  # Without a hash, a name and version match isn't enough to reuse it.
-  if (identical(renv_record_source(record), "cellar"))
-    return("")
-
   # if the record doesn't have a hash, check to see if we can still locate a
   # compatible package version within the cache
   root <- with(record, renv_paths_cache(Package, Version))
   hashes <- list.files(root, full.names = TRUE)
   packages <- list.files(hashes, full.names = TRUE)
+
+  # A repository may supply another build of the same version. Only reuse
+  # a cached build matching the selected cellar archive's DESCRIPTION.
+  if (length(packages) && identical(renv_record_source(record), "cellar")) {
+    cellar <- renv_graph_cellar_record(record)
+    if (!is.null(cellar)) {
+      hash <- renv_hash_record(renv_graph_description_cellar(cellar))
+      packages <- packages[basename(dirname(packages)) == hash]
+    }
+  }
 
   # iterate over package paths, read DESCRIPTION, and look
   # for something compatible with the requested record

@@ -376,12 +376,7 @@ renv_graph_description <- function(record, cache = FALSE) {
   # Use the selected archive for both dependencies and retrieval, just as
   # when falling back to the cellar for a version no repository has.
   if (identical(source, "cellar")) {
-    cellar <- record
-    if (!renv_record_tagged(record)) {
-      key <- record$RemoteSha %||% record$Version
-      cellar <- renv_graph_description_cellar_find(record$Package, key)
-    }
-
+    cellar <- renv_graph_cellar_record(record)
     if (!is.null(cellar))
       return(as.list(renv_graph_description_cellar(cellar)))
   }
@@ -775,6 +770,14 @@ renv_graph_description_cache <- function(record) {
 
   desc
 
+}
+
+renv_graph_cellar_record <- function(record) {
+  if (renv_record_tagged(record))
+    return(record)
+
+  key <- record$RemoteSha %||% record$Version
+  renv_graph_description_cellar_find(record$Package, key)
 }
 
 renv_graph_description_cellar <- function(record) {
