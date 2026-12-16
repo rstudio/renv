@@ -1082,213 +1082,51 @@ test_that("dependencies() infers dbplyr from dplyr used with a DBI backend", {
 
   deps <- dependencies(file, quiet = TRUE)
   expect_contains(deps$Package, "dbplyr")
+  expect_false(anyNA(deps$Source))
 
 })
 
-# https://github.com/rstudio/renv/issues/2677
-test_that("using dplyr on the result of a SQL query does not imply dbplyr", {
+test_that("dependencies() infers dbplyr from calls to dplyr's tbl() and copy_to()", {
 
-  renv_tests_scope()
-  writeLines(heredoc('
-    con <- DBI::dbConnect(RSQLite::SQLite(), ":memory:")
-    rows <- DBI::dbGetQuery(con, "SELECT 1 AS a")
-    dplyr::filter(rows, a == 1)
-  '), con = "query.R")
-
-  deps <- dependencies(quiet = TRUE)
-  expect_setequal(deps$Package, c("DBI", "RSQLite", "dplyr"))
-  expect_false("dbplyr" %in% dependencies(dev = TRUE, quiet = TRUE)$Package)
-
-  writeLines("other::tbl(rows)", con = "other.R")
-  expect_false("dbplyr" %in% dependencies(quiet = TRUE)$Package)
-  expect_false("dbplyr" %in% dependencies(dev = TRUE, quiet = TRUE)$Package)
-
-})
-
-test_that("database calls through a box import of dplyr imply dbplyr", {
-
-  renv_tests_scope()
-  writeLines(c("box::use(dplyr)", "con <- DBI::dbConnect(driver)"), con = "db.R")
-  writeLines("dplyr$tbl(con, 'cars')", con = "read.R")
-  writeLines("dplyr$copy_to(con, cars)", con = "write.R")
-  writeLines("other$tbl(con, 'cars')", con = "other.R")
-
-  for (file in c("read.R", "write.R")) {
-    deps <- dependencies(c("db.R", file), quiet = TRUE)
-    expect_setequal(deps$Package, c("box", "DBI", "dplyr", "dbplyr"))
-  }
-
-  deps <- dependencies(c("db.R", "other.R"), dev = TRUE, quiet = TRUE)
-  expect_false("dbplyr" %in% deps$Package)
-
-})
-
-test_that("only box aliases for dplyr qualify database calls", {
-
-  renv_tests_scope("DBI")
-  renv_scope_options(renv.config.filebacked.cache = TRUE)
-  writeLines("box::use(dp = dplyr, x = other)", con = "imports.R")
-  writeLines("dp$tbl(con, 'cars')", con = "read.R")
-  writeLines("dp$copy_to(con, cars)", con = "write.R")
-  writeLines(c("x$tbl(con, 'cars')", "dp::copy_to(con, cars)"), con = "other.R")
-
-  for (file in c("read.R", "write.R", "other.R")) {
-    deps <- dependencies(c(file, "imports.R", "dependencies.R"), dev = TRUE, quiet = TRUE)
-    expect_identical("dbplyr" %in% deps$Package, file != "other.R")
-  }
-
-})
-
-test_that("renamed box imports of database functions count only when called", {
-
-  renv_tests_scope("DBI")
-  renv_scope_options(renv.config.filebacked.cache = TRUE)
-  writeLines("box::use(dplyr[read = tbl, write = copy_to])", con = "imports.R")
-  writeLines("read(con, 'cars')", con = "read.R")
-  writeLines("con %>% write(cars)", con = "write.R")
-  writeLines("box::use(other[read = tbl], dplyr)", con = "other.R")
-
-  for (file in c("read.R", "write.R")) {
-    deps <- dependencies(c(file, "other.R", "dependencies.R"), dev = TRUE, quiet = TRUE)
-    expect_false("dbplyr" %in% deps$Package)
-
-    deps <- dependencies(c(file, "imports.R", "dependencies.R"), quiet = TRUE)
-    expect_contains(deps$Package, "dbplyr")
-  }
-
-  writeLines("other::read(con, 'cars')", con = "qualified.R")
-  deps <- dependencies(c("imports.R", "qualified.R", "dependencies.R"), dev = TRUE, quiet = TRUE)
-  expect_false("dbplyr" %in% deps$Package)
-
-})
-
-test_that("quoted package and function names count for dbplyr inference", {
-
-  renv_tests_scope("DBI")
-  writeLines('"dplyr"::tbl(con, "cars")', con = "read.R")
-  writeLines('dplyr::"copy_to"(con, cars)', con = "write.R")
-  writeLines(c("library(dplyr)", '"other"::"tbl"(con, "cars")'), con = "other.R")
-
-  for (file in c("read.R", "write.R", "other.R")) {
-    deps <- dependencies(c(file, "dependencies.R"), dev = TRUE, quiet = TRUE)
-    expect_identical("dbplyr" %in% deps$Package, file != "other.R")
-  }
-
-})
-
-test_that("base callbacks with a known dplyr target can imply dbplyr", {
-
-  renv_tests_scope(c("DBI", "dplyr"))
-  check <- function(code) {
-    file <- renv_scope_tempfile(fileext = ".R")
-    writeLines(code, con = file)
-    deps <- dependencies(c(file, "dependencies.R"), dev = TRUE, quiet = TRUE)
+  check <- function(document) {
+    file <- renv_scope_tempfile("renv-test-", fileext = ".R")
+    writeLines(document, con = file)
+    deps <- dependencies(file, quiet = TRUE)
     "dbplyr" %in% deps$Package
   }
 
-  expect_true(check('do.call(dplyr::tbl, list(con, "cars"))'))
-  expect_true(check('base::do.call(list(con, cars), what = "copy_to")'))
-  expect_true(check('base::"do.call"(dplyr::tbl, list(con, "cars"))'))
-  expect_true(check('"base"::do.call(dplyr::tbl, list(con, "cars"))'))
-  expect_true(check('lapply(connections, dplyr::tbl, "cars")'))
-  expect_true(check('base::lapply(FUN = copy_to, X = connections, df = cars)'))
-  expect_false(check('do.call(other::tbl, list(con, "cars"))'))
-  expect_false(check('lapply(connections, other::tbl, "cars")'))
-  expect_false(check('lapply(connections, fun, what = "tbl")'))
-  expect_false(check('other::lapply(connections, dplyr::tbl, "cars")'))
-  expect_false(check('lapply(connections, fun, "cars")'))
+  expect_true(check('dplyr::tbl(con, "cars")'))
+  expect_true(check('copy_to(con, cars)'))
+  expect_true(check('con %>% tbl("cars")'))
+
+  expect_false(check('other::tbl(con, "cars")'))
+  expect_false(check('con$tbl("cars")'))
+
+  # a variable with the same name is not a call
+  document <- heredoc('
+    library(dplyr)
+    tbl <- DBI::dbGetQuery(con, "SELECT * FROM cars")
+    summarise(tbl, n = n())
+  ')
+
+  expect_false(check(document))
 
 })
 
-test_that("calls to tbl() and copy_to() count across files and cached scans", {
+test_that("using dplyr on the result of a SQL query does not imply dbplyr", {
 
-  renv_tests_scope()
-  renv_scope_options(renv.config.filebacked.cache = TRUE)
-  writeLines("library(DBI)", con = "db.R")
-  writeLines("dplyr::tbl(con, 'cars')", con = "read.R")
-  writeLines(c("library(dplyr)", "copy_to(con, cars)"), con = "write.R")
-  writeLines("tbl(con, 'cars')", con = "bare.R")
+  # https://github.com/rstudio/renv/issues/2677
+  document <- heredoc('
+    con <- DBI::dbConnect(RSQLite::SQLite(), ":memory:")
+    rows <- DBI::dbGetQuery(con, "SELECT 1 AS a")
+    dplyr::filter(rows, a == 1)
+  ')
 
-  deps <- dependencies(c("db.R", "bare.R"), dev = TRUE, quiet = TRUE)
-  expect_equal(deps$Package, "DBI")
+  file <- renv_scope_tempfile("renv-test-", fileext = ".R")
+  writeLines(document, con = file)
 
-  for (file in c("read.R", "write.R")) {
-    # Cache the file containing the call before scanning the backend.
-    deps <- dependencies(file, dev = TRUE, quiet = TRUE)
-    expect_equal(deps$Package, "dplyr")
-
-    deps <- dependencies(c(file, "db.R"), quiet = TRUE)
-    expect_setequal(deps$Package, c("dplyr", "DBI", "dbplyr"))
-    expect_identical(deps$Source[deps$Package == "dbplyr"], NA_character_)
-  }
-
-  writeLines("library(dbplyr)", con = "explicit.R")
-  deps <- dependencies(quiet = TRUE)
-  expect_equal(basename(deps$Source[deps$Package == "dbplyr"]), "explicit.R")
-
-})
-
-test_that("a suggested dplyr can only imply a development dependency", {
-
-  renv_tests_scope()
-  writeLines(c("Imports: DBI", "Suggests: dplyr"), con = "DESCRIPTION")
-  expect_equal(dependencies(quiet = TRUE)$Package, "DBI")
-
-  writeLines("tbl(con, 'cars')", con = "read.R")
-  expect_equal(dependencies(quiet = TRUE)$Package, "DBI")
-  deps <- dependencies(dev = TRUE, quiet = TRUE)
-  expect_identical(deps$Dev[deps$Package == "dbplyr"], TRUE)
-
-})
-
-test_that("a database call in the user profile only implies dbplyr for development", {
-
-  renv_tests_scope(c("DBI", "dplyr"))
-  profile <- renv_scope_tempfile(fileext = ".R")
-  writeLines("tbl(con, 'cars')", con = profile)
-  renv_scope_envvars(R_PROFILE_USER = profile)
-  renv_scope_options(renv.config.user.profile = TRUE)
-
-  expect_false("dbplyr" %in% dependencies(quiet = TRUE)$Package)
-  deps <- dependencies(dev = TRUE, quiet = TRUE)
-  expect_identical(deps$Dev[deps$Package == "dbplyr"], TRUE)
-
-  writeLines("copy_to(con, cars)", con = "write.R")
-  deps <- dependencies(dev = TRUE, quiet = TRUE)
-  expect_identical(deps$Dev[deps$Package == "dbplyr"], FALSE)
-
-})
-
-test_that("cached dependencies reflect the current user profile", {
-
-  project <- renv_tests_scope()
-  renv_scope_options(renv.config.filebacked.cache = TRUE)
-  writeLines("library(DBI)", con = "db.R")
-  writeLines("dplyr::tbl(con, 'cars')", con = "read.R")
-
-  renv_scope_envvars(R_PROFILE_USER = file.path(project, "db.R"))
-  expect_equal(dependencies(quiet = TRUE)$Package, "dplyr")
-
-  renv_scope_envvars(R_PROFILE_USER = "")
-  deps <- dependencies(quiet = TRUE)
-  expect_setequal(deps$Package, c("DBI", "dplyr", "dbplyr"))
-
-})
-
-test_that("custom implied rules use runtime dependencies whenever sufficient", {
-
-  renv_tests_scope()
-  writeLines(c("Imports: dplyr, DBI", "Suggests: odbc"), con = "DESCRIPTION")
-  renv_scope_options(renv.dependencies.implied = list(
-    dbplyr = list(all = "dplyr", any = c("DBI", "odbc")),
-    extra = list(all = "dplyr", any = "odbc")
-  ))
-
-  deps <- dependencies(quiet = TRUE)
-  expect_setequal(deps$Package, c("dplyr", "DBI", "dbplyr"))
-  deps <- dependencies(dev = TRUE, quiet = TRUE)
-  expect_identical(deps$Dev[deps$Package == "dbplyr"], FALSE)
-  expect_identical(deps$Dev[deps$Package == "extra"], TRUE)
+  deps <- dependencies(file, quiet = TRUE)
+  expect_setequal(deps$Package, c("DBI", "RSQLite", "dplyr"))
 
 })
 
@@ -1307,21 +1145,53 @@ test_that("dependencies() does not infer dbplyr from dplyr alone", {
 
 })
 
-test_that("implied dependency inference can be disabled", {
+test_that("renv.dependencies.implied rules infer a package from a combination", {
 
-  renv_scope_options(renv.dependencies.implied = list())
+  renv_scope_options(renv.dependencies.implied = list(
+    dbplyr = list(all = "dplyr", any = c("DBI", "odbc"))
+  ))
 
   document <- heredoc('
-    library(dplyr, warn.conflicts = FALSE)
-    con <- DBI::dbConnect(RSQLite::SQLite(), ":memory:")
-    mtcars2 <- tbl(con, "mtcars")
+    library(dplyr)
+    rows <- DBI::dbGetQuery(con, "SELECT 1 AS a")
   ')
 
   file <- renv_scope_tempfile("renv-test-", fileext = ".R")
   writeLines(document, con = file)
 
   deps <- dependencies(file, quiet = TRUE)
-  expect_false("dbplyr" %in% deps$Package)
+  expect_setequal(deps$Package, c("dplyr", "DBI", "dbplyr"))
+  expect_identical(deps$Source[deps$Package == "dbplyr"], NA_character_)
+
+  writeLines("library(dplyr)", con = file)
+  deps <- dependencies(file, quiet = TRUE)
+  expect_equal(deps$Package, "dplyr")
+
+})
+
+test_that("a rule met only by a development dependency implies a development dependency", {
+
+  # https://github.com/rstudio/renv/issues/2677
+  renv_tests_scope()
+
+  description <- heredoc('
+    Imports: dplyr, DBI
+    Suggests: odbc
+  ')
+
+  writeLines(description, con = "DESCRIPTION")
+
+  renv_scope_options(renv.dependencies.implied = list(
+    dbplyr = list(all = "dplyr", any = c("DBI", "odbc")),
+    extra  = list(all = "dplyr", any = "odbc")
+  ))
+
+  deps <- dependencies(quiet = TRUE)
+  expect_setequal(deps$Package, c("dplyr", "DBI", "dbplyr"))
+
+  deps <- dependencies(dev = TRUE, quiet = TRUE)
+  expect_identical(deps$Dev[deps$Package == "dbplyr"], FALSE)
+  expect_identical(deps$Dev[deps$Package == "extra"], TRUE)
 
 })
 

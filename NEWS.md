@@ -402,11 +402,13 @@ configuration option).
 
 ## Dependency discovery
 
-* `renv::dependencies()` now looks for a call to `tbl()` or `copy_to()`
-  before inferring dbplyr in a project that uses dplyr and a DBI backend.
-  This avoids reporting dbplyr when dplyr is used only on data frames
-  returned by SQL queries. Packages inferred only from development
-  dependencies are now themselves development dependencies. (#2677)
+* `renv::dependencies()` now infers dbplyr from a call to dplyr's `tbl()` or
+  `copy_to()`, rather than from a project using dplyr together with a DBI
+  backend. A project that only uses dplyr on data frames returned by SQL
+  queries is no longer reported as using dbplyr. The
+  `renv.dependencies.implied` R option has no rules by default; a package
+  inferred from a rule that is only met by development dependencies is now
+  itself a development dependency. (#2677)
 
 * `renv::dependencies()` is now substantially faster: about four times
   faster on a project containing the sources of several large packages.

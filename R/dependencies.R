@@ -38,25 +38,28 @@
 #' function requires the `stringr` package, but `stringr` is only suggested,
 #' not required, by `tidyr`.
 #'
-#' In some cases, renv can infer these indirect dependencies. For example,
-#' `dplyr` loads `dbplyr` when you call `tbl()` or `copy_to()` on a database
-#' connection. By default, renv infers `dbplyr` if your project uses `dplyr`
-#' and `DBI` or a database backend such as `RSQLite`, and calls `tbl()` or
-#' `copy_to()`. The call and the connection can be in different files.
-#' renv also recognizes some indirect calls, such as
-#' `lapply(connections, dplyr::tbl, "cars")`. If the call is hidden inside
-#' a wrapper or the function is chosen dynamically, you may need to declare
-#' `dbplyr` explicitly.
+#' For a small number of common cases, renv infers these indirect dependencies
+#' from the functions you call. For example, `dplyr` loads `dbplyr` when you
+#' call `tbl()` or `copy_to()` on a database connection, so renv treats a call
+#' to either function as a use of `dbplyr`. renv can't see a call that is made
+#' indirectly, as in `lapply(connections, dplyr::tbl)`; in that case, you'll
+#' need to declare `dbplyr` yourself.
 #'
-#' If the inference relies on a development dependency or a call in your
-#' user profile, the inferred package is also a development dependency.
-#' You can override the rules with the `renv.dependencies.implied` \R option
-#' or disable them with `options(renv.dependencies.implied = list())`.
+#' You can also tell renv that a combination of packages implies another,
+#' with the `renv.dependencies.implied` \R option. For example, to infer
+#' `dbplyr` whenever a project uses `dplyr` together with `DBI` or `odbc`:
 #'
-#' A package inferred this way doesn't come from any one file, so it has `NA`
-#' in the `Source` column. If one of your files uses the package directly
-#' (for example, with `library(dbplyr)`), it's reported with that file as its
-#' `Source` instead, like any other dependency.
+#' ```
+#' options(renv.dependencies.implied = list(
+#'   dbplyr = list(all = "dplyr", any = c("DBI", "odbc"))
+#' ))
+#' ```
+#'
+#' A package inferred from such a rule doesn't come from any one file, so it
+#' has `NA` in the `Source` column, and it's a development dependency when the
+#' rule is only met by counting development dependencies. If one of your files
+#' uses the package directly (for example, with `library(dbplyr)`), it's
+#' reported with that file as its `Source` instead, like any other dependency.
 #'
 #' If you find that renv's dependency discovery misses one or more packages
 #' that you actually use in your project, one escape hatch is to include a file
@@ -702,11 +705,7 @@ renv_dependencies_discover_impl <- function(path, callback = renv_dependencies_c
     return(NULL)
   }
 
-  # The user profile is scanned for development dependencies. The same
-  # file can be ordinary project code in a later scan.
-  profile <- identical(path, the$paths$r_profile_user)
-  context <- if (profile) "dependencies-profile" else "dependencies"
-  status <- catch(filebacked(context, path, renv_dependencies_discover_cached, callback))
+  status <- catch(filebacked("dependencies", path, renv_dependencies_discover_cached, callback))
   if (inherits(status, "error")) {
     renv_dependencies_error_push(path, status)
     return(NULL)
@@ -724,10 +723,6 @@ renv_dependencies_discover_impl <- function(path, callback = renv_dependencies_c
     do.call(state$problems$push, status$problems)
     for (reference in status$references)
       state$unfollowed$push(c(reference, file = path))
-
-    # A box import and a call through its alias can be in different files.
-    if (length(status$dbplyr))
-      state$dbplyr_files[[path]] <- status$dbplyr
   }
 
   status$dependencies
@@ -752,15 +747,7 @@ renv_dependencies_discover_cached <- function(path, callback) {
   if (!is.null(state))
     renv_scope_binding(state, "path", path)
 
-  # A file can contain a bare tbl() call and no package references at all.
-  # Cache that call separately so it still counts on later scans.
-  bare <- env()
-  if (!is.null(state))
-    renv_scope_binding(state, "dbplyr", list(bare = bare))
-
   dependencies <- callback(path)
-  dbplyr <- state$dbplyr
-  dbplyr$bare <- if (length(bare)) ls(bare, all.names = TRUE, sorted = FALSE)
 
   # move the newly-recorded problems out of the state and into the cached
   # value; the caller is responsible for pushing them back
@@ -775,8 +762,7 @@ renv_dependencies_discover_cached <- function(path, callback) {
   list(
     dependencies = dependencies,
     problems     = problems,
-    references   = references$data(),
-    dbplyr       = dbplyr
+    references   = references$data()
   )
 
 }
@@ -1499,9 +1485,8 @@ renv_dependencies_discover_r <- function(path  = NULL,
 
   envir <- envir %||% new.env(parent = emptyenv())
   dispatch <- renv_dependencies_discover_r_dispatch()
-  bare <- renv_dependencies_state("dbplyr")$bare
   callback <- function(node) {
-    renv_dependencies_discover_r_node(node, envir, dispatch, bare)
+    renv_dependencies_discover_r_node(node, envir, dispatch)
   }
 
   renv_dependencies_recurse(expr, callback)
@@ -1539,9 +1524,9 @@ renv_dependencies_discover_r_head <- function(node) {
     ok <- is.symbol(op) && (op == "::" || op == ":::" || op == "$")
     # the member can be the empty symbol, as in `$`(x, )(), which can't be
     # bound to a variable without erroring when it is next evaluated
-    if (ok && (is.symbol(head[[3L]]) || pstring(head[[3L]]))) {
+    if (ok && is.symbol(head[[3L]])) {
       name <- as.character(head[[3L]])
-      if (!is.na(name) && nzchar(name))
+      if (nzchar(name))
         return(name)
     }
   }
@@ -1551,7 +1536,7 @@ renv_dependencies_discover_r_head <- function(node) {
 }
 
 # returns the (possibly normalized) node, which is what gets recursed into
-renv_dependencies_discover_r_node <- function(node, envir, dispatch, bare = NULL) {
+renv_dependencies_discover_r_node <- function(node, envir, dispatch) {
 
   name <- renv_dependencies_discover_r_head(node)
   if (is.null(name))
@@ -1564,11 +1549,6 @@ renv_dependencies_discover_r_node <- function(node, envir, dispatch, bare = NULL
     if (is.null(name))
       return(invisible(node))
   }
-
-  # A later box import may identify a bare call as a renamed tbl() or
-  # copy_to(). Keep each distinct name once, including calls in pipes.
-  if (!is.null(bare) && is.symbol(node[[1L]]))
-    bare[[name]] <- TRUE
 
   for (method in dispatch[[name]])
     method(node, envir)
@@ -1599,7 +1579,6 @@ renv_dependencies_discover_r_dispatch <- function() {
   database <- unlist(lapply(db, names))
   database <- database[nzchar(database)]
 
-  callbacks <- c("do.call", "apply", "lapply", "sapply", "vapply", "mapply", "tapply", "Map")
   entries <- list(
     list(renv_dependencies_discover_r_methods,           c("setClass", "setGeneric")),
     list(renv_dependencies_discover_r_xfun,              c("pkg_attach", "pkg_attach2")),
@@ -1617,8 +1596,6 @@ renv_dependencies_discover_r_dispatch <- function() {
     list(renv_dependencies_discover_r_source,            "source"),
     list(renv_dependencies_discover_r_targets,           "tar_option_set"),
     list(renv_dependencies_discover_r_glue,              "glue"),
-    list(renv_dependencies_discover_r_dbplyr,            c("tbl", "copy_to")),
-    list(renv_dependencies_discover_r_callback,          callbacks),
     list(renv_dependencies_discover_r_ggplot2,           "ggsave"),
     list(renv_dependencies_discover_r_parsnip,           "set_engine"),
     list(renv_dependencies_discover_r_testthat,          testthat),
@@ -2016,7 +1993,7 @@ renv_dependencies_discover_r_use <- function(node, envir) {
   m <- renv_call_expect(node, "box", "use")
   if (length(m)) {
     for (i in seq.int(2L, length.out = length(m) - 1L))
-      renv_dependencies_discover_r_use_box(m[[i]], envir, names(m)[[i]])
+      renv_dependencies_discover_r_use_box(m[[i]], envir)
     return(TRUE)
   }
 
@@ -2047,7 +2024,7 @@ renv_dependencies_discover_r_use_base <- function(node, envir) {
 
 }
 
-renv_dependencies_discover_r_use_box <- function(node, envir, alias = NULL) {
+renv_dependencies_discover_r_use_box <- function(node, envir) {
 
   # if the call uses /, it's the path to a module, not a package
   if (renv_call_matches(node, "/")) {
@@ -2076,19 +2053,6 @@ renv_dependencies_discover_r_use_box <- function(node, envir, alias = NULL) {
   if (name == "." || name == "..") {
     renv_dependencies_reference_push("box", name)
     return(FALSE)
-  }
-
-  if (name == "dplyr") {
-    if (length(alias) && nzchar(alias))
-      renv_dependencies_dbplyr_add("aliases", alias)
-
-    # box::use(dplyr[db_tbl = tbl]) binds the function as db_tbl().
-    if (is.call(node)) {
-      for (i in which(nzchar(names(node)))) {
-        if (identical(node[[i]], quote(tbl)) || identical(node[[i]], quote(copy_to)))
-          renv_dependencies_dbplyr_add("renamed", names(node)[[i]])
-      }
-    }
   }
 
   renv_dependencies_discover_r_add(envir, name)
@@ -2551,111 +2515,38 @@ renv_dependencies_database <- function() {
   the$dependencies_database <- the$dependencies_database %||% {
     db <- getOption("renv.dependencies.database", default = list())
     db$ggplot2$geom_hex <- "hexbin"
+
+    # dplyr loads dbplyr when these are called on a database connection
+    db$dplyr$tbl <- "dbplyr"
+    db$dplyr$copy_to <- "dbplyr"
+
     db$testthat$JunitReporter <- "xml2"
     db
   }
 }
 
-# dplyr loads dbplyr when these generics dispatch on a DBI connection.
-# The connection and the call can be in different files, so check for the
-# other packages once the whole project has been scanned.
-renv_dependencies_discover_r_dbplyr <- function(node, envir) {
-
-  # The dispatcher has already matched tbl() or copy_to(). A box alias
-  # from box::use(dp = dplyr) applies to dp$tbl() but not dp::tbl().
-  head <- node[[1L]]
-  package <- "dplyr"
-  if (is.call(head)) {
-    if (!is.symbol(head[[2L]]) && !pstring(head[[2L]]))
-      return(FALSE)
-    package <- as.character(head[[2L]])
-    if (head[[1L]] != "$" && !identical(package, "dplyr"))
-      return(FALSE)
-  }
-
-  renv_dependencies_dbplyr_add("calls", package)
-
-}
-
-# Match literal callbacks passed to the base functions in the dispatch
-# table. Read only their formal arguments, without running project code.
-renv_dependencies_discover_r_callback <- function(node, envir) {
-
-  name <- renv_dependencies_discover_r_head(node)
-  head <- renv_dependencies_eval_unqualify(node[[1L]], name)
-  if (!is.symbol(head))
-    return(FALSE)
-
-  matched <- catch(match.call(baseenv()[[name]], node))
-  if (inherits(matched, "error"))
-    return(FALSE)
-
-  field <- switch(name, do.call = "what", Map = "f", "FUN")
-  what <- matched[[field]]
-  if (pstring(what)) {
-    what <- catch(as.symbol(what))
-    if (!is.symbol(what))
-      return(FALSE)
-  }
-
-  target <- as.call(list(what))
-  name <- renv_dependencies_discover_r_head(target)
-  if (is.null(name))
-    return(FALSE)
-
-  if (name %in% c("tbl", "copy_to"))
-    return(renv_dependencies_discover_r_dbplyr(target, envir))
-
-  # A bare target can also be a renamed box import.
-  bare <- renv_dependencies_state("dbplyr")$bare
-  if (!is.null(bare) && is.symbol(what))
-    bare[[name]] <- TRUE
-
-}
-
-renv_dependencies_dbplyr_add <- function(field, name) {
-  state <- renv_dependencies_state()
-  if (!is.null(state))
-    state$dbplyr[[field]] <- union(state$dbplyr[[field]], name)
-}
-
-renv_dependencies_dbplyr_used <- function(files) {
-  calls <- uapply(files, `[[`, "calls")
-  if (any(calls %in% c("dplyr", uapply(files, `[[`, "aliases"))))
-    return(TRUE)
-
-  renamed <- uapply(files, `[[`, "renamed")
-  length(renamed) && any(uapply(files, `[[`, "bare") %in% renamed)
-}
-
-# rules describing packages that are required only indirectly, and so cannot
-# be discovered by static analysis of user code. each entry maps an implied
-# package to the set of packages whose joint presence implies it: every
-# package in 'all' must be used, plus at least one of the packages in 'any'
-# (when 'any' is non-empty).
+# user-defined rules describing packages that are required only indirectly,
+# and so cannot be discovered by static analysis of user code. each entry maps
+# an implied package to the set of packages whose joint presence implies it:
+# every package in 'all' must be used, plus at least one of the packages in
+# 'any' (when 'any' is non-empty).
+#
+# there are no rules by default: a combination of packages says little about
+# how they are used together. renv used to infer dbplyr from dplyr and a
+# database backend this way, and reported it for projects that never used it.
+#
+# https://github.com/rstudio/renv/issues/2677
 renv_dependencies_implied <- function() {
+  getOption("renv.dependencies.implied", default = list())
+}
 
-  rules <- getOption("renv.dependencies.implied")
-  if (!is.null(rules))
-    return(rules)
+renv_dependencies_implied_matches <- function(rule, packages) {
 
-  # Using dplyr and a DBI backend for unrelated tasks doesn't need dbplyr.
-  files <- as.list(renv_dependencies_state("dbplyr_files"), all.names = TRUE)
-  if (!renv_dependencies_dbplyr_used(files))
-    return(list())
+  # require every 'all' package, plus at least one 'any' package
+  if (!all(rule$all %in% packages))
+    return(FALSE)
 
-  # A call or an import in the user profile only counts for development.
-  runtime <- files[names(files) != the$paths$r_profile_user]
-  list(
-    dbplyr = list(
-      dev = !renv_dependencies_dbplyr_used(runtime),
-      all = "dplyr",
-      any = c(
-        "DBI", "RSQLite", "RPostgres", "RPostgreSQL", "RMariaDB",
-        "RMySQL", "odbc", "bigrquery", "duckdb", "RJDBC"
-      )
-    )
-  )
+  empty(rule$any) || any(rule$any %in% packages)
 
 }
 
@@ -2668,30 +2559,23 @@ renv_dependencies_infer_implied <- function(deps) {
     return(deps)
 
   rules <- renv_dependencies_implied()
-  if (empty(rules))
-    return(deps)
-
   packages <- unique(deps$Package)
   runtime <- unique(deps$Package[!deps$Dev])
-
-  matches <- function(rule, packages) {
-    all(rule$all %in% packages) &&
-      (!length(rule$any) || any(rule$any %in% packages))
-  }
 
   implied <- logical()
   for (package in unique(names(rules))) {
 
-    # keep the source and development status of explicit dependencies
+    # skip packages we've already discovered
     if (package %in% packages)
       next
 
     rule <- rules[[package]]
-    if (!matches(rule, packages))
+    if (!renv_dependencies_implied_matches(rule, packages))
       next
 
-    # Can the rule be satisfied without any development dependencies?
-    implied[[package]] <- isTRUE(rule$dev) || !matches(rule, runtime)
+    # a rule that is only met by counting development dependencies
+    # implies a development dependency
+    implied[[package]] <- !renv_dependencies_implied_matches(rule, runtime)
 
   }
 
@@ -2699,10 +2583,11 @@ renv_dependencies_infer_implied <- function(deps) {
     return(deps)
 
   extra <- renv_dependencies_list(
-    source = NA_character_,
+    source   = NA_character_,
     packages = names(implied),
-    dev = unname(implied)
+    dev      = unname(implied)
   )
+
   bind(list(deps, extra))
 
 }
@@ -2770,7 +2655,6 @@ renv_dependencies_state <- function(key = NULL) {
 
 renv_dependencies_scope <- function(root = NULL, scope = parent.frame()) {
   state <- env(root = root, scanned = env(), problems = stack(), unfollowed = stack())
-  state$dbplyr_files <- env()
   the$dependencies_state <- state
   defer(the$dependencies_state <- NULL, scope = scope)
 }
