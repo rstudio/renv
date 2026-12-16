@@ -717,10 +717,13 @@ renv_dependencies_discover_impl <- function(path, callback = renv_dependencies_c
     for (reference in status$references)
       state$unfollowed$push(c(reference, file = path))
 
-    # A call in the user profile alone only counts for development.
-    if (isTRUE(status$dbplyr_call)) {
-      dev <- identical(path, the$paths$r_profile_user)
-      state$dbplyr_dev <- (state$dbplyr_dev %||% TRUE) && dev
+    # A box import and a call through its alias can be in different files.
+    # Keep the user profile separate as it only counts for development.
+    if (length(status$dbplyr)) {
+      profile <- identical(path, the$paths$r_profile_user)
+      key <- if (profile) "dbplyr_profile" else "dbplyr_runtime"
+      for (field in names(status$dbplyr))
+        state[[key]][[field]] <- union(state[[key]][[field]], status$dbplyr[[field]])
     }
   }
 
@@ -749,7 +752,7 @@ renv_dependencies_discover_cached <- function(path, callback) {
   # A file can contain a bare tbl() call and no package references at all.
   # Cache that call separately so it still counts on later scans.
   if (!is.null(state))
-    renv_scope_binding(state, "dbplyr_call", FALSE)
+    renv_scope_binding(state, "dbplyr", list())
 
   dependencies <- callback(path)
 
@@ -767,7 +770,7 @@ renv_dependencies_discover_cached <- function(path, callback) {
     dependencies = dependencies,
     problems     = problems,
     references   = references$data(),
-    dbplyr_call  = state$dbplyr_call
+    dbplyr       = state$dbplyr
   )
 
 }
@@ -1529,9 +1532,9 @@ renv_dependencies_discover_r_head <- function(node) {
     ok <- is.symbol(op) && (op == "::" || op == ":::" || op == "$")
     # the member can be the empty symbol, as in `$`(x, )(), which can't be
     # bound to a variable without erroring when it is next evaluated
-    if (ok && is.symbol(head[[3L]])) {
+    if (ok && (is.symbol(head[[3L]]) || pstring(head[[3L]]))) {
       name <- as.character(head[[3L]])
-      if (nzchar(name))
+      if (!is.na(name) && nzchar(name))
         return(name)
     }
   }
@@ -1999,7 +2002,7 @@ renv_dependencies_discover_r_use <- function(node, envir) {
   m <- renv_call_expect(node, "box", "use")
   if (length(m)) {
     for (i in seq.int(2L, length.out = length(m) - 1L))
-      renv_dependencies_discover_r_use_box(m[[i]], envir)
+      renv_dependencies_discover_r_use_box(m[[i]], envir, names(m)[[i]])
     return(TRUE)
   }
 
@@ -2030,7 +2033,7 @@ renv_dependencies_discover_r_use_base <- function(node, envir) {
 
 }
 
-renv_dependencies_discover_r_use_box <- function(node, envir) {
+renv_dependencies_discover_r_use_box <- function(node, envir, alias = NULL) {
 
   # if the call uses /, it's the path to a module, not a package
   if (renv_call_matches(node, "/")) {
@@ -2060,6 +2063,9 @@ renv_dependencies_discover_r_use_box <- function(node, envir) {
     renv_dependencies_reference_push("box", name)
     return(FALSE)
   }
+
+  if (name == "dplyr" && length(alias) && nzchar(alias))
+    renv_dependencies_dbplyr_add("aliases", alias)
 
   renv_dependencies_discover_r_add(envir, name)
   TRUE
@@ -2531,16 +2537,26 @@ renv_dependencies_database <- function() {
 # other packages once the whole project has been scanned.
 renv_dependencies_discover_r_dbplyr <- function(node, envir) {
 
-  # The dispatcher has already matched tbl() or copy_to(). Accept bare
-  # calls and calls qualified by dplyr, including dplyr$tbl() with box.
+  # The dispatcher has already matched tbl() or copy_to(). A box alias
+  # from box::use(dp = dplyr) applies to dp$tbl() but not dp::tbl().
   head <- node[[1L]]
-  if (is.call(head) && !identical(head[[2L]], quote(dplyr)))
-    return(FALSE)
+  package <- "dplyr"
+  if (is.call(head)) {
+    if (!is.symbol(head[[2L]]) && !pstring(head[[2L]]))
+      return(FALSE)
+    package <- as.character(head[[2L]])
+    if (head[[1L]] != "$" && !identical(package, "dplyr"))
+      return(FALSE)
+  }
 
+  renv_dependencies_dbplyr_add("calls", package)
+
+}
+
+renv_dependencies_dbplyr_add <- function(field, name) {
   state <- renv_dependencies_state()
   if (!is.null(state))
-    state$dbplyr_call <- TRUE
-
+    state$dbplyr[[field]] <- union(state$dbplyr[[field]], name)
 }
 
 # rules describing packages that are required only indirectly, and so cannot
@@ -2555,13 +2571,15 @@ renv_dependencies_implied <- function() {
     return(rules)
 
   # Using dplyr and a DBI backend for unrelated tasks doesn't need dbplyr.
-  dev <- renv_dependencies_state("dbplyr_dev")
-  if (is.null(dev))
+  runtime <- renv_dependencies_state("dbplyr_runtime")
+  profile <- renv_dependencies_state("dbplyr_profile")
+  calls <- c(runtime$calls, profile$calls)
+  if (!any(calls %in% c("dplyr", runtime$aliases, profile$aliases)))
     return(list())
 
   list(
     dbplyr = list(
-      dev = dev,
+      dev = !any(runtime$calls %in% c("dplyr", runtime$aliases)),
       all = "dplyr",
       any = c(
         "DBI", "RSQLite", "RPostgres", "RPostgreSQL", "RMariaDB",

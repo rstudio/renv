@@ -1123,6 +1123,36 @@ test_that("database calls through a box import of dplyr imply dbplyr", {
 
 })
 
+test_that("only box aliases for dplyr qualify database calls", {
+
+  renv_tests_scope("DBI")
+  renv_scope_options(renv.config.filebacked.cache = TRUE)
+  writeLines("box::use(dp = dplyr, x = other)", con = "imports.R")
+  writeLines("dp$tbl(con, 'cars')", con = "read.R")
+  writeLines("dp$copy_to(con, cars)", con = "write.R")
+  writeLines(c("x$tbl(con, 'cars')", "dp::copy_to(con, cars)"), con = "other.R")
+
+  for (file in c("read.R", "write.R", "other.R")) {
+    deps <- dependencies(c(file, "imports.R", "dependencies.R"), dev = TRUE, quiet = TRUE)
+    expect_identical("dbplyr" %in% deps$Package, file != "other.R")
+  }
+
+})
+
+test_that("quoted package and function names count for dbplyr inference", {
+
+  renv_tests_scope("DBI")
+  writeLines('"dplyr"::tbl(con, "cars")', con = "read.R")
+  writeLines('dplyr::"copy_to"(con, cars)', con = "write.R")
+  writeLines(c("library(dplyr)", '"other"::"tbl"(con, "cars")'), con = "other.R")
+
+  for (file in c("read.R", "write.R", "other.R")) {
+    deps <- dependencies(c(file, "dependencies.R"), dev = TRUE, quiet = TRUE)
+    expect_identical("dbplyr" %in% deps$Package, file != "other.R")
+  }
+
+})
+
 test_that("calls to tbl() and copy_to() count across files and cached scans", {
 
   renv_tests_scope()
