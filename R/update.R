@@ -382,6 +382,11 @@ update <- function(packages = NULL,
 
   }
 
+  # Use the same repositories for checking updates and installing them.
+  repos <- config$repos.override()
+  if (length(repos))
+    renv_scope_options(repos = repos)
+
   # get package records
   renv_scope_binding(the, "snapshot_hash", FALSE)
   libpaths <- if (all) library else library[[1L]]
@@ -513,15 +518,63 @@ update <- function(packages = NULL,
     cancel_if(prompt && !proceed())
   }
 
-  # perform the install
-  install(
+  # A dependency discovered during resolution may require an update we
+  # didn't see above. Check the version actually selected, including for
+  # repository dependencies of updates from other sources (#2658).
+  binaries <- binaries %||% renv_update_binaries_types(project)
+  validate <- if (length(binaries)) function(desc, reqs) {
+    if (!identical(desc$Version, updates[[desc$Package]]$Version))
+      renv_update_binaries_check(desc, reqs, records, binaries)
+  }
+
+  renv_install_packages(
     packages = updates,
-    library  = library,
+    libpaths = library,
+    project  = project,
     rebuild  = rebuild,
     prompt   = FALSE,
     lock     = lock,
-    project  = project
+    validate = validate
   )
+
+}
+
+renv_update_binaries_check <- function(desc, reqs, installed, types) {
+
+  source <- renv_record_source(desc, normalize = TRUE)
+  if (!source %in% c("repository", "bioconductor"))
+    return(invisible())
+
+  # New dependencies have no installed version to keep. A package that
+  # disappeared since we checked for updates is a different matter.
+  package <- desc$Package
+  path <- renv_package_find(package, lib.loc = renv_libpaths_all())
+  if (!nzchar(path)) {
+    if (!is.null(installed[[package]]))
+      stopf("package '%s' is no longer installed", package)
+    return(invisible())
+  }
+
+  version <- renv_description_read(path)$Version
+  if (!renv_version_gt(desc$Version, version))
+    return(invisible())
+
+  missing <- renv_update_binaries_missing(desc, types)
+  if (empty(missing))
+    return(invisible())
+
+  # Report the requirement that made the installed version unsuitable.
+  fmt <- "'update.filter' is holding back '%s %s' (waiting for %s)"
+  reason <- sprintf(fmt, package, desc$Version, paste(missing, collapse = ", "))
+  reqs <- renv_graph_requirements_active(reqs, desc)
+  unsatisfied <- which(renv_graph_unsatisfied(version, reqs))
+  if (length(unsatisfied)) {
+    i <- unsatisfied[[1L]]
+    required <- paste(package, reqs$Require[[i]], reqs$Version[[i]])
+    stopf("'%s' requires '%s', but %s", reqs$RequiredBy[[i]], required, reason)
+  }
+
+  stop(reason)
 
 }
 

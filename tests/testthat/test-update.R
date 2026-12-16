@@ -335,6 +335,117 @@ test_that("update() waits for binaries of the types a project names", {
 
 })
 
+# https://github.com/rstudio/renv/issues/2658
+test_that("update() only upgrades dependencies to versions allowed by update.filter", {
+
+  skip_on_cran()
+  renv_tests_scope()
+  renv_scope_envvars(RENV_PATHS_CACHE = renv_scope_tempfile("renv-cache-"))
+  renv_scope_options(renv.index.enabled = FALSE)
+  init(bare = TRUE)
+
+  type <- if (renv_platform_windows()) "mac.binary.big-sur-arm64" else "win.binary"
+  settings$update.filter(type)
+  index <- "Package: tahini\nVersion: 1.0.0"
+  descriptions <- list(
+    "Package: tahini\nVersion: 1.0.0\nNeedsCompilation: yes",
+    "Package: tahini\nVersion: 2.0.0\nNeedsCompilation: yes",
+    "Package: hummus\nVersion: 1.0.0\nImports: tahini\nNeedsCompilation: no",
+    "Package: hummus\nVersion: 2.0.0\nImports: tahini (>= 2.0.0)\nNeedsCompilation: no",
+    "Package: baba\nVersion: 1.0.0\nImports: hummus\nNeedsCompilation: no",
+    "Package: baba\nVersion: 2.0.0\nImports: hummus\nNeedsCompilation: no"
+  )
+
+  renv_tests_scope_repos_custom(descriptions)
+  renv_tests_update_binary_index(type, index)
+  original <- c("tahini@1.0.0", "hummus@1.0.0", "baba@1.0.0")
+  for (packages in list(NULL, "baba")) {
+    install(original)
+    expect_identical(names(update(packages, check = TRUE)$new), "baba")
+    update(packages, prompt = FALSE)
+    expect_equal(renv_package_version("baba"), "2.0.0")
+    expect_equal(renv_package_version("hummus"), "1.0.0")
+    expect_equal(renv_package_version("tahini"), "1.0.0")
+  }
+
+  # Only the unrequested hummus 3 needs cumin, so its requirement on
+  # tahini mustn't prevent a selective update of baba.
+  descriptions <- c(descriptions, list(
+    "Package: hummus\nVersion: 3.0.0\nImports: cumin\nNeedsCompilation: no",
+    "Package: cumin\nVersion: 1.0.0\nImports: tahini (>= 2.0.0)\nNeedsCompilation: no"
+  ))
+  renv_tests_scope_repos_custom(descriptions)
+  renv_tests_update_binary_index(type, index)
+  install("baba@1.0.0")
+  update("baba", prompt = FALSE)
+  expect_equal(renv_package_version("baba"), "2.0.0")
+  expect_equal(renv_package_version("hummus"), "1.0.0")
+  expect_false(renv_package_installed("cumin"))
+
+  # Now baba itself needs cumin. The initial check can't see the
+  # requirement, as cumin isn't installed.
+  descriptions <- c(descriptions, list(
+    "Package: baba\nVersion: 3.0.0\nImports: cumin\nNeedsCompilation: no"
+  ))
+  renv_tests_scope_repos_custom(descriptions)
+  renv_tests_update_binary_index(type, index)
+
+  expect_error(update("baba", prompt = FALSE), "'cumin' requires 'tahini >= 2.0.0'", fixed = TRUE)
+  expect_equal(renv_package_version("baba"), "2.0.0")
+  expect_equal(renv_package_version("tahini"), "1.0.0")
+  expect_false(renv_package_installed("cumin"))
+
+  # If tahini disappears after the update check, don't mistake it for
+  # a new dependency, even though a cached copy is available.
+  local({
+    path <- file.path(renv_libpaths_active(), "tahini")
+    saved <- renv_scope_tempfile("renv-tahini-")
+    local_mocked_bindings(renv_install_preflight = function(...) {
+      stopifnot(file.rename(path, saved))
+      TRUE
+    })
+    expect_error(update("baba", prompt = FALSE), "'tahini' is no longer installed", fixed = TRUE)
+    expect_false(renv_package_installed("tahini"))
+    stopifnot(file.rename(saved, path))
+  })
+
+  # install() remains the explicit way to bypass update.filter.
+  install("tahini@2.0.0")
+  expect_equal(renv_package_version("tahini"), "2.0.0")
+
+})
+
+test_that("update.filter checks the version selected by the project", {
+
+  skip_on_cran()
+  renv_tests_scope()
+  renv_scope_envvars(RENV_PATHS_CACHE = renv_scope_tempfile("renv-cache-"))
+  renv_scope_options(renv.index.enabled = FALSE)
+  init(bare = TRUE)
+
+  type <- if (renv_platform_windows()) "mac.binary.big-sur-arm64" else "win.binary"
+  settings$update.filter(type)
+  renv_tests_scope_repos_custom(list(
+    "Package: tahini\nVersion: 1.0.0\nNeedsCompilation: yes",
+    "Package: tahini\nVersion: 1.1.0\nNeedsCompilation: yes",
+    "Package: tahini\nVersion: 2.0.0\nNeedsCompilation: yes",
+    "Package: baba\nVersion: 1.0.0\nImports: tahini\nNeedsCompilation: no",
+    "Package: baba\nVersion: 2.0.0\nImports: tahini\nNeedsCompilation: no"
+  ))
+  install(c("tahini@1.0.0", "baba@1.0.0"))
+  writeLines(c("Type: Project", "Imports: tahini (== 1.1.0)"), "DESCRIPTION")
+
+  renv_tests_update_binary_index(type, "Package: tahini\nVersion: 1.0.0")
+  expect_error(update("baba", prompt = FALSE), "update.filter", fixed = TRUE)
+  expect_equal(renv_package_version("tahini"), "1.0.0")
+
+  renv_tests_update_binary_index(type, "Package: tahini\nVersion: 1.1.0")
+  update("baba", prompt = FALSE)
+  expect_equal(renv_package_version("baba"), "2.0.0")
+  expect_equal(renv_package_version("tahini"), "1.1.0")
+
+})
+
 # https://github.com/rstudio/renv/issues/2631
 test_that("update() says how to install the updates it holds back", {
 

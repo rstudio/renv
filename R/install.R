@@ -202,6 +202,31 @@ install <- function(packages = NULL,
 
   }
 
+  renv_install_packages(
+    packages = packages,
+    libpaths = libpaths,
+    project  = project,
+    rebuild  = rebuild,
+    prompt   = prompt,
+    lock     = lock,
+    include  = include,
+    exclude  = exclude
+  )
+
+}
+
+# The native installer shared by install() and update(). Only update()
+# restricts which versions of dependencies may be installed.
+renv_install_packages <- function(packages,
+                                  libpaths,
+                                  project,
+                                  rebuild,
+                                  prompt,
+                                  lock,
+                                  include = NULL,
+                                  exclude = NULL,
+                                  validate = NULL)
+{
   # share clones of git remotes across the steps of this install
   renv_scope_git_clones()
 
@@ -291,7 +316,12 @@ install <- function(packages = NULL,
   library <- renv_libpaths_active()
   requirements <- renv_graph_requirements(descriptions, project = project)
   needed <- Filter(function(pkg) {
-    renv_graph_needs_update(pkg, descriptions[[pkg]], requirements)
+    desc <- descriptions[[pkg]]
+    if (!renv_graph_needs_update(pkg, desc, requirements))
+      return(FALSE)
+    if (!is.null(validate))
+      validate(desc, requirements[[pkg]])
+    TRUE
   }, names(descriptions))
 
   if (empty(needed)) {
@@ -341,7 +371,8 @@ install <- function(packages = NULL,
       sprintf("- %s: %s", failed, reasons),
       sprintf("- %s", failed)
     )
-    stop(paste(c("package installation failed", lines), collapse = "\n"))
+    message <- paste(c("package installation failed", lines), collapse = "\n")
+    stop(simpleError(message, sys.call(sys.parent())))
   }
 
   # check loaded packages and inform user if out-of-sync
