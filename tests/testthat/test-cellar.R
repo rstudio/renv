@@ -422,6 +422,12 @@ test_that("update() reads dependencies from the selected cellar archive", {
   # Cache a different build of the version we're about to update to.
   install("cellarmetadata@2.0.0")
   expect_true(renv_package_installed("repoimport"))
+  cached <- list(
+    Package = "cellarmetadata",
+    Version = "2.0.0",
+    Source = "Cellar",
+    Hash = renv_hash_description(file.path(renv_libpaths_active(), "cellarmetadata"))
+  )
   renv::remove(c("cellarmetadata", "repoimport"))
 
   local({
@@ -444,6 +450,17 @@ test_that("update() reads dependencies from the selected cellar archive", {
     }
   })
 
+  # An exact cache hit should use the dependencies of that build.
+  lock <- renv_lockfile_init(getwd())
+  lock$Packages <- list(
+    cellarmetadata = cached,
+    repoimport = list(Package = "repoimport", Version = "1.0.0", Source = "Repository")
+  )
+  restore(lockfile = lock, packages = "cellarmetadata", prompt = FALSE)
+  expect_true(renv_package_installed("repoimport"))
+  expect_identical(renv_description_read(package = "cellarmetadata")$Imports, "repoimport")
+  renv::remove(c("cellarmetadata", "repoimport"))
+
   records <- install("cellarmetadata@1.0.0")
   expect_identical(records$cellarmetadata$Source, "Cellar")
   expect_false(renv_package_installed("cellarimport"))
@@ -459,9 +476,51 @@ test_that("update() reads dependencies from the selected cellar archive", {
   expect_identical(desc$Imports, "cellarimport")
   expect_true(renv_record_tagged(desc))
 
+  # Version 1 has no Imports at all. Don't fill them from a stale lockfile.
+  stale$Version <- "1.0.0"
+  graph <- renv_graph_init("cellarmetadata", records = list(cellarmetadata = stale))
+  expect_identical(names(graph), "cellarmetadata")
+  expect_null(graph$cellarmetadata$Imports)
+
   update("cellarmetadata")
   expect_false(renv_package_installed("repoimport"))
   expect_identical(renv_package_version("cellarmetadata"), "2.0.0")
+  expect_identical(renv_description_read(package = "cellarmetadata")$Imports, "cellarimport")
+  expect_true(renv_package_installed("cellarimport"))
+
+})
+
+test_that("a failed parallel transfer retries the selected cellar source", {
+
+  skip_on_cran()
+  skip_if(identical(.Platform$pkgType, "source"), "requires binary packages")
+  renv_tests_scope(isolated = TRUE)
+  renv_tests_scope_repos_custom("Package: cellarimport\nVersion: 1.0.0")
+  cellar <- renv_scope_tempfile("renv-cellar-2661-")
+  ensure_directory(cellar)
+  renv_scope_envvars(RENV_PATHS_CELLAR = cellar)
+  renv_scope_options(renv.config.cache.enabled = FALSE, pkgType = "both")
+
+  local({
+    renv_scope_tempdir()
+    ensure_directory(c("cellarmetadata", "lib"))
+    path <- file.path("cellarmetadata", "DESCRIPTION")
+    writeLines(c("Package: cellarmetadata", "Version: 1.0.0"), path)
+    tar("cellarmetadata_1.0.0.tar.gz", "cellarmetadata", compression = "gzip")
+
+    # Only the source of the newer version has an import.
+    writeLines(c("Package: cellarmetadata", "Version: 2.0.0"), path)
+    renv_system_exec(R(), c("CMD", "INSTALL", "--build", "-l", "lib", "cellarmetadata"))
+    cat("Imports: cellarimport\n", file = path, append = TRUE)
+    tar("cellarmetadata_2.0.0.tar.gz", "cellarmetadata", compression = "gzip")
+    file.copy(list.files(pattern = "^cellarmetadata_"), cellar)
+  })
+
+  install("cellarmetadata@1.0.0")
+  local_mocked_bindings(
+    renv_download_parallel = function(urls, ...) named(rep(FALSE, length(urls)), names(urls))
+  )
+  update("cellarmetadata", type = "source", rebuild = TRUE)
   expect_identical(renv_description_read(package = "cellarmetadata")$Imports, "cellarimport")
   expect_true(renv_package_installed("cellarimport"))
 

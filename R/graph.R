@@ -302,8 +302,15 @@ renv_graph_resolve <- function(remote,
     )
   }
 
-  # merge record fields (Source, Remote* fields) into description
-  for (field in names(record))
+  # Merge provenance from the record, but don't reintroduce dependencies
+  # that the selected cellar build no longer declares.
+  metadata <- names(record)
+  if (identical(renv_record_source(record), "cellar") && !is.null(desc$Package)) {
+    deps <- c("Depends", "Imports", "LinkingTo", "Suggests", "Enhances", "Remotes")
+    metadata <- setdiff(metadata, deps)
+  }
+
+  for (field in metadata)
     if (is.null(desc[[field]]))
       desc[[field]] <- record[[field]]
 
@@ -376,6 +383,13 @@ renv_graph_description <- function(record, cache = FALSE) {
   # Use the selected archive for both dependencies and retrieval, just as
   # when falling back to the cellar for a version no repository has.
   if (identical(source, "cellar")) {
+    # An exact cached build may predate the current cellar archive.
+    if (cache && !is.null(record$Hash)) {
+      cached <- catch(renv_graph_description_cache(record))
+      if (!inherits(cached, "error"))
+        return(cached)
+    }
+
     cellar <- renv_graph_cellar_record(record)
     if (!is.null(cellar))
       return(as.list(renv_graph_description_cellar(cellar)))
@@ -2227,6 +2241,17 @@ renv_graph_install <- function(descriptions) {
 
       status <- catch({
         renv_scope_options(renv.verbose = FALSE)
+
+        # Retry the same cellar archive, not a sibling binary or source.
+        # As for parallel retrieval, work on a copy of the original.
+        info <- urlinfo[[pkg]]
+        if (identical(info$type, "cellar")) {
+          path <- renv_url_local_path(info$url)
+          copy <- file.path(staging, basename(path))
+          renv_file_copy(path, copy)
+          restore$records[[pkg]]$Path <- copy
+        }
+
         renv_retrieve_impl_one(pkg)
       })
 
