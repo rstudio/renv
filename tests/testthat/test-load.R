@@ -12,6 +12,23 @@ test_that("invalid lockfile entries are reported", {
 
 })
 
+test_that("a lockfile R version that is not a version number is accepted", {
+
+  # https://github.com/rstudio/renv/issues/2629
+  renv_tests_scope()
+  renv_scope_options(repos = NULL, renv.verbose = TRUE)
+
+  # older versions of renv could write an empty array
+  for (version in list("", "devel", "4.6.1 Patched", list())) {
+    output <- capture.output(renv_load_r(getwd(), list(Version = version)))
+    expect_false(any(grepl("lockfile was generated with R", output, fixed = TRUE)))
+  }
+
+  output <- capture.output(renv_load_r(getwd(), list(Version = "1.0.0")))
+  expect_true(any(grepl("lockfile was generated with R 1.0.0", output, fixed = TRUE)))
+
+})
+
 test_that("renv/settings.R is sourced on load if available", {
   renv_tests_scope()
   ensure_directory("renv")

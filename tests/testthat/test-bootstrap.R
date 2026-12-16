@@ -78,6 +78,10 @@ test_that("bootstrapping functions standalone", {
 
   renv_tests_scope()
 
+  # the test repository has both versions; without this, CRAN is asked for
+  # the one that the test repository has only in its archive
+  renv_scope_options(renv.bootstrap.repos = character())
+
   # get all bootstrap APIs in package
   renv <- asNamespace("renv")
   keys <- ls(envir = renv, pattern = "^renv_bootstrap_", all.names = TRUE)
@@ -210,6 +214,28 @@ test_that("bootstrapping gives informative output when install fails", {
 
 
 # helpers -----------------------------------------------------------------
+
+test_that("bootstrap uses the archive extension for the platform binary type", {
+
+  pkgtypes <- c(
+    "win.binary",
+    "windows.binary.clang-aarch64",
+    "mac.binary.big-sur-arm64",
+    "macos.binary.arm64",
+    "linux.binary"
+  )
+
+  package_ext <- renv_bootstrap_package_ext
+  envir <- new.env(parent = baseenv())
+  environment(package_ext) <- envir
+
+  for (pkgtype in pkgtypes) {
+    envir$.Platform <- list(pkgType = pkgtype)
+    expect_identical(package_ext("binary"), renv_pkgtype_ext(pkgtype))
+    expect_identical(package_ext("source"), ".tar.gz")
+  }
+
+})
 
 test_that("git tarball sha extraction fails closed on invalid input", {
 

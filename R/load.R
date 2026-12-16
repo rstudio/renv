@@ -248,6 +248,9 @@ renv_load_r <- function(project, fields) {
     return(NULL)
   }
 
+  if (!renv_version_valid(version))
+    return(NULL)
+
   # normalize versions as strings
   requested <- renv_version_maj_min(version)
   current <- renv_version_maj_min(getRversion())

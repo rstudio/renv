@@ -224,7 +224,7 @@ renv_config_validate <- function(name, value, type, default, args) {
 
   # no validation required for type = '*'
   if (identical(type, "*"))
-    return(value)
+    return(value %||% default)
 
   # if 'value' is a function, invoke it with args
   if (is.function(value)) {
@@ -234,6 +234,11 @@ renv_config_validate <- function(name, value, type, default, args) {
       return(default)
     }
   }
+
+  # a NULL value leaves the option unset, as setting the R option to NULL
+  # does; callers rely on getting either a valid value or the default (#2628)
+  if (is.null(value))
+    return(default)
 
   # parse the type string
   pattern <- paste0(
@@ -257,12 +262,6 @@ renv_config_validate <- function(name, value, type, default, args) {
   if (!renv_config_validate_size(value, size)) {
     fmt <- "value for option '%s' does not satisfy constraint '%s'"
     warningf(fmt, name, type)
-  }
-
-  # convert NULL values to requested type
-  if (is.null(value)) {
-    value <- convert(value, mode)
-    return(value)
   }
 
   # otherwise, validate that this is a valid option

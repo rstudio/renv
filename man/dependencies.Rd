@@ -59,8 +59,8 @@ used in \verb{~/.Rprofile} if \code{config$user.profile()} is \code{TRUE}.}
 details.}
 }
 \value{
-An \R \code{data.frame} of discovered dependencies, mapping inferred
-package names to the files in which they were discovered. Note that the
+An \R \code{data.frame} of discovered dependencies, mapping package
+names to the files in which they were discovered. Note that the
 \code{Package} field might name a package remote, rather than just a plain
 package name.
 }
@@ -100,11 +100,26 @@ function requires the \code{stringr} package, but \code{stringr} is only suggest
 not required, by \code{tidyr}.
 
 For a small number of common cases, renv infers these indirect dependencies
-from the combination of packages in use. For example, a project that uses
-\code{dplyr} together with a database backend (such as \code{DBI} and \code{RSQLite}) is
-assumed to also require \code{dbplyr}, which \code{dplyr} loads at runtime when working
-with databases. These rules are defined by the \code{renv.dependencies.implied}
-\R option; set it to an empty list (\code{options(renv.dependencies.implied = list())}) to disable this inference entirely.
+from the functions you call. For example, \code{dplyr} loads \code{dbplyr} when you
+call \code{tbl()} or \code{copy_to()} on a database connection, so renv treats a call
+to either function as a use of \code{dbplyr}. renv can't see a call that is made
+indirectly, as in \code{lapply(connections, dplyr::tbl)}; in that case, you'll
+need to declare \code{dbplyr} yourself.
+
+You can also tell renv that a combination of packages implies another,
+with the \code{renv.dependencies.implied} \R option. For example, to infer
+\code{dbplyr} whenever a project uses \code{dplyr} together with \code{DBI} or \code{odbc}:
+
+\if{html}{\out{<div class="sourceCode">}}\preformatted{options(renv.dependencies.implied = list(
+  dbplyr = list(all = "dplyr", any = c("DBI", "odbc"))
+))
+}\if{html}{\out{</div>}}
+
+A package inferred from such a rule doesn't come from any one file, so it
+has \code{NA} in the \code{Source} column, and it's a development dependency when the
+rule is only met by counting development dependencies. If one of your files
+uses the package directly (for example, with \code{library(dbplyr)}), it's
+reported with that file as its \code{Source} instead, like any other dependency.
 
 If you find that renv's dependency discovery misses one or more packages
 that you actually use in your project, one escape hatch is to include a file
@@ -192,7 +207,12 @@ then in the project root; a module whose name starts with \verb{./} or \verb{../
 only looked for relative to the file that imports it. A file that can't be
 found is reported as a problem; see \strong{Errors} below.
 
-A file found this way is scanned even if it would otherwise be ignored.
+A file found this way is scanned even if a \code{.renvignore} file would
+otherwise exclude it. The exception is a file in one of the directories
+that renv never scans (\code{packrat}, \code{renv}, \code{revdep} and \code{vendor}), such as
+the \code{renv/activate.R} script that a project's \code{.Rprofile} reads: those
+files aren't your project's code, and the packages they use aren't
+dependencies of your project.
 }
 
 \section{Errors}{

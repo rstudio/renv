@@ -211,8 +211,10 @@ renv_clean_unused_packages <- function(project, prompt) {
   if (empty(installed))
     return(ntd())
   
-  # ignore 'pak' if we're configured to use it
-  installed <- setdiff(installed, if (config$pak.enabled()) "pak")
+  # ignore 'pak' if we're configured to use it, or if the lockfile records
+  # it, since status() then expects it to be installed
+  if (config$pak.enabled() || renv_pak_recorded(NULL, project))
+    installed <- setdiff(installed, "pak")
 
   # find packages used in the project and their recursive dependencies
   packages <- renv_snapshot_dependencies(project, dev = TRUE)

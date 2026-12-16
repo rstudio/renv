@@ -134,7 +134,7 @@ lockfile <- function(from = NULL, to = NULL, project = NULL) {
   renv_scope_error_handler()
   project <- renv_project_resolve(project)
 
-  lock <- renv_lockfile_from(from, project = project)
+  lock <- renv_lockfile_from(from, to = to, project = project)
 
   if (is.null(to))
     return(lock)
@@ -143,14 +143,15 @@ lockfile <- function(from = NULL, to = NULL, project = NULL) {
   invisible(lock)
 }
 
-renv_lockfile_from <- function(from = NULL, project = NULL) {
+renv_lockfile_from <- function(from = NULL, to = NULL, project = NULL) {
 
   # with no explicit source, build a lockfile from the current project library
   if (is.null(from)) {
     return(renv_lockfile_create(
       project  = project,
       libpaths = renv_libpaths_all(),
-      type     = settings$snapshot.type(project = project)
+      type     = settings$snapshot.type(project = project),
+      existing = to
     ))
   }
 

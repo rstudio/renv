@@ -1082,6 +1082,51 @@ test_that("dependencies() infers dbplyr from dplyr used with a DBI backend", {
 
   deps <- dependencies(file, quiet = TRUE)
   expect_contains(deps$Package, "dbplyr")
+  expect_false(anyNA(deps$Source))
+
+})
+
+test_that("dependencies() infers dbplyr from calls to dplyr's tbl() and copy_to()", {
+
+  check <- function(document) {
+    file <- renv_scope_tempfile("renv-test-", fileext = ".R")
+    writeLines(document, con = file)
+    deps <- dependencies(file, quiet = TRUE)
+    "dbplyr" %in% deps$Package
+  }
+
+  expect_true(check('dplyr::tbl(con, "cars")'))
+  expect_true(check('copy_to(con, cars)'))
+  expect_true(check('con %>% tbl("cars")'))
+
+  expect_false(check('other::tbl(con, "cars")'))
+  expect_false(check('con$tbl("cars")'))
+
+  # a variable with the same name is not a call
+  document <- heredoc('
+    library(dplyr)
+    tbl <- DBI::dbGetQuery(con, "SELECT * FROM cars")
+    summarise(tbl, n = n())
+  ')
+
+  expect_false(check(document))
+
+})
+
+test_that("using dplyr on the result of a SQL query does not imply dbplyr", {
+
+  # https://github.com/rstudio/renv/issues/2677
+  document <- heredoc('
+    con <- DBI::dbConnect(RSQLite::SQLite(), ":memory:")
+    rows <- DBI::dbGetQuery(con, "SELECT 1 AS a")
+    dplyr::filter(rows, a == 1)
+  ')
+
+  file <- renv_scope_tempfile("renv-test-", fileext = ".R")
+  writeLines(document, con = file)
+
+  deps <- dependencies(file, quiet = TRUE)
+  expect_setequal(deps$Package, c("DBI", "RSQLite", "dplyr"))
 
 })
 
@@ -1100,21 +1145,53 @@ test_that("dependencies() does not infer dbplyr from dplyr alone", {
 
 })
 
-test_that("implied dependency inference can be disabled", {
+test_that("renv.dependencies.implied rules infer a package from a combination", {
 
-  renv_scope_options(renv.dependencies.implied = list())
+  renv_scope_options(renv.dependencies.implied = list(
+    dbplyr = list(all = "dplyr", any = c("DBI", "odbc"))
+  ))
 
   document <- heredoc('
-    library(dplyr, warn.conflicts = FALSE)
-    con <- DBI::dbConnect(RSQLite::SQLite(), ":memory:")
-    mtcars2 <- tbl(con, "mtcars")
+    library(dplyr)
+    rows <- DBI::dbGetQuery(con, "SELECT 1 AS a")
   ')
 
   file <- renv_scope_tempfile("renv-test-", fileext = ".R")
   writeLines(document, con = file)
 
   deps <- dependencies(file, quiet = TRUE)
-  expect_false("dbplyr" %in% deps$Package)
+  expect_setequal(deps$Package, c("dplyr", "DBI", "dbplyr"))
+  expect_identical(deps$Source[deps$Package == "dbplyr"], NA_character_)
+
+  writeLines("library(dplyr)", con = file)
+  deps <- dependencies(file, quiet = TRUE)
+  expect_equal(deps$Package, "dplyr")
+
+})
+
+test_that("a rule met only by a development dependency implies a development dependency", {
+
+  # https://github.com/rstudio/renv/issues/2677
+  renv_tests_scope()
+
+  description <- heredoc('
+    Imports: dplyr, DBI
+    Suggests: odbc
+  ')
+
+  writeLines(description, con = "DESCRIPTION")
+
+  renv_scope_options(renv.dependencies.implied = list(
+    dbplyr = list(all = "dplyr", any = c("DBI", "odbc")),
+    extra  = list(all = "dplyr", any = "odbc")
+  ))
+
+  deps <- dependencies(quiet = TRUE)
+  expect_setequal(deps$Package, c("dplyr", "DBI", "dbplyr"))
+
+  deps <- dependencies(dev = TRUE, quiet = TRUE)
+  expect_identical(deps$Dev[deps$Package == "dbplyr"], FALSE)
+  expect_identical(deps$Dev[deps$Package == "extra"], TRUE)
 
 })
 
@@ -1441,16 +1518,43 @@ test_that("recursion visits default arguments and calls returned by the callback
       quote(replaced(inner()))
   }
 
+  # the empty argument in 'x[, after()]' cannot be bound to a variable
   code <- quote({
     f <- function(x = pkg::fn(), y) NULL
     rewrite()
+    x[, after()]
   })
 
-  renv_dependencies_recurse(code, callback)
+  # the compiled recursion, where the extensions are loaded, and the R one
+  for (impl in list(renv_dependencies_recurse, renv_dependencies_recurse_impl)) {
 
-  seen <- function(call) any(map_lgl(visited, identical, call))
-  expect_true(seen(quote(pkg::fn())))
-  expect_true(seen(quote(inner())))
+    visited <- list()
+    impl(code, callback)
+
+    seen <- function(call) any(map_lgl(visited, identical, call))
+    expect_true(seen(quote(pkg::fn())))
+    expect_true(seen(quote(inner())))
+    expect_true(seen(quote(after())))
+
+  }
+
+})
+
+test_that("the R recursion scans a call in time linear in its arguments", {
+
+  # `[[` on a call walks its arguments from the first, so indexing each
+  # argument of this call in turn takes tens of seconds
+  n <- 50000L
+  code <- as.call(c(as.symbol("c"), as.list(seq_len(n))))
+
+  count <- 0L
+  callback <- function(node) {
+    count <<- count + 1L
+  }
+
+  time <- system.time(renv_dependencies_recurse_impl(code, callback))
+  expect_equal(count, 1L)
+  expect_lt(time[["elapsed"]], 5)
 
 })
 
@@ -1760,5 +1864,79 @@ test_that("files that can't be followed are reported as problems", {
   expect_match(messages[[2L]], "absent", fixed = TRUE)
 
   expect_no_warning(dependencies("script.R", errors = "fatal"))
+
+})
+
+# https://github.com/rstudio/renv/issues/2633
+test_that("files in directories that are never scanned aren't followed", {
+
+  renv_tests_scope()
+  dir.create("nested/renv", recursive = TRUE)
+
+  writeLines('source("renv/activate.R")', con = ".Rprofile")
+  writeLines("library(A)", con = "renv/activate.R")
+
+  writeLines('source("renv/activate.R")', con = "nested/.Rprofile")
+  writeLines("library(B)", con = "nested/renv/activate.R")
+
+  script <- heredoc('
+    library(C)
+    source("R/utils.R")
+    source("packrat/init.R")
+    source("revdep/check.R")
+    source("vendor/library.R")
+  ')
+  writeLines(script, con = "script.R")
+
+  dir.create("R")
+  writeLines("library(D)", con = "R/utils.R")
+
+  dir.create("packrat")
+  writeLines("library(F)", con = "packrat/init.R")
+
+  dir.create("revdep")
+  writeLines("library(G)", con = "revdep/check.R")
+
+  dir.create("vendor")
+  writeLines("library(H)", con = "vendor/library.R")
+
+  expect_setequal(dependencies()$Package, c("C", "D"))
+
+  problems <- NULL
+  deps <- withCallingHandlers(
+    dependencies(follow = TRUE, errors = "reported"),
+    renv.dependencies.problems = function(cnd) problems <<- cnd$data
+  )
+
+  expect_setequal(deps$Package, c("C", "D"))
+  expect_null(problems)
+
+  # only a directory within the root counts, not one that holds it
+  dir.create("renv/project")
+  writeLines('source("utils.R")', con = "renv/project/script.R")
+  writeLines("library(E)", con = "renv/project/utils.R")
+
+  deps <- dependencies("renv/project/script.R", root = "renv/project", follow = TRUE)
+  expect_setequal(deps$Package, "E")
+
+})
+
+# https://github.com/rstudio/renv/issues/2665
+test_that("a file read from a skipped directory isn't followed without a root", {
+
+  # a temporary directory with no project markers: renv can't infer a root, so
+  # the directory of the file that reads another one stands in for it
+  dir <- renv_scope_tempfile("renv-deps-")
+  dir.create(file.path(dir, "vendor"), recursive = TRUE)
+
+  script <- file.path(dir, "main.R")
+  writeLines('source("vendor/helpers.R")', con = script)
+  writeLines("library(A)", con = file.path(dir, "vendor", "helpers.R"))
+
+  # the scan never reads the directory itself ...
+  expect_false("A" %in% dependencies(dir, follow = TRUE)$Package)
+
+  # ... so a file read from it isn't followed either
+  expect_false("A" %in% dependencies(script, follow = TRUE)$Package)
 
 })

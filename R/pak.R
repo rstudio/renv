@@ -72,12 +72,42 @@ renv_pak_record <- function(lockfile = NULL, project = NULL) {
 
 # when pak is enabled, the version of pak in use is part of the project's
 # state, since restore() installs the version recorded in the lockfile. renv
-# installs pak itself the first time it's needed, so pak only counts as a
-# package used by the project once the project has it
+# installs pak itself the first time it's needed, so pak is only recorded
+# once the project has it
 # https://github.com/rstudio/renv/issues/2168
-renv_pak_dependency <- function(present) {
-  if (config$pak.enabled() && present)
+#
+# 'pak.enabled' is set per user, so it cannot be what removes pak from a
+# lockfile: collaborators with different settings would add and remove the
+# record in turn. a lockfile which records pak keeps it, whoever writes it
+# https://github.com/rstudio/renv/issues/2625
+renv_pak_dependency <- function(libpaths, lockfile, project) {
+
+  if (!renv_package_installed("pak", lib.loc = libpaths))
+    return(NULL)
+
+  if (config$pak.enabled() || renv_pak_recorded(lockfile, project))
     "pak"
+
+}
+
+# does the lockfile at this path, or else the project's lockfile, record pak?
+# a record of a pak the project ignores doesn't count, as for status()
+renv_pak_recorded <- function(lockfile, project) {
+
+  if ("pak" %in% renv_project_ignored_packages(project))
+    return(FALSE)
+
+  path <- lockfile %||% renv_paths_lockfile(project = project)
+  if (!file.exists(path))
+    return(FALSE)
+
+  # snapshot() reports a lockfile that cannot be read
+  lockfile <- catch(quietly(renv_lockfile_read(path)))
+  if (inherits(lockfile, "error"))
+    return(FALSE)
+
+  "pak" %in% names(renv_lockfile_records(lockfile))
+
 }
 
 # is pak installed, in the active library paths, as 'record' describes it?
@@ -303,6 +333,15 @@ renv_pak_update <- function(project, library, prompt, exclude = NULL) {
   # TODO: do we want to also update packages in other library paths,
   # or just packages installed in the project library?
   records <- renv_snapshot_libpaths(library[[1L]], project = project)
+
+  # pak can't update a package from the cellar, or one whose source isn't
+  # known: there is no remote to ask it for, and asking for the package by
+  # name fails the whole update when the repositories don't have it. leave
+  # those packages as they are, like the ones the caller excluded
+  # https://github.com/rstudio/renv/issues/2635
+  sources <- map_chr(records, renv_record_source, normalize = TRUE)
+  exclude <- c(exclude, names(records)[sources %in% c("cellar", "unknown")])
+
   records <- records[setdiff(names(records), exclude)]
   remotes <- map_chr(records, renv_record_format_remote, versioned = FALSE, pak = TRUE)
   if (length(remotes) == 0L) {
@@ -353,6 +392,30 @@ renv_pak_remote <- function(spec) {
   )
 
   renv_record_format_remote_pak_gitlab(record, versioned = FALSE)
+
+}
+
+# pak separates a repository from a sub-directory within it with '/', where
+# renv writes 'user/repo:subdir'. only that ':' is replaced. any other is
+# part of the spec, like the port in a URL or the drive in a Windows path;
+# so is one in a spec pak reads as a local path, which is one whose first
+# component isn't a GitHub user name ('./path/to/pkg:1.0')
+# https://github.com/rstudio/renv/issues/2011
+# https://github.com/rstudio/renv/issues/2638
+renv_pak_remote_subdir <- function(specs) {
+
+  pattern <- paste0(
+    "^",
+    "(",
+      "(?:[^=:/]+=)?",                              # optional package name
+      "(?:github::)?",                              # optional type
+      "[[:alnum:]][^/#@:]*",                        # a username
+      "[/][^@#:]+",                                 # a repository
+    ")",
+    ":"                                             # sub-directory separator
+  )
+
+  sub(pattern, "\\1/", specs, perl = TRUE)
 
 }
 
@@ -506,11 +569,9 @@ renv_pak_install <- function(packages,
     return(invisible(list()))
   }
 
-  # pak doesn't support ':' as a sub-directory separator, so try to
-  # repair that here
-  # https://github.com/rstudio/renv/issues/2011
-  pattern <- "(?<!:):([^/#@:]+)"
-  packages <- gsub(pattern, "/\\1", unname(specs), perl = TRUE)
+  # translated once the packages are filtered, so that 'include' and
+  # 'exclude' can name a package by the spec it was requested with
+  packages <- renv_pak_remote_subdir(unname(specs))
 
   # build parameters. explicitly-requested packages always get 'reinstall',
   # so they are installed even when already current -- matching renv's non-pak
@@ -587,6 +648,11 @@ renv_pak_restore <- function(lockfile,
   records <- records[setdiff(names(records), ignored)]
   packages <- setdiff(packages %||% names(records), c(exclude, ignored))
 
+  # there is nothing to ask pak for when the lockfile doesn't record a
+  # package; it may have been named for 'clean = TRUE' to remove
+  # https://github.com/rstudio/renv/issues/2635
+  packages <- intersect(packages, names(records))
+
   # a package which is to be rebuilt isn't installed from the cache, and
   # replaces its cache entry once pak has installed it
   renv_scope_restore(
@@ -646,6 +712,10 @@ renv_pak_matches <- function(record, installed) {
 # was just restored from, and a later update would stay on that commit.
 # 'result' is the value returned by pak
 # https://github.com/rstudio/renv/issues/2566
+#
+# likewise, pak describes a package from the cellar by the path of its
+# archive, which the package's record doesn't have
+# https://github.com/rstudio/renv/issues/2635
 renv_pak_augment <- function(result, records) {
 
   library <- renv_libpaths_active()
@@ -653,11 +723,13 @@ renv_pak_augment <- function(result, records) {
   # skip the packages pak found in the library and left alone; those may be
   # links into the cache, whose entries are shared with other projects
   packages <- result$package[!result$type %in% "installed"]
+  cellar <- renv_pak_cellar(result, records)
 
   for (package in intersect(packages, names(records))) {
 
     record <- records[[package]]
-    if (is.null(record$RemoteSha) || renv_record_cranlike(record))
+    pinned <- !is.null(record$RemoteSha) && !renv_record_cranlike(record)
+    if (!pinned && !package %in% cellar)
       next
 
     # read the DESCRIPTION file itself: a snapshot of the package would leave
@@ -766,6 +838,25 @@ renv_pak_restore_cache <- function(records, packages, prompt, project) {
 
 }
 
+# the packages pak installed from an archive renv found for it, in the cellar
+# or at the path a record declares (see renv_record_format_remote_pak_cellar()):
+# those pak installed from a local path, for a record whose remote isn't one.
+# 'result' is the value returned by pak, if any; 'records' has the records
+# pak was asked to install
+renv_pak_cellar <- function(result, records) {
+
+  packages <- result$package[result$type %in% "local"]
+  packages <- intersect(packages, names(records))
+
+  local <- map_lgl(records[packages], function(record) {
+    source <- renv_record_source(record, normalize = TRUE)
+    source %in% c("local", "url") || !is.null(record[["RemotePkgRef"]])
+  })
+
+  packages[!local]
+
+}
+
 # the packages pak installed, as opposed to those it found in the library and
 # left alone ('installed'), and the '<package>-deps' entry it reports for a
 # package project ('deps'). 'result' is the value returned by pak, if any
@@ -800,10 +891,12 @@ renv_pak_cache_synchronize <- function(result, records = NULL, project = NULL) {
   # skip the packages pak found in the library and left alone ('installed'),
   # and the '<package>-deps' entry it reports for a package project ('deps').
   # as with renv's own installer, packages installed from a local directory
-  # or archive ('local') aren't cached: their sources can change without
-  # their version changing
+  # or archive ('local') aren't cached, as their sources can change without
+  # their version changing -- other than those a record asks for from the
+  # cellar, which pak would otherwise install again on each restore
   skip <- c("installed", "deps", "local")
-  packages <- result$package[!result$type %in% skip]
+  cellar <- renv_pak_cellar(result, records)
+  packages <- result$package[!result$type %in% skip | result$package %in% cellar]
 
   for (package in packages) {
 
@@ -845,12 +938,9 @@ renv_pak_restore_clean <- function(lockfile,
   if (!length(removes))
     return(invisible(NULL))
 
-  # only remove packages from the project library
-  ispkg <- map_lgl(names(removes), function(package) {
-    path <- find.package(package, lib.loc = libpaths, quiet = TRUE)
-    identical(dirname(path), library)
-  })
-  removes <- removes[ispkg]
+  # only remove packages from the target library
+  removable <- renv_restore_removable(names(removes), libpaths, library)
+  removes <- removes[names(removes) %in% removable]
 
   # don't remove ignored packages
   ignored <- renv_project_ignored_packages(project = project)
@@ -876,7 +966,7 @@ renv_pak_restore_clean <- function(lockfile,
   }
 
   enumerate(removes, function(package, action) {
-    renv_restore_remove(project, package, current)
+    renv_restore_remove(library, package, current)
   })
 
   invisible(removes)

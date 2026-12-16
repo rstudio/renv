@@ -9,6 +9,11 @@
   very long path may need `RENV_PATHS_LIBRARY_STAGING` set to a shorter
   location.
 
+* `renv::install()` and `renv::restore()` now tell binary packages from
+  source packages by reading each downloaded tarball's headers, rather than
+  by starting `tar` to list the whole archive. On macOS, this makes
+  installing 100 binary packages about 2 seconds faster.
+
 * `renv::install()` and `renv::restore()` now report, before installing
   anything, which packages are not available as binaries and so will be
   compiled from source. On Windows, when Rtools is not installed, the report
@@ -194,6 +199,15 @@
   packages there as `renv::install()` does. With `type = "binary"`, both
   functions now skip source archives in the cellar. (#2204, #2525)
 
+* The package cellar no longer competes with package repositories for the
+  newest version of a package. `renv::update()` offered the version in the
+  cellar when it was newer than the one in the repositories, for a package
+  that was installed from a repository. The cellar now supplies the newest
+  version of a package only when no repository has that package. As before,
+  it also supplies a version that is asked for, as in
+  `renv::install("<package>@<version>")` or a lockfile record, and a version
+  that a dependency requires when the repositories do not have one. (#2666)
+
 * renv no longer contacts <https://crandb.r-pkg.org> when the
   `renv.config.crandb.enabled` option is set to `FALSE`, and otherwise stops
   querying it for the rest of the R session, with a warning, once it cannot
@@ -254,6 +268,16 @@
 * On Windows, renv no longer uses an installation of Rtools 4.4 with R 4.5
   and newer, which require Rtools 4.5.
 
+* renv now finds the Rtools installed for R for Windows on ARM64, which has
+  its own installation directory (`C:\rtools45-aarch64`) and environment
+  variable (`RTOOLS45_AARCH64_HOME`), and uses it only with that build of R.
+  Previously, `renv::install()` and `renv::restore()` reported that Rtools
+  was missing, and `renv::equip()` could not tell that it had installed it.
+  An Rtools installed into a directory of another name is also now
+  recognized, when the installer's environment variable (such as
+  `RTOOLS45_HOME`) or the registry describes it, and is accepted in
+  `RENV_PATHS_RTOOLS`. (#2634)
+
 * Fixed an issue on macOS and Windows where installing a package could fail
   with "worker failed to start" after a minute's wait, when another program
   (such as a local proxy or an IDE) was listening on the port renv chose for
@@ -272,6 +296,40 @@
   example, with the `pkgType` option set to `"binary"`, or on Windows without
   Rtools. (#2608)
 
+* Fixed an issue where `renv::restore(clean = TRUE)`, when restoring into a
+  library other than the project library (with the `library` argument, or in
+  a project that is not loaded), left the packages it reported removing in
+  that library, and removed packages of the same name from the project
+  library instead. `renv::restore()` also now restores into the project
+  library when you choose, at its prompt, to activate a project that is not
+  loaded; it used to keep using the library paths of the session. When the
+  library restored into is R's system library, the recommended packages
+  installed there are not removed. (#2636)
+
+* Fixed an issue where `renv::load()` and `renv::status()` failed with
+  "invalid version specification" when the R version recorded in the
+  lockfile was not a version number; for example, after setting the
+  `r.version` project setting to `"devel"`. The R version check is now
+  skipped for such lockfiles. (#2629)
+
+* Fixed an issue where `renv::install()` and `renv::restore()` did not send
+  the headers from the `renv.download.headers` option for packages retrieved
+  one at a time: for example, a package found only in a repository's archive,
+  or one whose first download attempt had failed. Such a package could not be
+  installed from a repository that requires those headers. (#2637)
+
+* Fixed an issue where `renv::install()`, asked for a package without a
+  version, installed the newest version in the first repository that had
+  the package, even when another repository had a newer one. The newest
+  version in any repository is now installed, as it was with renv 1.1.7 and
+  as `install.packages()` does, and the dependencies of a package are chosen
+  the same way. Use `renv::install("<package>@<version>")` to install an
+  older version. (#2614)
+
+* Fixed an issue where a download taking less than a tenth of a second was
+  reported with its time in milliseconds but labelled as seconds; for
+  example, `[134 kB in 32s]` rather than `[134 kB in 32ms]`. (#2616)
+
 ## pak integration
 
 These changes apply when pak integration is enabled (the `pak.enabled`
@@ -284,10 +342,11 @@ configuration option).
 
 * `renv::snapshot()` now records the installed version of pak in the
   lockfile, as it does for renv itself, and `renv::restore()` installs and
-  uses that version of pak when possible. `renv::status()` reports a project
-  as out of sync until the installed version of pak is recorded. Add `pak`
-  to the `ignored.packages` project setting to keep it out of the lockfile.
-  (#2168)
+  uses that version of pak when possible. A lockfile that records pak keeps
+  the record when a collaborator who has not enabled pak calls
+  `renv::snapshot()`, and `renv::status()` expects pak to be installed for
+  them as well. Add `pak` to the `ignored.packages` project setting to keep
+  it out of the lockfile. (#2168, #2625)
 
 * Fixed an issue where `renv::restore()` did not install the pak recorded in
   the lockfile when a pak with the same version number was loaded from
@@ -330,6 +389,13 @@ configuration option).
   page instead of its archive after pak installed the package from a URL.
   (#2535)
 
+* Fixed an issue where `renv::install()` could replace a `:` in a package
+  specification with `/` before asking pak for the package. This broke URLs
+  with a port or credentials (for example,
+  `url::https://example.org:8443/pkg_1.0.tar.gz`) and Windows paths such as
+  `C:\path\to\pkg`. Only the `:` before a sub-directory of a GitHub
+  repository, as in `user/repo:subdir`, is now replaced. (#2638)
+
 * Fixed an issue where loading a project that uses Bioconductor failed with
   "Subprocess is busy or cannot start" when BiocManager was not yet
   installed, and left R processes running in the background. (#1628)
@@ -338,7 +404,24 @@ configuration option).
   a `DESCRIPTION` file without a `Package` field, as is common when
   `DESCRIPTION` is only used to declare dependencies. (#1692)
 
+* Fixed an issue where `renv::restore()` failed with "Can't find R package
+  in GitHub repo NULL/NULL" when the lockfile recorded a package from the
+  cellar, or one with an unknown source. Such a package is now installed
+  from the cellar or, when the cellar does not have it, from the
+  repositories, as it is without pak. `renv::update()`, which failed the
+  same way, no longer asks pak to update these packages, and
+  `renv::restore(packages = <...>)` no longer asks pak for packages that
+  are not recorded in the lockfile. (#2635)
+
 ## Dependency discovery
+
+* `renv::dependencies()` now infers dbplyr from a call to dplyr's `tbl()` or
+  `copy_to()`, rather than from a project using dplyr together with a DBI
+  backend. A project that only uses dplyr on data frames returned by SQL
+  queries is no longer reported as using dbplyr. The
+  `renv.dependencies.implied` R option has no rules by default; a package
+  inferred from a rule that is only met by development dependencies is now
+  itself a development dependency. (#2677)
 
 * `renv::dependencies()` is now substantially faster: about four times
   faster on a project containing the sources of several large packages.
@@ -395,6 +478,11 @@ configuration option).
   arguments, as in `function(open = rlang::is_interactive())`, were missed
   on Windows, and wherever renv's compiled extensions are unavailable.
 
+* `renv::dependencies()` is now much faster on files containing a very long
+  call, such as the `dput()` output of a large data frame, on Windows, and
+  wherever renv's compiled extensions are unavailable. Previously, the time
+  taken grew with the square of the number of arguments in the call. (#2626)
+
 * Setting `renv.config.dependencies.limit` (or
   `RENV_CONFIG_DEPENDENCIES_LIMIT`) to `Inf` now works as documented.
   (#1657)
@@ -443,6 +531,9 @@ configuration option).
 * On Unix-like systems, renv now drops broken links to removed system packages
   from the default library sandbox when loading a project. (#1800)
 
+* Bootstrap now uses the `.zip` archive extension for Windows ARM64 binaries
+  when the repository index omits the filename. (#2663)
+
 * `renv::status()` now says how to install the packages a project uses but
   does not have installed: with `renv::restore()` for packages recorded in
   the lockfile, and with `renv::install()` followed by `renv::snapshot()`
@@ -486,7 +577,17 @@ configuration option).
   package install command with `sudo`, unless R is running as root, in which
   case neither is. Previously, only the install command was prefixed. The
   same applies to the install command suggested when system packages are
-  missing. (#2124)
+  missing. The command that installs Rust with rustup is still printed
+  without `sudo`, as rustup installs Rust for the user who runs it.
+  (#2124, #2632)
+
+* `renv::sysreqs()` now reports the commands to run before installing system
+  packages even when no system packages are required. Previously, it printed
+  nothing for a set of packages whose only system requirement was Rust, which
+  is installed by such a command. (#2645)
+
+* `renv::sysreqs()` now reports `yum install` as the install command for
+  CentOS, rather than the placeholder `<install>`. (#2645)
 
 * Fixed issues where R failed to start with "evaluation nested too deeply"
   when the renv autoloader was disabled: for a project in the user's home
@@ -511,6 +612,14 @@ configuration option).
 
 * Fixed a memory leak that slowed garbage collection in long-running R
   sessions.
+
+* `?renv::config` no longer says that the `cache.symlinks` and
+  `synchronized.check` options default to `NULL`. (#2630)
+
+* Setting a configuration option to `NULL` through its environment variable
+  (for example, `RENV_CONFIG_DEPENDENCIES_LIMIT=NULL`) now leaves the option
+  at its default, as setting the R option to `NULL` does. Previously, renv
+  used an empty value and warned that it was invalid. (#2628)
 
 # renv 1.3.1
 

@@ -365,6 +365,106 @@ test_that("install() translates renv's gitlab remote syntax for pak (#2180)", {
 
 })
 
+test_that("install() only rewrites the ':' before a sub-directory for pak (#2638)", {
+
+  skip_on_cran()
+  skip_on_windows()
+  skip_if_not_installed("pak")
+  pak <- renv_namespace_load("pak")
+  renv_scope_options(renv.config.pak.enabled = TRUE)
+  renv_tests_scope()
+
+  args <- NULL
+  local_mocked_bindings(renv_pak_init = function(...) invisible(NULL))
+  local_mocked_bindings(
+    .package = "pak",
+    pkg_install = function(pkg, ...) {
+      args <<- pkg
+      invisible(data.frame(package = character()))
+    }
+  )
+
+  # pak separates a repository from a sub-directory with '/' (#2011)
+  specs <- c(
+    "user/repo:subdir",
+    "user/repo:path/to/subdir@main",
+    "pkg=github::user/repo:subdir#12"
+  )
+
+  quietly(install(specs))
+
+  expected <- c(
+    "user/repo/subdir?reinstall",
+    "user/repo/path/to/subdir@main?reinstall",
+    "pkg=github::user/repo/subdir#12?reinstall"
+  )
+
+  expect_equal(unname(args), expected)
+
+  # 'include' and 'exclude' name a package by the spec as it was requested
+  quietly(install(include = "user/repo:subdir"))
+  expect_equal(unname(args), "user/repo/subdir?reinstall")
+
+  quietly(install(specs, exclude = "user/repo:subdir"))
+  expect_equal(unname(args), expected[-1L])
+
+  # any other ':' is part of the spec
+  specs <- c(
+    "url::https://example.org:8443/src/contrib/pkg_1.0.tar.gz",
+    "url::https://user:token@example.org/pkg_1.0.tar.gz",
+    "git::https://git.example.org:8443/user/repo.git",
+    "local::C:\\Users\\me\\pkg_1.0.tar.gz",
+    "./path/to/pkg:1.0"
+  )
+
+  quietly(install(specs))
+  expect_equal(unname(args), paste0(specs, "?reinstall"))
+
+  # as it is in the specs renv formats from records
+  records <- list(
+
+    bread = list(
+      Package    = "bread",
+      Version    = "1.0.0",
+      Source     = "URL",
+      RemoteType = "url",
+      RemoteUrl  = "http://localhost:8080/src/contrib/bread_1.0.0.tar.gz"
+    ),
+
+    toast = list(
+      Package    = "toast",
+      Version    = "1.0.0",
+      Source     = "Git",
+      RemoteType = "git",
+      RemoteUrl  = "https://git.example.org:8443/user/toast.git",
+      RemoteRef  = "main"
+    ),
+
+    oatmeal = list(
+      Package        = "oatmeal",
+      Version        = "1.0.0",
+      Source         = "GitLab",
+      RemoteType     = "gitlab",
+      RemoteHost     = "gitlab.example.org:8443",
+      RemoteUsername = "group",
+      RemoteRepo     = "oatmeal",
+      RemoteRef      = "main"
+    )
+
+  )
+
+  quietly(install(records))
+
+  expected <- c(
+    "bread=url::http://localhost:8080/src/contrib/bread_1.0.0.tar.gz?reinstall",
+    "toast=git::https://git.example.org:8443/user/toast.git@main?reinstall",
+    "gitlab::https://gitlab.example.org:8443/group/oatmeal@main?reinstall"
+  )
+
+  expect_equal(unname(args), expected)
+
+})
+
 test_that("restore() translates gitlab remotes for pak (#2180)", {
 
   skip_on_cran()
@@ -461,6 +561,138 @@ test_that("restore() describes a package pak installed as the lockfile does (#25
 
   installed <- renv_snapshot_description(path = path)
   expect_null(renv_lockfile_diff_record(installed, record))
+
+})
+
+test_that("restore() installs a package from the cellar with pak (#2635)", {
+
+  skip_on_cran()
+  skip_on_windows()
+  skip_if_not_installed("pak")
+  renv_scope_options(renv.config.pak.enabled = TRUE)
+  project <- renv_tests_scope()
+
+  # 'skeleton' is not in the test repositories
+  cellar <- renv_scope_tempfile("renv-cellar-")
+  ensure_directory(cellar)
+  renv_scope_envvars(RENV_PATHS_CELLAR = cellar)
+  file.copy(renv_tests_path("local/skeleton/skeleton_1.0.0.tar.gz"), cellar)
+
+  # other tests install this version of 'skeleton'
+  cache <- renv_scope_tempfile("renv-cache-")
+  renv_scope_envvars(RENV_PATHS_CACHE = cache)
+
+  record <- list(Package = "skeleton", Version = "1.0.0", Source = "Cellar")
+  lockfile <- renv_lockfile_init(project = project)
+  lockfile$Packages <- list(
+    skeleton = record,
+    bread    = list(Package = "bread", Version = "1.0.0", Source = "Repository")
+  )
+
+  quietly(restore(lockfile = lockfile))
+  expect_equal(renv_package_version("skeleton"), "1.0.0")
+  expect_equal(renv_package_version("bread"), "1.0.0")
+
+  # pak describes the package by the path of its archive, which the lockfile
+  # doesn't record
+  path <- file.path(renv_libpaths_active(), "skeleton")
+  installed <- renv_snapshot_description(path = path)
+  expect_null(renv_lockfile_diff_record(installed, record))
+
+  # as when renv installs it, the package is then restored from the cache
+  local_mocked_bindings(
+    .package = "pak",
+    pkg_install = function(...) stop("pak was asked to install a package")
+  )
+
+  remove("skeleton")
+  quietly(restore(lockfile = lockfile))
+  expect_equal(renv_package_version("skeleton"), "1.0.0")
+
+})
+
+test_that("restore() keeps the remote fields of a package from the cellar with pak (#2635)", {
+
+  skip_on_cran()
+  skip_on_windows()
+  skip_if_not_installed("pak")
+  pak <- renv_namespace_load("pak")
+  renv_scope_options(renv.config.pak.enabled = TRUE)
+  renv_scope_options(renv.config.cache.enabled = FALSE)
+  renv_tests_scope()
+
+  cellar <- renv_scope_tempfile("renv-cellar-")
+  ensure_directory(cellar)
+  renv_scope_envvars(RENV_PATHS_CELLAR = cellar)
+  file.copy(renv_tests_path("local/skeleton/skeleton_1.0.0.tar.gz"), cellar)
+
+  # as recorded for a package renv installed from the cellar, when the
+  # package's DESCRIPTION file has a 'Remotes' field
+  record <- list(
+    Package    = "skeleton",
+    Version    = "1.0.0",
+    Source     = "Cellar",
+    RemoteType = "cellar",
+    Remotes    = "kevinushey/renv"
+  )
+
+  # pak describes what it installs by the remote it was given
+  path <- file.path(renv_libpaths_active(), "skeleton")
+  local_mocked_bindings(
+    .package = "pak",
+    pkg_install = function(pkg, ...) {
+
+      installed <- record
+      installed$Source <- NULL
+      installed$RemoteType <- "local"
+      installed$RemotePkgRef <- unname(pkg)
+
+      ensure_directory(path)
+      renv_dcf_write(installed, file = file.path(path, "DESCRIPTION"))
+      invisible(data.frame(package = "skeleton", type = "local"))
+
+    }
+  )
+
+  renv_pak_restore(list(Packages = list(skeleton = record)))
+
+  installed <- renv_snapshot_description(path = path)
+  expect_null(renv_lockfile_diff_record(installed, record))
+  expect_equal(installed$RemoteType, "cellar")
+  expect_equal(installed$Remotes, record$Remotes)
+  expect_null(installed$RemotePkgRef)
+
+})
+
+test_that("restore() with pak ignores packages which aren't in the lockfile (#2635)", {
+
+  skip_if_not_installed("pak")
+  pak <- renv_namespace_load("pak")
+  renv_scope_options(renv.config.pak.enabled = TRUE)
+  renv_scope_options(renv.config.cache.enabled = FALSE)
+  project <- renv_tests_scope()
+
+  args <- NULL
+  local_mocked_bindings(renv_pak_init = function(...) invisible(NULL))
+  local_mocked_bindings(
+    .package = "pak",
+    pkg_install = function(pkg, ...) {
+      args <<- pkg
+      invisible(data.frame(package = character()))
+    }
+  )
+
+  lockfile <- renv_lockfile_init(project = project)
+  lockfile$Packages <- list(
+    bread = list(Package = "bread", Version = "1.0.0", Source = "Repository")
+  )
+
+  quietly(restore(lockfile = lockfile, packages = c("bread", "braed")))
+  expect_equal(unname(args), "bread@1.0.0")
+
+  args <- NULL
+  quietly(restore(lockfile = lockfile, packages = "braed"))
+  expect_null(args)
 
 })
 
@@ -612,6 +844,46 @@ test_that("update(exclude = ...) updates the installed packages of a package pro
 
 })
 
+test_that("update() with pak leaves packages from the cellar as they are (#2635)", {
+
+  skip_on_cran()
+  skip_if_not_installed("pak")
+  pak <- renv_namespace_load("pak")
+  project <- renv_tests_scope()
+
+  cellar <- renv_scope_tempfile("renv-cellar-")
+  ensure_directory(cellar)
+  renv_scope_envvars(RENV_PATHS_CELLAR = cellar)
+  file.copy(renv_tests_path("local/skeleton/skeleton_1.0.0.tar.gz"), cellar)
+
+  quietly(install(c("bread@0.1.0", "skeleton@1.0.0")))
+  renv_scope_options(renv.config.pak.enabled = TRUE)
+
+  args <- NULL
+  local_mocked_bindings(renv_pak_init = function(...) invisible(NULL))
+  local_mocked_bindings(
+    .package = "pak",
+    pkg_install = function(pkg, ...) {
+      args <<- pkg
+      invisible(NULL)
+    }
+  )
+
+  # pak has no remote to update such a package from
+  quietly(update())
+  expect_equal(unname(args), "bread")
+
+  # nor a package whose source isn't known
+  unlink(file.path(cellar, "skeleton_1.0.0.tar.gz"))
+  record <- renv_snapshot_description(package = "skeleton")
+  expect_equal(record$Source, "unknown")
+
+  args <- NULL
+  quietly(update())
+  expect_equal(unname(args), "bread")
+
+})
+
 test_that("update(check = TRUE) reports updates without installing them with pak (#2586)", {
 
   skip_on_cran()
@@ -743,6 +1015,29 @@ test_that("restore(clean = TRUE) removes unused packages with pak enabled", {
   quietly(restore(clean = TRUE))
   expect_false(renv_package_installed("bread"))
   expect_true(renv_package_installed("oatmeal"))
+
+})
+
+test_that("restore(library = <lib>, clean = TRUE) removes packages from that library with pak enabled", {
+
+  skip_on_cran()
+  skip_on_windows()
+  skip_if_not_installed("pak")
+  renv_tests_scope("egg")
+  init()
+
+  renv_scope_options(renv.config.auto.snapshot = FALSE)
+  install("phone")
+
+  other <- renv_scope_tempfile("renv-library-")
+  ensure_directory(other)
+  install(c("egg", "phone"), library = other)
+
+  renv_scope_options(renv.config.pak.enabled = TRUE)
+  quietly(restore(library = other, clean = TRUE))
+  expect_false(renv_package_installed("phone", lib.loc = other))
+  expect_true(renv_package_installed("egg", lib.loc = other))
+  expect_true(renv_package_installed("phone", lib.loc = renv_paths_library()))
 
 })
 
@@ -1980,9 +2275,9 @@ test_that("snapshot() doesn't ask for pak when pak is enabled but not installed 
 
 })
 
-test_that("status() expects pak in the lockfile once pak is installed (#2168)", {
+test_that("status() expects pak to be installed once the lockfile records it (#2168)", {
 
-  renv_tests_scope("bread")
+  project <- renv_tests_scope("bread")
   init()
   renv_scope_options(renv.config.pak.enabled = TRUE)
 
@@ -1990,15 +2285,153 @@ test_that("status() expects pak in the lockfile once pak is installed (#2168)", 
   # is still synchronized
   expect_true(quietly(status())$synchronized)
 
+  # as is one where pak was installed to restore a lockfile without pak;
+  # the next snapshot() records it
+  # https://github.com/rstudio/renv/issues/2625
   renv_tests_pak_stub()
-  expect_false(quietly(status())$synchronized)
+  expect_true(quietly(status())$synchronized)
 
   snapshot()
+  lockfile <- renv_lockfile_load(project)
+  expect_equal(renv_lockfile_records(lockfile)[["pak"]]$Version, "99.99.99")
   expect_true(quietly(status())$synchronized)
 
   # and a project whose lockfile records pak needs it to be installed
   unlink(file.path(renv_libpaths_active(), "pak"), recursive = TRUE)
   expect_false(quietly(status())$synchronized)
+
+})
+
+test_that("pak stays in the lockfile for a collaborator without pak enabled (#2625)", {
+
+  project <- renv_tests_scope("bread")
+  init()
+  renv_tests_pak_stub()
+
+  # one collaborator has pak enabled, and so records it
+  renv_scope_options(renv.config.pak.enabled = TRUE)
+  snapshot()
+  recorded <- renv_lockfile_load(project)
+  expect_equal(renv_lockfile_records(recorded)[["pak"]]$Version, "99.99.99")
+
+  # another doesn't, and has the recorded pak installed after restore()
+  renv_scope_options(renv.config.pak.enabled = FALSE)
+  expect_true(quietly(status())$synchronized)
+
+  snapshot()
+  expect_equal(renv_lockfile_load(project), recorded)
+
+  # without pak installed, the project is out of sync for them as well:
+  # pak is a package the project uses, to be installed with restore()
+  unlink(file.path(renv_libpaths_active(), "pak"), recursive = TRUE)
+  expect_snapshot(. <- status())
+  expect_false(quietly(status())$synchronized)
+
+  # a project can still opt out
+  renv_tests_pak_stub()
+  renv_scope_options(renv.settings = list(ignored.packages = "pak"))
+  expect_true(quietly(status())$synchronized)
+  lockfile <- snapshot(lockfile = NULL)
+  expect_null(renv_lockfile_records(lockfile)[["pak"]])
+
+})
+
+test_that("snapshot() keeps the pak recorded in the lockfile it updates (#2625)", {
+
+  renv_tests_scope("bread")
+  init()
+  renv_tests_pak_stub()
+
+  renv_scope_options(renv.config.pak.enabled = TRUE)
+  snapshot(lockfile = "other.lock")
+
+  # the project's own lockfile doesn't record pak; this one does
+  renv_scope_options(renv.config.pak.enabled = FALSE)
+  expect_true(quietly(status(lockfile = "other.lock"))$synchronized)
+
+  snapshot(lockfile = "other.lock")
+  lockfile <- renv_lockfile_read("other.lock")
+  expect_equal(renv_lockfile_records(lockfile)[["pak"]]$Version, "99.99.99")
+
+  lockfile <- snapshot(lockfile = NULL)
+  expect_null(renv_lockfile_records(lockfile)[["pak"]])
+
+})
+
+test_that("clean() keeps the pak recorded in the lockfile (#2625)", {
+
+  renv_tests_scope("bread")
+  init()
+  renv_tests_pak_stub()
+
+  renv_scope_options(renv.config.pak.enabled = TRUE)
+  snapshot()
+
+  renv_scope_options(renv.config.pak.enabled = FALSE)
+  clean(actions = "unused.packages", prompt = FALSE)
+  expect_true(renv_package_installed("pak"))
+  expect_true(quietly(status())$synchronized)
+
+  # a pak which the project ignores is no different from any other package
+  renv_scope_options(renv.settings = list(ignored.packages = "pak"))
+  clean(actions = "unused.packages", prompt = FALSE)
+  expect_false(renv_package_installed("pak"))
+
+})
+
+test_that("looking for a pak record doesn't report a lockfile that cannot be read (#2625)", {
+
+  project <- renv_tests_scope("bread")
+  init()
+
+  contents <- heredoc('
+    <<<<<<< HEAD
+    {}
+    =======
+    {}
+    >>>>>>> other
+  ')
+
+  writeLines(contents, con = "renv.lock")
+
+  # snapshot() reads the lockfile itself, and reports the problem then
+  renv_scope_options(renv.verbose = TRUE, renv.caution.verbose = TRUE)
+  expect_error(renv_lockfile_read("renv.lock"), "merge conflict markers")
+
+  output <- capture.output(recorded <- renv_pak_recorded("renv.lock", project))
+  expect_false(recorded)
+  expect_equal(output, character())
+
+})
+
+test_that("lockfile() keeps the pak recorded in the lockfile it writes (#2625)", {
+
+  renv_tests_scope("bread")
+  init()
+  renv_tests_pak_stub()
+
+  # the project's own lockfile doesn't record pak; 'other.lock' does
+  renv_scope_options(renv.config.pak.enabled = TRUE)
+  lockfile(to = "other.lock")
+
+  renv_scope_options(renv.config.pak.enabled = FALSE)
+  written <- lockfile(to = "other.lock")
+  expect_equal(renv_lockfile_records(written)[["pak"]]$Version, "99.99.99")
+
+  created <- lockfile()
+  expect_null(renv_lockfile_records(created)[["pak"]])
+
+  # and the other way around: a record in the project's lockfile says
+  # nothing about another lockfile
+  renv_scope_options(renv.config.pak.enabled = TRUE)
+  snapshot()
+
+  renv_scope_options(renv.config.pak.enabled = FALSE)
+  created <- lockfile()
+  expect_equal(renv_lockfile_records(created)[["pak"]]$Version, "99.99.99")
+
+  written <- lockfile(to = "new.lock")
+  expect_null(renv_lockfile_records(written)[["pak"]])
 
 })
 

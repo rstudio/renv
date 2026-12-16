@@ -1,5 +1,6 @@
 
 skip_if_no_github_auth <- function() {
+  skip_on_cran()
   token <- renv_bootstrap_github_token()
   skip_if(empty(token), "GITHUB_PAT is not set")
   skip_if_github_rate_limited()
@@ -32,7 +33,23 @@ github_rate_limits <- function() {
 
 }
 
+# a test of what an external service provides says nothing about renv while
+# that service cannot be reached
+skip_if_unavailable <- function(url) {
+
+  destfile <- renv_scope_tempfile("renv-available-")
+  status <- catch(download(url, destfile = destfile, quiet = TRUE))
+
+  if (inherits(status, "error"))
+    skip(paste(url, "is not available:", conditionMessage(status)))
+
+}
+
+# renv_bioconductor_supported() has BiocManager read the versions of R that
+# Bioconductor supports from bioconductor.org, so this comes after the check
+# for CRAN
 skip_if_no_bioconductor <- function() {
+  skip_on_cran()
   skip_if_not_installed("BiocManager")
   skip_if_not(
     renv_bioconductor_supported(),

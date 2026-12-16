@@ -1012,6 +1012,12 @@ test_that("invalid lockfiles don't prevent calls to snapshot", {
   suppressWarnings(snapshot())
   expect_true(TRUE)
 
+  # nor does a lockfile that is read, but without the fields expected
+  writeLines('{"R": "4.5.0", "Packages": {}}', con = "renv.lock")
+  suppressWarnings(snapshot())
+  lockfile <- renv_lockfile_load(project)
+  expect_false(is.null(lockfile$Packages$bread))
+
 })
 
 test_that("package records with erroneous CRAN RemoteRepos are handled", {

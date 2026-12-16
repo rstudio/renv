@@ -39,12 +39,27 @@
 #' not required, by `tidyr`.
 #'
 #' For a small number of common cases, renv infers these indirect dependencies
-#' from the combination of packages in use. For example, a project that uses
-#' `dplyr` together with a database backend (such as `DBI` and `RSQLite`) is
-#' assumed to also require `dbplyr`, which `dplyr` loads at runtime when working
-#' with databases. These rules are defined by the `renv.dependencies.implied`
-#' \R option; set it to an empty list (`options(renv.dependencies.implied =
-#' list())`) to disable this inference entirely.
+#' from the functions you call. For example, `dplyr` loads `dbplyr` when you
+#' call `tbl()` or `copy_to()` on a database connection, so renv treats a call
+#' to either function as a use of `dbplyr`. renv can't see a call that is made
+#' indirectly, as in `lapply(connections, dplyr::tbl)`; in that case, you'll
+#' need to declare `dbplyr` yourself.
+#'
+#' You can also tell renv that a combination of packages implies another,
+#' with the `renv.dependencies.implied` \R option. For example, to infer
+#' `dbplyr` whenever a project uses `dplyr` together with `DBI` or `odbc`:
+#'
+#' ```
+#' options(renv.dependencies.implied = list(
+#'   dbplyr = list(all = "dplyr", any = c("DBI", "odbc"))
+#' ))
+#' ```
+#'
+#' A package inferred from such a rule doesn't come from any one file, so it
+#' has `NA` in the `Source` column, and it's a development dependency when the
+#' rule is only met by counting development dependencies. If one of your files
+#' uses the package directly (for example, with `library(dbplyr)`), it's
+#' reported with that file as its `Source` instead, like any other dependency.
 #'
 #' If you find that renv's dependency discovery misses one or more packages
 #' that you actually use in your project, one escape hatch is to include a file
@@ -137,7 +152,12 @@
 #' only looked for relative to the file that imports it. A file that can't be
 #' found is reported as a problem; see **Errors** below.
 #'
-#' A file found this way is scanned even if it would otherwise be ignored.
+#' A file found this way is scanned even if a `.renvignore` file would
+#' otherwise exclude it. The exception is a file in one of the directories
+#' that renv never scans (`packrat`, `renv`, `revdep` and `vendor`), such as
+#' the `renv/activate.R` script that a project's `.Rprofile` reads: those
+#' files aren't your project's code, and the packages they use aren't
+#' dependencies of your project.
 #'
 #'
 #' # Errors
@@ -215,8 +235,8 @@
 #'   `source()` or import with `box::use()`? See **Following files** for more
 #'   details.
 #'
-#' @return An \R `data.frame` of discovered dependencies, mapping inferred
-#'   package names to the files in which they were discovered. Note that the
+#' @return An \R `data.frame` of discovered dependencies, mapping package
+#'   names to the files in which they were discovered. Note that the
 #'   `Package` field might name a package remote, rather than just a plain
 #'   package name.
 #'
@@ -482,6 +502,14 @@ renv_dependencies_find_dir <- function(path, root, depth) {
 
 }
 
+# the directories that are never scanned, wherever they are below the root.
+# they hold the files of renv and of other tools, like the autoloader that a
+# project's .Rprofile reads, and not the project's code: the packages those
+# files use aren't the project's dependencies
+renv_dependencies_ignored <- function() {
+  c("packrat", "renv", "revdep", "vendor")
+}
+
 # return the set of files / subdirectories within a directory that should be
 # crawled for dependencies
 renv_dependencies_find_dir_children <- function(path, root, depth) {
@@ -502,7 +530,7 @@ renv_dependencies_find_dir_children <- function(path, root, depth) {
 
   # remove hard-coded ignores
   # (only keep DESCRIPTION files at the top level)
-  ignored <- c("packrat", "renv", "revdep", "vendor", if (depth) c("DESCRIPTION", "NAMESPACE"))
+  ignored <- c(renv_dependencies_ignored(), if (depth) c("DESCRIPTION", "NAMESPACE"))
   children <- children[!basename(children) %in% ignored]
 
   # compute exclusions
@@ -611,8 +639,14 @@ renv_dependencies_reference_resolve <- function(reference) {
   )
 
   found <- candidates[utils::file_test("-f", candidates)]
-  if (length(found))
-    return(renv_path_normalize(found[[1L]]))
+  if (length(found)) {
+    found <- renv_path_normalize(found[[1L]])
+    # without a root, the directory of the file that reads this one stands in
+    # for it, so a read into a directory the scan skips isn't followed either;
+    # see https://github.com/rstudio/renv/issues/2665
+    base <- root %||% beside
+    return(if (!renv_dependencies_reference_ignored(found, base)) found)
+  }
 
   fmt <- if (reference$type == "box")
     "could not find the module '%s' imported with box::use()"
@@ -622,6 +656,32 @@ renv_dependencies_reference_resolve <- function(reference) {
   error <- simpleError(sprintf(fmt, target))
   renv_dependencies_error_push(reference$file, error)
   NULL
+
+}
+
+# a file in a directory that is never scanned isn't scanned because another
+# file reads it, either; see renv_dependencies_ignored()
+#
+# https://github.com/rstudio/renv/issues/2633
+# https://github.com/rstudio/renv/issues/2665
+#
+# the base is the project root, or else the directory of the file that reads
+# this one: a standalone script has no root, and its own directory is the
+# closest thing it has to one
+renv_dependencies_reference_ignored <- function(path, root) {
+
+  if (is.null(root))
+    return(FALSE)
+
+  # a directory above the base says nothing about the file: a project can
+  # live in a directory named 'renv'
+  root <- renv_path_normalize(root)
+  if (!renv_path_within(path, root))
+    return(FALSE)
+
+  relative <- renv_path_relative(path, root)
+  parts <- strsplit(dirname(relative), "/", fixed = TRUE)[[1L]]
+  any(parts %in% renv_dependencies_ignored())
 
 }
 
@@ -2464,30 +2524,39 @@ renv_dependencies_database <- function() {
   the$dependencies_database <- the$dependencies_database %||% {
     db <- getOption("renv.dependencies.database", default = list())
     db$ggplot2$geom_hex <- "hexbin"
+
+    # dplyr loads dbplyr when these are called on a database connection
+    db$dplyr$tbl <- "dbplyr"
+    db$dplyr$copy_to <- "dbplyr"
+
     db$testthat$JunitReporter <- "xml2"
     db
   }
 }
 
-# rules describing packages that are required only indirectly, and so cannot
-# be discovered by static analysis of user code. each entry maps an implied
-# package to the set of packages whose joint presence implies it: every
-# package in 'all' must be used, plus at least one of the packages in 'any'
-# (when 'any' is non-empty).
+# user-defined rules describing packages that are required only indirectly,
+# and so cannot be discovered by static analysis of user code. each entry maps
+# an implied package to the set of packages whose joint presence implies it:
+# every package in 'all' must be used, plus at least one of the packages in
+# 'any' (when 'any' is non-empty).
 #
-# for example, dplyr loads dbplyr at runtime when used together with a
-# database backend, but neither dplyr nor the user's code ever references
-# dbplyr explicitly.
+# there are no rules by default: a combination of packages says little about
+# how they are used together. renv used to infer dbplyr from dplyr and a
+# database backend this way, and reported it for projects that never used it.
+#
+# https://github.com/rstudio/renv/issues/2677
 renv_dependencies_implied <- function() {
-  getOption("renv.dependencies.implied", default = list(
-    dbplyr = list(
-      all = "dplyr",
-      any = c(
-        "DBI", "RSQLite", "RPostgres", "RPostgreSQL", "RMariaDB",
-        "RMySQL", "odbc", "bigrquery", "duckdb", "RJDBC"
-      )
-    )
-  ))
+  getOption("renv.dependencies.implied", default = list())
+}
+
+renv_dependencies_implied_matches <- function(rule, packages) {
+
+  # require every 'all' package, plus at least one 'any' package
+  if (!all(rule$all %in% packages))
+    return(FALSE)
+
+  empty(rule$any) || any(rule$any %in% packages)
+
 }
 
 # given the set of dependencies discovered via static analysis, augment it
@@ -2500,31 +2569,34 @@ renv_dependencies_infer_implied <- function(deps) {
 
   rules <- renv_dependencies_implied()
   packages <- unique(deps$Package)
+  runtime <- unique(deps$Package[!deps$Dev])
 
-  implied <- character()
-  for (package in names(rules)) {
+  implied <- logical()
+  for (package in unique(names(rules))) {
+
+    # skip packages we've already discovered
+    if (package %in% packages)
+      next
 
     rule <- rules[[package]]
-
-    # skip packages we've already discovered (or just inferred)
-    if (package %in% c(packages, implied))
+    if (!renv_dependencies_implied_matches(rule, packages))
       next
 
-    # require every 'all' package, plus at least one 'any' package
-    if (!all(rule$all %in% packages))
-      next
-
-    if (length(rule$any) && !any(rule$any %in% packages))
-      next
-
-    implied[[length(implied) + 1L]] <- package
+    # a rule that is only met by counting development dependencies
+    # implies a development dependency
+    implied[[package]] <- !renv_dependencies_implied_matches(rule, runtime)
 
   }
 
   if (empty(implied))
     return(deps)
 
-  extra <- renv_dependencies_list(source = NA_character_, packages = implied)
+  extra <- renv_dependencies_list(
+    source   = NA_character_,
+    packages = names(implied),
+    dev      = unname(implied)
+  )
+
   bind(list(deps, extra))
 
 }
@@ -2725,6 +2797,12 @@ renv_dependencies_eval_unqualify <- function(expr, syms) {
 # used when the compiled extensions are unavailable; as with those, if the
 # callback returns a call, that call is recursed into in place of the original
 renv_dependencies_recurse <- function(object, callback) {
+  renv_dependencies_recurse_impl(object, callback)
+}
+
+# kept apart from renv_dependencies_recurse(), which the compiled extensions
+# replace when loaded, so that tests can reach this on every platform
+renv_dependencies_recurse_impl <- function(object, callback) {
 
   if (is.call(object)) {
     result <- callback(object)
@@ -2732,11 +2810,18 @@ renv_dependencies_recurse <- function(object, callback) {
       object <- result
   }
 
+  if (!is.recursive(object))
+    return(invisible(NULL))
+
+  # `[[` on a call walks its arguments from the first, so indexing the call
+  # itself takes time quadratic in the number of arguments. 'for (child in
+  # object)' is not an option either: it fails on an empty argument ('x[1, ]')
+  children <- as.list(object)
+
   # pairlists hold function formals, whose defaults can use packages
-  if (is.recursive(object))
-    for (i in seq_along(object))
-      if (is.call(object[[i]]) || is.pairlist(object[[i]]))
-        renv_dependencies_recurse(object[[i]], callback)
+  for (i in seq_along(children))
+    if (is.call(children[[i]]) || is.pairlist(children[[i]]))
+      renv_dependencies_recurse_impl(children[[i]], callback)
 
 }
 

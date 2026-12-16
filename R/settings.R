@@ -458,7 +458,7 @@ renv_settings_impl <- function(name, default, scalar, validate, coerce, update) 
 #' system the package does not support. An update that requires a newer
 #' version of a held-back package than the one installed is held back as
 #' well. Packages that are held back are reported by [update()], and can
-#' still be updated with [install()].
+#' still be updated by naming them in a call to [install()].
 #'
 #' This setting only applies to packages updated from package repositories,
 #' and not to packages that an update needs but that are not yet installed.

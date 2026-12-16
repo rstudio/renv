@@ -155,7 +155,7 @@ renv_graph_init <- function(remotes,
       # a strict record is upgraded within the repository it names. the latest
       # version there may be older than the one recorded, and is then only
       # worth taking if it satisfies the requirements
-      latest <- catch(renv_restore_strict_latest(package, desc))
+      latest <- catch(renv_restore_strict_latest(package, desc, reqs))
       if (inherits(latest, "error"))
         next
 
@@ -293,8 +293,7 @@ renv_graph_resolve <- function(remote,
   assign(package, NULL, envir = envir)
 
   # fetch DESCRIPTION-level metadata for this record;
-  # renv_graph_description_repository includes cellar via
-  # renv_available_packages_latest(cellar = TRUE)
+  # renv_graph_description_repository asks the cellar as well
   desc <- catch(renv_graph_description(record, cache = TRUE))
   if (inherits(desc, "error")) {
     desc <- structure(list(),
@@ -403,6 +402,7 @@ renv_graph_description_repository <- function(record, cache = FALSE) {
   # a strict record is only looked for in the repository it names, here and
   # in the repository lookups below
   repos <- renv_restore_strict_repository(record)
+  prefer <- if (is.null(repos)) record[["Repository"]]
 
   entry <- catch(
     renv_available_packages_entry(
@@ -410,27 +410,29 @@ renv_graph_description_repository <- function(record, cache = FALSE) {
       type    = type,
       filter  = version,
       repos   = repos,
-      prefer  = if (is.null(repos)) record[["Repository"]]
+      prefer  = prefer
     )
   )
 
   if (!inherits(entry, "error")) {
 
     if (is.null(version))
-      entry <- renv_graph_description_repository_latest(entry, repos)
+      entry <- renv_graph_description_repository_latest(entry, repos, prefer)
 
     return(as.list(entry))
 
   }
 
-  # ask the cellar for the requested version. the lookup of the latest
-  # version, below, only knows the newest source archive in the cellar.
+  # no repository lists the package, or the version of it that is requested,
+  # so ask the cellar: for that version, or for the newest version it has
+  # when none is requested. the lookup of the latest version, below, asks the
+  # cellar for a package of 'type' only, and so can miss a binary there.
   # a record pinned to a commit is matched by that commit and not by its
   # version, as in renv_retrieve_cellar_find()
   # https://github.com/rstudio/renv/issues/2513
   pinned <- record$RemoteSha %||% version
   cellar <- renv_graph_description_cellar_find(package, pinned)
-  if (!is.null(cellar) && !is.null(version))
+  if (!is.null(cellar))
     return(as.list(renv_graph_description_cellar(cellar)))
 
   # try cellar and archive fallback via renv_available_packages_latest;
@@ -451,21 +453,6 @@ renv_graph_description_repository <- function(record, cache = FALSE) {
       p3m     = is.null(repos)
     )
   )
-
-  # with no version requested, the cellar's newest version is used unless a
-  # repository has one at least as new. that version may be a binary, which
-  # the lookup above did not see
-  if (!is.null(cellar)) {
-
-    preferred <-
-      inherits(latest, "error") ||
-      identical(renv_record_source(latest, normalize = TRUE), "cellar") ||
-      renv_version_gt(cellar$Version, latest$Version)
-
-    if (preferred)
-      return(as.list(renv_graph_description_cellar(cellar)))
-
-  }
 
   if (!inherits(latest, "error")) {
     if (is.null(version) || identical(latest$Version, version)) {
@@ -513,15 +500,23 @@ renv_graph_description_repository <- function(record, cache = FALSE) {
 
 }
 
-# 'entry' describes the latest version of a package, for a request without a
-# version. renv_graph_url_repository() chooses what is downloaded for such a
-# request, and can choose a binary older than the source described here: when
-# only binaries are wanted, or when the source cannot be built. the version
-# described is still the one downloaded when there is a binary of it. when
-# there is none, the binary that will be downloaded is described instead; it
-# need not depend on the same packages
-# https://github.com/rstudio/renv/issues/2608
-renv_graph_description_repository_latest <- function(entry, repos) {
+# 'entry' describes a package for a request without a version, and is the
+# newest version in the first repository that has the package. what such a
+# request installs is the package renv_available_packages_latest_repos()
+# selects: update() compares against it, and renv_graph_url_repository()
+# downloads it. that package is described instead when its version differs:
+#
+# - another repository has a newer version
+#   https://github.com/rstudio/renv/issues/2614
+#
+# - a binary older than the newest source is selected, as only binaries are
+#   wanted or the source cannot be built. it need not depend on the same
+#   packages as the source
+#   https://github.com/rstudio/renv/issues/2608
+#
+# 'prefer' is the repository named in the request, if any ("REPO::package").
+# the version it has is kept while it can be downloaded as the type selected
+renv_graph_description_repository_latest <- function(entry, repos, prefer) {
 
   package <- entry$Package
 
@@ -541,17 +536,21 @@ renv_graph_description_repository_latest <- function(entry, repos) {
 
   type <- attr(latest, "type", exact = TRUE)
 
-  described <- catch(
-    renv_available_packages_entry(
-      package = package,
-      type    = type,
-      repos   = repos,
-      filter  = entry$Version
-    )
-  )
+  if (!is.null(prefer)) {
 
-  if (!inherits(described, "error"))
-    return(entry)
+    described <- catch(
+      renv_available_packages_entry(
+        package = package,
+        type    = type,
+        repos   = repos,
+        filter  = entry$Version
+      )
+    )
+
+    if (!inherits(described, "error"))
+      return(entry)
+
+  }
 
   selected <- catch(
     renv_available_packages_entry(
@@ -562,6 +561,8 @@ renv_graph_description_repository_latest <- function(entry, repos) {
     )
   )
 
+  # the package selected can be one that only the cellar has, which no
+  # repository lists. 'entry' is kept then, and is what gets installed
   if (inherits(selected, "error"))
     return(entry)
 
@@ -680,13 +681,19 @@ renv_graph_description_repository_version <- function(record,
 
 # the entry for a package in the cellar: the requested version, or the newest
 # one when no version is requested. a binary is preferred to a source archive
-# of the same version, as in renv_retrieve_cellar_find()
-renv_graph_description_cellar_find <- function(package, version = NULL) {
-
-  # use the binary cellar listing for an explicit binary request
+# of the same version, as in renv_retrieve_cellar_find(). 'type' is the type
+# of package wanted, when it is other than the type being installed
+renv_graph_description_cellar_find <- function(package,
+                                               version = NULL,
+                                               type = NULL)
+{
+  # use one cellar listing for an explicit binary or source request
+  type <- type %||% the$install_pkg_type %||% ""
   types <- renv_package_pkgtypes()
-  if (grepl("\\bbinary\\b", the$install_pkg_type %||% ""))
+  if (grepl("\\bbinary\\b", type))
     types <- "binary"
+  else if (identical(type, "source"))
+    types <- "source"
 
   found <- list()
 
@@ -1659,6 +1666,18 @@ renv_graph_url_repository <- function(desc) {
   if (inherits(record, "error"))
     return(NULL)
 
+  # the repositories may only have this version as source, and the cellar a
+  # binary of it. the binary is used, so that the version need not be built.
+  # a record pinned to a commit is matched by that commit and not by its
+  # version, as in renv_retrieve_cellar_find()
+  source <- identical(attr(record, "type", exact = TRUE), "source")
+  binaries <- "binary" %in% renv_graph_url_repository_types()
+  if (source && binaries && identical(record$Version, version)) {
+    key <- desc[["RemoteSha"]] %||% version
+    cellar <- renv_graph_description_cellar_find(package, key, type = "binary")
+    record <- cellar %||% record
+  }
+
   # if the latest version matches, use it directly
   if (is.null(version) || identical(record$Version, version))
     return(renv_graph_url_repository_record(desc, record))
@@ -2190,7 +2209,6 @@ renv_graph_install <- function(descriptions) {
       destinations[[pkg]] <- NULL
 
       status <- catch({
-        renv_scope_options(renv.download.headers = NULL)
         renv_scope_options(renv.verbose = FALSE)
         renv_retrieve_impl_one(pkg)
       })
