@@ -95,15 +95,27 @@ test_that("restore() rejects incompatible lockfile versions before installing ca
   )
   expect_equal(renv_package_version("phone"), "1.0.0")
 
+  # cleanup also sees packages installed by pak initialization
+  local({
+    local_mocked_bindings(renv_pak_init = function(...) {
+      path <- file.path(library, "pak")
+      ensure_directory(path)
+      writeLines(c("Package: pak", "Version: 99.99.99", "Repository: CRAN"),
+                 file.path(path, "DESCRIPTION"))
+    })
+    for (i in 1:2) {
+      quietly(restore(clean = TRUE, prompt = FALSE))
+      expect_setequal(list.files(library), c("kevin", "phone"))
+    }
+  })
+
   # a dependency about to be removed cannot satisfy a cached package
   missing <- valid
   missing$Packages$phone <- NULL
   local({
     local_mocked_bindings(renv_restore_remove = function(...) TRUE)
-    expect_error(
-      quietly(restore(lockfile = missing, clean = TRUE, prompt = FALSE)),
-      "could not remove .*phone"
-    )
+    # cleanup could not remove phone, so the installed version is usable
+    expect_no_error(quietly(restore(lockfile = missing, clean = TRUE, prompt = FALSE)))
     expect_equal(renv_package_version("phone"), "1.0.0")
   })
   expect_error(

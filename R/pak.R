@@ -661,14 +661,21 @@ renv_pak_restore <- function(lockfile,
     packages = packages,
     rebuild  = rebuild
   )
-  state <- renv_restore_state()
-  state$cleanup <- cleanup
-  state$lockfile <- lockfile
+
+  # preflight before initializing pak, which can itself install a package
+  plan <- renv_pak_restore_plan(records, packages, project)
+  renv_pak_restore_check(records, plan)
+  renv_pak_init(lockfile = lockfile, project = project)
+  pak <- renv_namespace_load("pak")
+
+  # cleanup may change which dependencies are available. look up what
+  # is actually installed, including any packages that couldn't be removed
+  if (!is.null(cleanup) && length(cleanup()))
+    plan <- renv_pak_restore_plan(records, packages, project)
 
   # install what we can from the cache, and leave the rest to pak
   # https://github.com/rstudio/renv/issues/1846
-  restored <- renv_pak_restore_cache(records, packages, prompt, project)
-  pak <- renv_namespace_load("pak")
+  restored <- renv_pak_restore_cache(records, plan, prompt, project)
   requests <- records[restored$pak]
   records <- records[c(restored$cached, restored$pak)]
 
@@ -754,13 +761,10 @@ renv_pak_augment <- function(result, records) {
 
 }
 
-# install those of 'packages' which are available in the cache, using the
-# lockfile's 'records'. returns the names of the packages installed from the
-# cache ('cached'), and of those left for pak to install ('pak')
-renv_pak_restore_cache <- function(records, packages, prompt, project) {
+# decide which packages to restore from the cache without changing the library
+renv_pak_restore_plan <- function(records, packages, project) {
 
   library <- renv_libpaths_active()
-  cleanup <- renv_restore_state("cleanup")
 
   caches <- list()
   descriptions <- list()
@@ -794,8 +798,7 @@ renv_pak_restore_cache <- function(records, packages, prompt, project) {
     usable <- map_lgl(
       deps,
       renv_pak_dependency_usable,
-      requirements = requirements,
-      removing = cleanup$packages
+      requirements = requirements
     )
 
     needed <- deps[!usable]
@@ -825,10 +828,20 @@ renv_pak_restore_cache <- function(records, packages, prompt, project) {
 
   }
 
-  # check the full plan before changing the library. a dependency may have
-  # been explicitly requested or added to the queue by another cached package.
-  requirements <- renv_graph_requirements(descriptions)
-  restoring <- c(names(caches), remaining)
+  list(
+    caches = caches,
+    pending = pending,
+    remaining = remaining,
+    requirements = renv_graph_requirements(descriptions)
+  )
+
+}
+
+# a dependency may have been requested or added by another cached package
+renv_pak_restore_check <- function(records, plan) {
+
+  requirements <- plan$requirements
+  restoring <- c(names(plan$caches), plan$remaining)
   for (package in intersect(restoring, names(requirements))) {
     reqs <- requirements[[package]]
     version <- records[[package]]$Version
@@ -844,16 +857,15 @@ renv_pak_restore_cache <- function(records, packages, prompt, project) {
     stopf(fmt, reqs$RequiredBy[[i]], package, reqs$Require[[i]], reqs$Version[[i]], version)
   }
 
-  # initializing pak may itself replace a package in the target library
-  renv_pak_init(lockfile = renv_restore_state("lockfile"), project = project)
+}
 
-  for (package in cleanup$packages) {
-    renv_restore_remove(library, package, cleanup$current)
-    path <- file.path(library, package)
-    if (renv_file_exists(path))
-      stopf("could not remove %s during pak restore", renv_path_pretty(path))
-  }
+# install the planned cache entries and leave the remaining packages to pak
+renv_pak_restore_cache <- function(records, plan, prompt, project) {
 
+  library <- renv_libpaths_active()
+  caches <- plan$caches
+  pending <- plan$pending
+  remaining <- plan$remaining
   restored <- list(cached = names(caches), pak = remaining)
   if (empty(pending))
     return(restored)
@@ -902,14 +914,9 @@ renv_pak_installed <- function(result) {
 
 # is 'package' installed, at a version satisfying the 'requirements' (from
 # renv_graph_requirements()) of the package which depends on it?
-renv_pak_dependency_usable <- function(package, requirements, removing = NULL) {
+renv_pak_dependency_usable <- function(package, requirements) {
 
-  # a package slated for removal may still be available in a later library
-  libpaths <- renv_libpaths_all()
-  if (package %in% removing)
-    libpaths <- libpaths[-1L]
-
-  path <- renv_package_find(package, lib.loc = libpaths)
+  path <- renv_package_find(package, lib.loc = renv_libpaths_all())
   if (!nzchar(path))
     return(FALSE)
 
@@ -959,13 +966,13 @@ renv_pak_cache_synchronize <- function(result, records = NULL, project = NULL) {
 
 }
 
-renv_pak_restore_clean_plan <- function(lockfile,
-                                        libpaths,
-                                        library,
-                                        project,
-                                        packages,
-                                        exclude,
-                                        prompt)
+renv_pak_restore_clean <- function(lockfile,
+                                   libpaths,
+                                   library,
+                                   project,
+                                   packages,
+                                   exclude,
+                                   prompt)
 {
   current <- snapshot(
     project  = project,
@@ -1006,5 +1013,9 @@ renv_pak_restore_clean_plan <- function(lockfile,
     cancel_if(prompt && !proceed())
   }
 
-  list(packages = names(removes), current = current)
+  enumerate(removes, function(package, action) {
+    renv_restore_remove(library, package, current)
+  })
+
+  invisible(removes)
 }
