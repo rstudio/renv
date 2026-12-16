@@ -679,6 +679,7 @@ renv_pak_restore <- function(lockfile,
 
   # let pak see the staged packages, and install into the same library
   staging <- restored$staging
+  result <- NULL
   if (length(remotes)) {
     renv_pak_scope_library(renv_libpaths_active())
     result <- local({
@@ -688,15 +689,10 @@ renv_pak_restore <- function(lockfile,
     })
   }
 
-  # publish only after every cache install and pak itself succeeded
+  # pak can leave auxiliary directories (e.g. _cache) in the staging library
   if (!is.null(staging)) {
-    library <- renv_libpaths_active()
-    # pak can also leave a _cache directory in its installation library
-    sources <- list.files(staging, full.names = TRUE)
-    sources <- sources[file.exists(file.path(sources, "DESCRIPTION"))]
-    targets <- file.path(library, basename(sources))
-    names(targets) <- sources
-    enumerate(targets, renv_file_move, overwrite = TRUE)
+    packages <- union(restored$pending, renv_pak_installed(result))
+    renv_pak_restore_publish(packages, staging, renv_libpaths_active())
   }
 
   if (length(remotes)) {
@@ -706,6 +702,47 @@ renv_pak_restore <- function(lockfile,
 
   # return installed records
   records
+
+}
+
+# Move the staged packages into the library. Keep the original packages
+# until the last move succeeds, so a failed move can be rolled back.
+renv_pak_restore_publish <- function(packages, staging, library) {
+
+  sources <- file.path(staging, packages)
+  available <- file.exists(file.path(sources, "DESCRIPTION"))
+  if (!all(available))
+    stopf("missing staged package '%s' during pak restore", packages[!available][[1L]])
+
+  scope <- environment()
+  committed <- FALSE
+  publish <- function(source) {
+    target <- file.path(library, basename(source))
+    backup <- renv_file_backup(target)
+    moved <- FALSE
+    defer({
+      # leave an intervening installation and the original backup in place
+      if (!committed && moved && renv_file_exists(target)) {
+        if (identical(installed, tools::md5sum(description)))
+          renv_file_move(target, source)
+      }
+      if (committed || !renv_file_exists(target))
+        backup()
+      else
+        warningf("could not restore %s after failed move", renv_path_pretty(target))
+    }, scope = scope)
+
+    renv_file_move(source, target)
+    description <- file.path(target, "DESCRIPTION")
+    installed <- tools::md5sum(description)
+    moved <- TRUE
+  }
+
+  suspendInterrupts({
+    for (source in sources)
+      publish(source)
+    committed <- TRUE
+  })
 
 }
 
@@ -847,11 +884,15 @@ renv_pak_restore_cache <- function(records, packages, prompt, project) {
   # keep provisional installations private, so a failed restore never has
   # to remove a package another session may have replaced in the meantime
   if (config$install.transactional()) {
-    staging <- tempfile(".renv-stage-", tmpdir = library)
-    defer(unlink(staging, recursive = TRUE, expand = FALSE), scope = parent.frame())
-    ensure_directory(staging)
+    staging <- renv_install_staged_library_path()
+    # unlink() on older R expands wildcards in the library path
+    defer(local({
+      renv_scope_wd(dirname(staging))
+      unlink(basename(staging), recursive = TRUE)
+    }), scope = parent.frame())
     renv_scope_libpaths(c(staging, renv_libpaths_all()))
     restored$staging <- staging
+    restored$pending <- pending
   }
 
   for (package in pending)

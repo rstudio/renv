@@ -3,6 +3,8 @@ test_that("transactional restore rolls back cache changes on pak errors (#2659)"
   skip_if_not_installed("pak")
   renv_namespace_load("pak")
   project <- renv_tests_scope()
+  staging <- renv_scope_tempfile("renv-custom-staging-")
+  renv_scope_envvars(RENV_PATHS_LIBRARY_STAGING = staging)
   renv_scope_options(
     renv.config.pak.enabled = TRUE,
     renv.config.cache.symlinks = FALSE
@@ -61,6 +63,7 @@ test_that("transactional restore rolls back cache changes on pak errors (#2659)"
         stop("Aborted.", call. = FALSE)
       if (fail)
         stop("mock pak failure", call. = FALSE)
+      expect_true(renv_path_same(dirname(renv_libpaths_active()), staging))
       ensure_directory(file.path(renv_libpaths_active(), "_cache"))
       data.frame(package = character(), type = character())
     }
@@ -123,6 +126,25 @@ test_that("transactional restore rolls back cache changes on pak errors (#2659)"
   expect_equal(version(library, "biscuit"), "0.5.0")
   expect_setequal(packages(library), c("bread", "biscuit"))
 
+  # A failed second publication must also restore the first package.
+  local({
+    move <- renv_file_move
+    local_mocked_bindings(renv_file_move = function(source, target, ...) {
+      if (dirname(dirname(source)) == staging && basename(target) == "biscuit")
+        stop("mock publication failure")
+      move(source, target, ...)
+    })
+    expect_error(
+      quietly(restore(lockfile = lockfile, library = library,
+                      transactional = TRUE, packages = names(cached), prompt = FALSE)),
+      "mock publication failure"
+    )
+  })
+  expect_equal(version(library), "1.0.0")
+  expect_equal(version(library, "biscuit"), "0.5.0")
+  expect_setequal(packages(library), c("bread", "biscuit"))
+  expect_length(packages(staging), 0L)
+
   # A concurrent installation must survive even if the cache copy fails.
   library <- create_library()
   local({
@@ -173,6 +195,29 @@ test_that("transactional restore rolls back cache changes on pak errors (#2659)"
     }
   })
 
+  # A staged link can lose its target while pak runs.
+  if (renv_platform_unix()) local({
+    renv_scope_options(renv.config.cache.symlinks = TRUE, renv.cache.linkable = TRUE)
+    library <- create_library()
+    removed <- file.path(cache, "away")
+    local_mocked_bindings(
+      .package = "pak",
+      pkg_install = function(pkg, ask) {
+        expect_true(file.rename(cached$biscuit, removed))
+        data.frame(package = character(), type = character())
+      }
+    )
+    expect_error(
+      quietly(restore(lockfile = lockfile, library = library,
+                      transactional = TRUE, prompt = FALSE)),
+      "missing staged package 'biscuit'"
+    )
+    expect_true(file.rename(removed, cached$biscuit))
+    expect_setequal(packages(library), "bread")
+    expect_equal(version(library), "1.0.0")
+    expect_length(packages(staging), 0L)
+  })
+
   if (renv_platform_unix()) local({
     root <- renv_scope_tempfile("renv-transactional-")
     library <- file.path(root, "lib?")
@@ -195,8 +240,16 @@ test_that("transactional restore rolls back cache changes on pak errors (#2659)"
     expect_equal(version(sibling), "3.0.0")
   })
 
+  # Simulate a filesystem where the directory metadata alone cannot
+  # distinguish a staged package from an existing installation.
   fail <- FALSE
   library <- create_library()
+  same <- renv_file_same
+  local_mocked_bindings(renv_file_same = function(source, target) {
+    if (dirname(dirname(source)) == staging && dirname(target) == library && dir.exists(target))
+      return(TRUE)
+    same(source, target)
+  })
   expect_no_error(
     quietly(restore(lockfile = lockfile, library = library,
                     transactional = TRUE, prompt = FALSE))
