@@ -3,7 +3,7 @@
     Code
       status <- renv_install_preflight_binaries_impl(records, rtools = TRUE)
     Output
-      The following 2 packages will be compiled from source, as no binaries are available:
+      The following 2 packages will be compiled from source:
       - ragg [1.3.0]
       - stringi [1.8.4]
       
@@ -14,7 +14,7 @@
       status <- renv_install_preflight_binaries_impl(records, rtools = FALSE,
         version = "4.5.1")
     Output
-      The following 2 packages will need to be compiled from source, as no binaries are available:
+      The following 2 packages will need to be compiled from source:
       - ragg [1.3.0]
       - stringi [1.8.4]
       

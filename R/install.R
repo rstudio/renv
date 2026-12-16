@@ -964,9 +964,9 @@ renv_install_preflight <- function(project, libpaths, records) {
 
 }
 
-# report the packages which will be compiled from source because no binary
-# is available for the requested version. on Windows without Rtools, such
-# installs are going to fail, so this doubles as a toolchain check there.
+# report the packages which will be compiled from source. on Windows
+# without Rtools, such installs are going to fail, so this doubles as
+# a toolchain check there.
 #
 # 'records' should be the packages actually being installed (after dependency
 # resolution), and the restore state should be scoped so that the same cache
@@ -1004,7 +1004,7 @@ renv_install_preflight_binaries_impl <- function(records,
 
   # with a toolchain, only packages known to need compiling are worth noting
   if (rtools) {
-    fmt <- "The following %s will be compiled from source, as no binaries are available:"
+    fmt <- "The following %s will be compiled from source:"
     bulletin(sprintf(fmt, nplural("package", length(compiled))), compiled)
     return(TRUE)
   }
@@ -1016,7 +1016,7 @@ renv_install_preflight_binaries_impl <- function(records,
   if (empty(compiled) && empty(unknown))
     return(TRUE)
 
-  fmt <- "The following %s will need to be compiled from source, as no binaries are available:"
+  fmt <- "The following %s will need to be compiled from source:"
   bulletin(sprintf(fmt, nplural("package", length(compiled))), compiled)
 
   fmt <- "The following %s will be built from source, and may need to be compiled:"
@@ -1067,7 +1067,15 @@ renv_install_preflight_binaries_type <- function(record, project = NULL) {
   # update() may have selected a source even when a binary is available.
   # A different build in a repository cannot tell us whether it compiles.
   if (source == "cellar" && renv_graph_cellar_selected(record)) {
-    if (identical(attr(record, "type", exact = TRUE), "binary"))
+    # A source-only platform can list source tarballs as binaries.
+    type <- attr(record, "type", exact = TRUE)
+    ext <- fileext(record$File %||% "")
+    shared <- intersect(renv_package_extensions("source"), renv_package_extensions("binary"))
+    if (ext %in% shared) {
+      root <- renv_url_local_path(attr(record, "url", exact = TRUE))
+      type <- catch(renv_package_type(file.path(root, record$File), quiet = TRUE))
+    }
+    if (identical(type, "binary"))
       return("none")
     if (is.null(record[["NeedsCompilation"]]))
       return("unknown")

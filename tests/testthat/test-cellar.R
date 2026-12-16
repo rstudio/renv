@@ -443,7 +443,8 @@ test_that("update() reads dependencies from the selected cellar archive", {
         c(
           "Package: cellarmetadata",
           paste("Version:", version),
-          if (version == "2.0.0") "Imports: cellarimport"
+          if (version == "2.0.0") "Imports: cellarimport",
+          if (version == "2.0.0") "RemoteSubdir: upstream/pkg"
         ),
         file.path("cellarmetadata", "DESCRIPTION")
       )
@@ -722,6 +723,12 @@ test_that("binary requests can use cellar sources on source-only platforms", {
 
   file.copy(renv_tests_path("local/skeleton/skeleton_1.0.0.tar.gz"), cellar)
   file.copy(renv_tests_path("local/skeleton/skeleton_1.0.1.tar.gz"), cellar)
+
+  # A request for a binary still picked a source archive here.
+  selected <- renv_graph_description_cellar_find("skeleton", type = "binary")
+  selected$Cacheable <- FALSE
+  selected$NeedsCompilation <- "yes"
+  expect_identical(renv_install_preflight_binaries_type(selected), "compiled")
 
   install("skeleton", type = "binary")
   expect_equal(renv_package_version("skeleton"), "1.0.1")
