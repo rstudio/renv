@@ -2242,7 +2242,7 @@ renv_graph_install <- function(descriptions) {
       status <- catch({
         renv_scope_options(renv.verbose = FALSE)
 
-        # Retry the same cellar archive, not a sibling binary or source.
+        # Retry the same cellar archive even if another type is available.
         # As for parallel retrieval, work on a copy of the original.
         info <- urlinfo[[pkg]]
         if (identical(info$type, "cellar")) {

@@ -518,7 +518,7 @@ test_that("a failed parallel transfer retries the selected cellar source", {
 
   install("cellarmetadata@1.0.0")
   local_mocked_bindings(
-    renv_download_parallel = function(urls, ...) named(rep(FALSE, length(urls)), names(urls))
+    renv_download_parallel = function(urls, ...) named(rep(NA_character_, length(urls)), names(urls))
   )
   update("cellarmetadata", type = "source", rebuild = TRUE)
   expect_identical(renv_description_read(package = "cellarmetadata")$Imports, "cellarimport")
