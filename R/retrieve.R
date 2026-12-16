@@ -538,19 +538,22 @@ renv_retrieve_download <- function(url, path, ..., expected = NULL) {
 
   # a fallback must supply the package the graph describes. check before
   # replacing any existing download with the retrieved file
-  if (!is.null(expected$Version)) {
-    desc <- renv_description_read(file, subdir = expected$RemoteSubdir)
-    if (!identical(desc$Package, expected$Package) || !identical(desc$Version, expected$Version)) {
-      fmt <- "expected %s %s, but retrieved %s %s"
-      stopf(fmt, expected$Package, expected$Version, desc$Package, desc$Version)
-    }
-  }
+  if (!is.null(expected$Version))
+    renv_retrieve_validate(file, expected)
 
   if (file %in% candidates)
     return(file)
 
   renv_retrieve_path_publish(file, path)
 
+}
+
+renv_retrieve_validate <- function(file, expected) {
+  desc <- renv_description_read(file, subdir = expected$RemoteSubdir)
+  if (!identical(desc$Package, expected$Package) || !identical(desc$Version, expected$Version)) {
+    fmt <- "expected %s %s, but retrieved %s %s"
+    stopf(fmt, expected$Package, expected$Version, desc$Package, desc$Version)
+  }
 }
 
 renv_retrieve_bioconductor <- function(record) {

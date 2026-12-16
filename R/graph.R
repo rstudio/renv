@@ -993,7 +993,7 @@ renv_graph_description_gitlab <- function(record) {
   user   <- record$RemoteUsername
   repo   <- record$RemoteRepo
   subdir <- record$RemoteSubdir
-  ref    <- record$RemoteRef
+  ref    <- record$RemoteSha %||% record$RemoteRef
 
   parts <- c(if (nzchar(subdir %||% "")) subdir, "DESCRIPTION")
   descpath <- URLencode(paste(parts, collapse = "/"), reserved = TRUE)
@@ -1736,6 +1736,7 @@ renv_graph_url_repository <- function(desc) {
       destfile = destfile,
       type     = "repository",
       pkgtype  = "source",
+      archived = version,
       repourl  = repourl,
       reponame = reponame
     ))
@@ -1838,6 +1839,7 @@ renv_graph_url_repository_record <- function(desc, record) {
     destfile = destfile,
     type     = "repository",
     pkgtype  = type,
+    archived = if (renv_record_archived(record)) record$Version,
     repourl  = repo,
     reponame = reponame
   )
@@ -2172,6 +2174,22 @@ renv_graph_install <- function(descriptions) {
       # clear up and determine what packages need 'fallback' downloads
       if (showprogress)
         progress$clear()
+
+      # the first repository may serve a different version from the one
+      # found during resolution. check archived candidates before they
+      # replace the archive we read to resolve dependencies
+      for (pkg in names(downloadable)) {
+        version <- downloadable[[pkg]]$archived
+        if (is.null(version))
+          next
+        descriptions[[pkg]]$Version <- version
+        if (!is.na(archive_types[[pkg]])) {
+          status <- catch(renv_retrieve_validate(destfiles[[pkg]], descriptions[[pkg]]))
+          if (inherits(status, "error"))
+            archive_types[[pkg]] <- NA_character_
+        }
+      }
+
       rejected <- names(archive_types)[is.na(archive_types)]
       fallbacks <- c(fallbacks, rejected)
 
@@ -2194,10 +2212,11 @@ renv_graph_install <- function(descriptions) {
     # guard and retrieved records only within this pass, so an earlier
     # attempt cannot suppress a new retrieval or supply its install record
     if (length(fallbacks)) {
-      # check replacements for failed transfers and archives selected at
-      # resolution. other sequential-only sources handle their own retrieval
+      # repository archives may go straight to sequential retrieval if
+      # URL planning failed or the archive was fetched during resolution
       checked <- Filter(function(pkg) {
-        !is.null(urlinfo[[pkg]]) || renv_record_archived(descriptions[[pkg]])
+        source <- renv_record_source(descriptions[[pkg]], normalize = TRUE)
+        !is.null(urlinfo[[pkg]]) || source %in% c("repository", "bioconductor")
       }, fallbacks)
       renv_scope_binding(restore, "descriptions", descriptions[checked])
       renv_scope_binding(restore, "retrieved", new.env(parent = emptyenv()))
@@ -2435,6 +2454,17 @@ renv_graph_install <- function(descriptions) {
   external <- descriptions[names(cachehits)]
 
   if (getRversion() >= "4.0") {
+
+    # a package cached while downloads ran no longer needs its build
+    # dependencies. check before a failed download can block it
+    if (!failed$empty()) {
+      for (pkg in installnames) {
+        if (!is.null(descriptions[[pkg]]$LinkingTo) && cached(pkg)) {
+          external[[pkg]] <- descriptions[[pkg]]
+          remaining <- setdiff(remaining, pkg)
+        }
+      }
+    }
 
     # ready-queue event loop (live Kahn's algorithm)
     graph <- renv_graph_adjacency(descriptions[remaining], external = external)

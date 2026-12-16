@@ -255,22 +255,77 @@ test_that("a binary installs without its unavailable build-only headers", {
   expect_equal(attr(records, "failed"), "bread")
 })
 
-test_that("archive enrichment uses the dependencies of the requested version", {
+test_that("installation keeps the version resolved from a later archive", {
+  skip_on_cran()
   renv_tests_scope(isolated = TRUE)
   repo <- renv_tests_scope_repos_custom(c(
-    "Package: bread\nVersion: 1.0.0\nImports: flour",
-    "Package: bread\nVersion: 2.0.0\nImports: salt"
+    "Package: bread\nVersion: 1.0.0\nImports: stats",
+    "Package: bread\nVersion: 2.0.0\nImports: utils",
+    "Package: bread\nVersion: 3.0.0"
   ))
 
-  # both archives advertise 1.0.0 but only the second actually serves it
+  # FIRST lists a live 3.0.0 and serves 2.0.0 for 1.0.0. only SECOND
+  # actually serves 1.0.0, so use it for resolution and installation
   contrib <- file.path(repo, "src/contrib")
   first <- renv_tests_archive_repo("bread", "1.0.0", file.path(contrib, "bread_2.0.0.tar.gz"))
   second <- renv_tests_archive_repo("bread", "1.0.0", file.path(contrib, "bread_1.0.0.tar.gz"))
-  repos <- c(FIRST = first$url, SECOND = second$url)
-  renv_scope_options(repos = repos)
+  live <- file.path(first$path, "src/contrib")
+  file.copy(file.path(contrib, "bread_3.0.0.tar.gz"), live)
+  tools::write_PACKAGES(live, type = "source")
+  tools::write_PACKAGES(file.path(second$path, "src/contrib"), type = "source")
+  renv_scope_options(
+    repos = c(FIRST = first$url, SECOND = second$url),
+    renv.config.cache.enabled = FALSE,
+    renv.config.crandb.enabled = FALSE,
+    pkgType = "source"
+  )
 
-  record <- renv_available_packages_latest_archive("bread", type = "source", repos = repos)
-  desc <- renv_graph_description_archive_enrich(record)
-  expect_equal(desc$Imports, "flour")
-  expect_equal(renv_description_read(renv_retrieve_path(record))$Version, "1.0.0")
+  record <- list(Package = "bread", Version = "1.0.0", Source = "Repository")
+  descriptions <- renv_graph_init("bread", records = list(bread = record))
+  expect_equal(descriptions$bread$Imports, "stats")
+  cached <- renv_retrieve_path(record)
+  expect_equal(renv_description_read(cached)$Version, "1.0.0")
+
+  records <- renv_graph_install(descriptions)
+  expect_equal(records$bread$Version, "1.0.0")
+  expect_equal(renv_package_version("bread"), "1.0.0")
+  expect_equal(renv_description_read(cached)$Version, "1.0.0")
+})
+
+test_that("a rejected archive cannot be reselected at installation", {
+  skip_on_cran()
+  renv_tests_scope(isolated = TRUE)
+  tarball <- file.path(renv_tests_repopath(), "src/contrib/bread_1.0.0.tar.gz")
+  archive <- renv_tests_archive_repo("bread", "0.1.0", tarball)
+  repos <- c(ARCHIVED = archive$url)
+  renv_scope_options(
+    repos = repos,
+    renv.config.cache.enabled = FALSE,
+    renv.config.crandb.enabled = FALSE,
+    renv.install.allowArchivedPackages = TRUE,
+    pkgType = "source"
+  )
+  latest <- renv_available_packages_latest_archive("bread", type = "source", repos = repos)
+  local_mocked_bindings(
+    renv_available_packages_entry = function(...) stop("no live entry"),
+    renv_available_packages_latest = function(...) latest
+  )
+  record <- list(Package = "bread", Version = "0.1.0", Source = "Repository")
+  descriptions <- renv_graph_init("bread", records = list(bread = record))
+  cached <- renv_retrieve_path(record)
+  expect_false(file.exists(cached))
+
+  records <- renv_graph_install(descriptions)
+  expect_equal(attr(records, "failed"), "bread")
+  expect_false(renv_package_installed("bread"))
+  expect_false(file.exists(cached))
+
+  # without an archive index the same record goes straight to sequential
+  # retrieval. a mislabeled archive shouldn't replace an existing good copy
+  local_mocked_bindings(renv_available_packages_latest = function(...) stop("not indexed"))
+  good <- file.path(renv_tests_repopath(), "src/contrib/Archive/bread/bread_0.1.0.tar.gz")
+  expect_true(file.copy(good, cached, overwrite = TRUE))
+  records <- renv_graph_install(descriptions)
+  expect_equal(attr(records, "failed"), "bread")
+  expect_equal(renv_description_read(cached)$Version, "0.1.0")
 })

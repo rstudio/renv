@@ -261,6 +261,23 @@ test_that("renv_graph_install uses a cache entry that appeared after its up-fron
   if (renv_cache_linkable(project = getwd(), library = renv_paths_library()))
     expect_true(renv_file_same(target, libpath))
 
+  # a failed download of build-only headers needn't prevent the cache hit
+  remove("bread")
+  unlink(target, recursive = TRUE)
+  renv_scope_options(renv.config.install.transactional = FALSE)
+  descriptions <- renv_graph_init(c("bread", "egg"))
+  descriptions$bread$LinkingTo <- "egg"
+  plan <- renv_graph_urls(descriptions)
+  plan$egg <- NULL
+  local_mocked_bindings(
+    renv_graph_urls = function(descriptions) plan,
+    renv_retrieve_impl_one = function(package) stop("headers unavailable")
+  )
+  records <- renv_graph_install(descriptions)
+  expect_equal(names(records), "bread")
+  expect_equal(attr(records, "failed"), "egg")
+  expect_false("bread" %in% built)
+
 })
 
 test_that("renv_graph_install installs cached packages while workers are busy", {
@@ -630,6 +647,16 @@ test_that("renv_graph_url_gitlab constructs correct URL", {
   expect_true(grepl("projects/user%2Frepo/repository/archive", info$url))
   expect_true(grepl("sha=def456", info$url))
   expect_equal(info$type, "gitlab")
+
+  # moving the branch must not change the version used to check a retry
+  desc$RemoteRef <- "main"
+  local_mocked_bindings(download = function(url, destfile, ...) {
+    version <- if (endsWith(url, "ref=def456")) "1.0.0" else "2.0.0"
+    writeLines(c("Package: mypkg", paste("Version:", version)), destfile)
+  })
+  expect_equal(renv_graph_description_gitlab(desc)$Version, "1.0.0")
+  desc$RemoteSha <- NULL
+  expect_equal(renv_graph_description_gitlab(desc)$Version, "2.0.0")
 
 })
 
