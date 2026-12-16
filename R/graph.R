@@ -48,6 +48,7 @@ renv_graph_init <- function(remotes,
   # A replacement can drop requirements and Remotes as well as add them.
   # Start each pass at the original requests, carrying over only the
   # replacements that are still needed. Usually one pass suffices.
+  state <- renv_restore_state()
   choices <- list()
   seen <- list()
   repeat {
@@ -65,6 +66,7 @@ renv_graph_init <- function(remotes,
         sources  = sources,
         records  = records,
         fields   = fields,
+        reuse    = !is.null(state) && !remote %in% state$packages,
         choices  = choices,
         pinned   = fixed,
         excluded = excluded
@@ -130,14 +132,14 @@ renv_graph_init <- function(remotes,
         needed[[package]] <- list(original = original, record = remote)
       }
 
-      # Always check the description from before a version upgrade. Its
-      # source determines pinning and strict repository selection. If a
-      # remote changed, wait for its description in the next pass.
+      # The selected record determines the source, even when its
+      # description came from the library or the cellar. If the source
+      # changed, wait for its description in the next pass.
       base <- choice$base %||% desc
       if (!identical(attr(base, "record"), candidate))
         next
 
-      if (renv_graph_pinned(package, records, base, pinned)) {
+      if (renv_graph_pinned(package, records, candidate, pinned)) {
         attr(desc, "pinned") <- TRUE
         descriptions[[package]] <- desc
       }
@@ -147,22 +149,24 @@ renv_graph_init <- function(remotes,
       if (is.null(version) || renv_graph_compatible(version, reqs))
         next
 
-      # Only repository packages can be upgraded this way. For a strict
-      # record, the latest version in its repository can be older than the
-      # recorded version, and is only worth taking if it satisfies the request.
-      source <- renv_record_source(base, normalize = TRUE)
-      if (!source %in% c("repository", "bioconductor"))
-        next
+      # When the installed version is too old, try the requested source.
+      # Only repository requests can move to another version. Honor the
+      # selected version of a dependency's remote if it already suffices.
+      source <- renv_record_source(candidate, normalize = TRUE)
+      repository <- source %in% c("repository", "bioconductor")
+      latest <- candidate
+      compatible <- !is.null(candidate$Version) && renv_graph_compatible(candidate$Version, reqs)
+      if (repository && !compatible) {
+        latest <- catch(renv_restore_strict_latest(package, base, reqs))
+        if (inherits(latest, "error"))
+          next
 
-      # Another upgrade can strengthen the requirements, e.g. making
-      # the version in the cellar the only compatible one.
-      latest <- catch(renv_restore_strict_latest(package, base, reqs))
-      if (inherits(latest, "error"))
-        next
-
-      newer <- renv_version_gt(latest$Version, version)
-      if (!newer && !renv_graph_compatible(latest$Version, reqs))
-        next
+        # The latest version in a strict repository can be older than
+        # the recorded one. Only take it if it satisfies the request.
+        newer <- renv_version_gt(latest$Version, version)
+        if (!newer && !renv_graph_compatible(latest$Version, reqs))
+          next
+      }
 
       needed[[package]] <- list(
         original = original,
@@ -221,9 +225,14 @@ renv_graph_resolve <- function(remote,
   }
   record <- record %||% renv_remotes_resolve(remote)
 
-  # resolve lazy records (functions that produce the actual record)
-  if (is.function(record))
-    record <- record()
+  # Unpinned project records infer a version from the library. For a
+  # package we can reuse, read and validate that description once below
+  # instead. Still resolve project Remotes and exact versions as specified.
+  if (is.function(record)) {
+    infer <- reuse && config$install.remotes() &&
+      !renv_graph_pinned_record(remote, records, pinned)
+    record <- if (infer) renv_remotes_resolve(remote) else record()
+  }
 
   # pak from r-lib is installed from the repository for this platform
   record <- renv_pak_record_repository(record)
@@ -262,28 +271,14 @@ renv_graph_resolve <- function(remote,
   choice <- choices[[package]]
   if (identical(record, choice$original)) {
     record <- choice$record
-    reuse <- FALSE
+    reuse <- reuse && is.null(choice$base)
   }
 
-  # For an unpinned dependency, start with the copy we would keep. If
-  # another package needs a newer version, phase 3 will resolve it again
-  # from the repositories, with that version's own dependencies (#2658).
-  reuse <-
-    reuse &&
-    is.null(sources[[package]]) &&
-    !renv_graph_pinned_record(package, records, pinned) &&
-    renv_record_source(record, normalize = TRUE) %in% c("repository", "bioconductor")
-
+  # A compatible installed package is kept even when a dependency
+  # supplies a different source. Start with its actual imports (#2658).
   desc <- NULL
-  if (reuse) {
-    path <- renv_package_find(package, lib.loc = renv_libpaths_all())
-    if (nzchar(path)) {
-      current <- catch(renv_graph_description_installed(path, record))
-      if (!inherits(current, "error") &&
-          (is.null(record$Version) || identical(record$Version, current$Version)))
-        desc <- current
-    }
-  }
+  if (reuse && !renv_graph_pinned_record(package, records, pinned))
+    desc <- renv_graph_installed(package, record)
 
   if (is.null(desc))
     desc <- catch(renv_graph_description(record, cache = TRUE))
@@ -731,6 +726,24 @@ renv_graph_description_cache <- function(record) {
     stopf("package '%s' is not available from the cache", record$Package)
 
   renv_graph_description_installed(path, record)
+
+}
+
+# Use the same definition of an installed candidate when resolving the
+# graph and deciding which packages can be left in the library.
+renv_graph_installed <- function(package, record) {
+
+  path <- renv_package_find(package, lib.loc = renv_libpaths_all())
+  if (!nzchar(path))
+    return(NULL)
+
+  desc <- catch(renv_graph_description_installed(path, record))
+  if (inherits(desc, "error") || !identical(desc$Package, package))
+    return(NULL)
+  if (!renv_version_valid(desc$Version))
+    return(NULL)
+
+  desc
 
 }
 
@@ -1443,10 +1456,10 @@ renv_graph_needs_update <- function(pkg, record, requirements) {
   # so skip this check for those.
   state <- renv_restore_state()
   if (!(pkg %in% state$packages)) {
-    installed <- renv_package_libpath_version(pkg)
+    installed <- renv_graph_installed(pkg, record)
     if (!is.null(installed)) {
       reqs <- renv_graph_requirements_active(requirements[[pkg]], record)
-      if (renv_graph_compatible(installed, reqs))
+      if (renv_graph_compatible(installed$Version, reqs))
         return(FALSE)
     }
   }

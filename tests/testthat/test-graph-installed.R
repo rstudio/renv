@@ -131,9 +131,18 @@ test_that("a versioned remote is checked against requirements in either order", 
     Remotes = "spice@1.0.0"
   )
   renv_dcf_write(desc, file = file.path(dish, "DESCRIPTION"))
-  for (roots in list(c(dish, "spice"), c("spice", dish))) {
-    graph <- renv_graph_init(roots, project = project)
-    expect_equal(graph$spice$Version, "2.0.0")
+  # A repository request remains one even if the cellar supplies the
+  # old version. Try both source locations and both traversal orders.
+  repo <- getOption("repos")
+  cellar <- renv_tests_scope_repos_custom(list("Package: spice\nVersion: 1.0.0"))
+  renv_scope_envvars(RENV_PATHS_CELLAR = file.path(cellar, "src/contrib"))
+  renv_tests_scope_repos_custom(list("Package: spice\nVersion: 2.0.0"))
+  for (repos in list(repo, getOption("repos"))) {
+    renv_scope_options(repos = repos)
+    for (roots in list(c(dish, "spice"), c("spice", dish))) {
+      graph <- renv_graph_init(roots, project = project)
+      expect_equal(graph$spice$Version, "2.0.0")
+    }
   }
 
 })
@@ -177,6 +186,15 @@ test_that("a broken installed description on a discarded path does not prevent u
   desc <- list(Package = "sauce", Version = "1.0.0", Imports = "herb")
   renv_dcf_write(desc, file = file.path(sauce, "DESCRIPTION"))
   file.create(file.path(herb, "DESCRIPTION"))
+  graph <- renv_graph_init("dish", project = project)
+  expect_setequal(names(graph), c("dish", "sauce"))
+
+  # Missing versions aren't usable, either.
+  writeLines("Package: sauce", file.path(sauce, "DESCRIPTION"))
+  graph <- renv_graph_init("dish", project = project)
+  expect_equal(graph$sauce$Version, "2.0.0")
+  renv_dcf_write(desc, file = file.path(sauce, "DESCRIPTION"))
+  writeLines("Imports: herb", "DESCRIPTION")
 
   graph <- renv_graph_init("dish", project = project)
   expect_setequal(names(graph), c("dish", "sauce"))
@@ -208,5 +226,56 @@ test_that("an uncached import of a retained dependency is installed before its u
   remove("sesame")
   records <- install(file.path(project, "baba"))
   expect_identical(names(records), c("sesame", "baba"))
+
+})
+
+test_that("install() follows installed versions of automatically discovered roots", {
+
+  skip_on_cran()
+  renv_tests_scope("sauce", isolated = TRUE)
+  init(bare = TRUE)
+  settings$use.cache(FALSE)
+  renv_tests_scope_repos_custom(list(
+    "Package: sauce\nVersion: 1.0.0",
+    "Package: sauce\nVersion: 2.0.0\nImports: dish",
+    "Package: dish\nVersion: 1.0.0\nImports: sauce"
+  ))
+
+  install("sauce@1.0.0")
+  writeLines("Imports: dish (== 1.0.0)", "DESCRIPTION")
+  install()
+  expect_equal(renv_package_version("dish"), "1.0.0")
+  expect_equal(renv_package_version("sauce"), "1.0.0")
+
+})
+
+test_that("a dependency's remote is followed only if its version is needed", {
+
+  project <- renv_tests_scope()
+  renv_tests_scope_repos_custom(list(
+    "Package: cumin\nVersion: 1.0.0",
+    "Package: dish\nVersion: 1.0.0\nImports: sauce",
+    "Package: pie\nVersion: 1.0.0\nImports: sauce, spice (>= 2.0.0)"
+  ))
+
+  sauce <- file.path(renv_libpaths_active(), "sauce")
+  spice <- file.path(renv_libpaths_active(), "spice")
+  remote <- file.path(project, "spice")
+  ensure_directory(c(sauce, spice, remote))
+  desc <- list(Package = "sauce", Version = "1.0.0", Imports = "spice", Remotes = remote)
+  renv_dcf_write(desc, file = file.path(sauce, "DESCRIPTION"))
+  desc <- list(Package = "spice", Version = "1.0.0")
+  renv_dcf_write(desc, file = file.path(spice, "DESCRIPTION"))
+  desc <- list(Package = "spice", Version = "2.0.0", Imports = "cumin")
+  renv_dcf_write(desc, file = file.path(remote, "DESCRIPTION"))
+
+  graph <- renv_graph_init("dish", project = project)
+  expect_equal(graph$spice$Version, "1.0.0")
+  expect_false("cumin" %in% names(graph))
+
+  graph <- renv_graph_init("pie", project = project)
+  expect_equal(graph$spice$RemoteUrl, remote)
+  expect_equal(graph$spice$Version, "2.0.0")
+  expect_true("cumin" %in% names(graph))
 
 })
