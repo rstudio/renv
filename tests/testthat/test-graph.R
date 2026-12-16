@@ -226,15 +226,16 @@ test_that("renv_graph_install uses a cache entry that appeared after its up-fron
 
   # ... which another process populates after the up-front cache check (so
   # 'bread' is downloaded), but before 'bread' is built: simulate this by
-  # copying the entry over as the downloaded packages are classified
-  classify <- get("renv_graph_install_classify", envir = asNamespace("renv"))
+  # copying the entry over when the batch of downloads completes
+  download <- get("renv_download_parallel", envir = asNamespace("renv"))
   renv_scope_binding(
     envir       = asNamespace("renv"),
-    symbol      = "renv_graph_install_classify",
-    replacement = function(record) {
-      if (identical(record$Package, "bread") && !file.exists(target))
+    symbol      = "renv_download_parallel",
+    replacement = function(...) {
+      result <- download(...)
+      if ("bread" %in% names(result) && !file.exists(target))
         renv_file_copy(entry, target)
-      classify(record)
+      result
     }
   )
 
