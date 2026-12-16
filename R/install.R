@@ -1064,8 +1064,14 @@ renv_install_preflight_binaries_type <- function(record, project = NULL) {
   if (source == "bioconductor")
     return("none")
 
-  # packages from the cellar may be available as binaries
-  if (source %in% c("cellar", "local")) {
+  # update() may have selected a source even when a binary is available.
+  # A different build in a repository cannot tell us whether it compiles.
+  if (source == "cellar" && renv_graph_cellar_selected(record)) {
+    if (identical(attr(record, "type", exact = TRUE), "binary"))
+      return("none")
+    if (is.null(record[["NeedsCompilation"]]))
+      return("unknown")
+  } else if (source %in% c("cellar", "local")) {
     path <- catch(renv_retrieve_cellar_find(record))
     if (!inherits(path, "error") && identical(names(path), "binary"))
       return("none")

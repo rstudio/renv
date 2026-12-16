@@ -51,6 +51,31 @@ test_that("the way each record will be installed is classified", {
 
 })
 
+test_that("preflight honors the cellar build selected for an update", {
+
+  renv_tests_scope()
+  record <- list(
+    Package = "bread",
+    Version = "1.0.0",
+    Source = "Cellar",
+    NeedsCompilation = "yes",
+    Cacheable = FALSE
+  )
+
+  # Another lookup would choose the same version's binary.
+  local_mocked_bindings(
+    renv_retrieve_cellar_find = function(record) c(binary = "bread_1.0.0.zip")
+  )
+  source <- renv_record_tag(record, "source", "file:///cellar", "__renv_cellar__")
+  binary <- renv_record_tag(record, "binary", "file:///cellar", "__renv_cellar__")
+  expect_identical(renv_install_preflight_binaries_type(source), "compiled")
+  expect_identical(renv_install_preflight_binaries_type(binary), "none")
+
+  source$NeedsCompilation <- NULL
+  expect_identical(renv_install_preflight_binaries_type(source), "unknown")
+
+})
+
 test_that("the resolver decides whether a binary will be used", {
 
   renv_tests_scope()
