@@ -113,3 +113,51 @@ test_that("a later remote can replace an installed dependency and its imports", 
   expect_setequal(names(graph), c("dish", "sauce", "garnish"))
 
 })
+
+test_that("a versioned remote is checked against requirements in either order", {
+
+  project <- renv_tests_scope()
+  renv_tests_scope_repos_custom(list(
+    "Package: spice\nVersion: 1.0.0",
+    "Package: spice\nVersion: 2.0.0"
+  ))
+
+  dish <- file.path(project, "dish")
+  ensure_directory(dish)
+  desc <- list(
+    Package = "dish",
+    Version = "1.0.0",
+    Imports = "spice (>= 2.0.0)",
+    Remotes = "spice@1.0.0"
+  )
+  renv_dcf_write(desc, file = file.path(dish, "DESCRIPTION"))
+  for (roots in list(c(dish, "spice"), c("spice", dish))) {
+    graph <- renv_graph_init(roots, project = project)
+    expect_equal(graph$spice$Version, "2.0.0")
+  }
+
+})
+
+test_that("an upgrade can strengthen the requirement on another upgrade", {
+
+  project <- renv_tests_scope()
+  repo <- renv_tests_scope_repos_custom(list("Package: spice\nVersion: 3.0.0"))
+  renv_scope_envvars(RENV_PATHS_CELLAR = file.path(repo, "src/contrib"))
+  renv_tests_scope_repos_custom(list(
+    "Package: spice\nVersion: 2.0.0",
+    "Package: sauce\nVersion: 2.0.0\nImports: spice (>= 3.0.0)",
+    "Package: dish\nVersion: 1.0.0\nImports: sauce (>= 2.0.0), spice (>= 2.0.0)"
+  ))
+
+  for (package in c("sauce", "spice")) {
+    path <- file.path(renv_libpaths_active(), package)
+    ensure_directory(path)
+    desc <- list(Package = package, Version = "1.0.0")
+    renv_dcf_write(desc, file = file.path(path, "DESCRIPTION"))
+  }
+
+  graph <- renv_graph_init("dish", project = project)
+  expect_equal(graph$sauce$Version, "2.0.0")
+  expect_equal(graph$spice$Version, "3.0.0")
+
+})

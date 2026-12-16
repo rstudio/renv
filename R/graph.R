@@ -118,47 +118,45 @@ renv_graph_init <- function(remotes,
       if (!identical(record, choice$record))
         choice <- NULL
 
-      # A remote encountered before the package has already been used.
-      # A later one can replace a default repository record, but never a
-      # caller pin (those were excluded when registering the sources).
+      # Choose the source first. A Remotes entry that arrived after
+      # the package can replace a repository record on the next pass.
+      # Once applied, it is subject to the same checks as an early one.
       original <- choice$original %||% record
       remote <- sources[[package]]
+      candidate <- original
       if (!is.null(remote) && !identical(remote, original) &&
           identical(renv_record_source(original, normalize = TRUE), "repository")) {
+        candidate <- remote
         needed[[package]] <- list(original = original, record = remote)
-        next
       }
 
-      # Project constraints don't override caller pins. An upgrade obtained
-      # from the cellar isn't itself a pin, so consult the original record.
-      ispinned <- if (is.null(choice$version))
-        renv_graph_pinned(package, records, desc, pinned)
-      else
-        renv_graph_pinned_record(package, records, pinned)
+      # Always check the description from before a version upgrade. Its
+      # source determines pinning and strict repository selection. If a
+      # remote changed, wait for its description in the next pass.
+      base <- choice$base %||% desc
+      if (!identical(attr(base, "record"), candidate))
+        next
 
-      if (ispinned) {
+      if (renv_graph_pinned(package, records, base, pinned)) {
         attr(desc, "pinned") <- TRUE
         descriptions[[package]] <- desc
       }
 
-      version <- choice$version %||% desc$Version
+      version <- base$Version
       reqs <- renv_graph_requirements_active(requirements[[package]], desc)
       if (is.null(version) || renv_graph_compatible(version, reqs))
         next
 
-      if (!is.null(choice$version)) {
-        needed[[package]] <- choice
-        next
-      }
-
       # Only repository packages can be upgraded this way. For a strict
       # record, the latest version in its repository can be older than the
       # recorded version, and is only worth taking if it satisfies the request.
-      source <- renv_record_source(desc, normalize = TRUE)
+      source <- renv_record_source(base, normalize = TRUE)
       if (!source %in% c("repository", "bioconductor"))
         next
 
-      latest <- catch(renv_restore_strict_latest(package, desc, reqs))
+      # Another upgrade can strengthen the requirements, e.g. making
+      # the version in the cellar the only compatible one.
+      latest <- catch(renv_restore_strict_latest(package, base, reqs))
       if (inherits(latest, "error"))
         next
 
@@ -167,8 +165,8 @@ renv_graph_init <- function(remotes,
         next
 
       needed[[package]] <- list(
-        original = record,
-        version  = version,
+        original = original,
+        base     = base,
         record   = latest
       )
 
