@@ -673,9 +673,14 @@ renv_pak_restore <- function(lockfile,
   if (!is.null(cleanup) && length(cleanup()))
     plan <- renv_pak_restore_plan(records, packages, project)
 
-  # install what we can from the cache, and leave the rest to pak
+  # install what we can from the cache, and leave the rest to pak. if pak then
+  # fails, or its prompt is declined, a transactional restore puts back the
+  # packages replaced from the cache
   # https://github.com/rstudio/renv/issues/1846
-  restored <- renv_pak_restore_cache(records, plan, prompt, project)
+  # https://github.com/rstudio/renv/issues/2659
+  backups <- stack()
+  defer(renv_pak_restore_finish(backups, rollback = TRUE))
+  restored <- renv_pak_restore_cache(records, plan, prompt, project, backups)
   requests <- records[restored$pak]
   records <- records[c(restored$cached, restored$pak)]
 
@@ -689,6 +694,7 @@ renv_pak_restore <- function(lockfile,
 
   # return early if there are zero remotes to restore
   if (length(remotes) == 0L) {
+    renv_pak_restore_finish(backups, rollback = FALSE)
     return(invisible(records))
   }
 
@@ -699,6 +705,7 @@ renv_pak_restore <- function(lockfile,
     ask = prompt
   )
 
+  renv_pak_restore_finish(backups, rollback = FALSE)
   renv_pak_augment(result, requests)
   renv_pak_cache_synchronize(result, requests, project)
 
@@ -884,8 +891,10 @@ renv_pak_restore_check <- function(records, plan) {
 
 }
 
-# install the planned cache entries and leave the remaining packages to pak
-renv_pak_restore_cache <- function(records, plan, prompt, project) {
+# install the planned cache entries and leave the remaining packages to pak.
+# in a transactional restore, the packages these replace are pushed onto
+# 'backups', for renv_pak_restore_finish()
+renv_pak_restore_cache <- function(records, plan, prompt, project, backups) {
 
   library <- renv_libpaths_active()
   caches <- plan$caches
@@ -904,10 +913,40 @@ renv_pak_restore_cache <- function(records, plan, prompt, project) {
 
   linkable <- renv_cache_linkable(project = project, library = library)
   linker <- if (linkable) renv_file_link else renv_file_copy
-  for (package in pending)
+  transactional <- config$install.transactional()
+  for (package in pending) {
+
+    # renv_install_package_cache() drops the package it replaces as soon as
+    # the cache entry is in place, before pak has installed the rest
+    if (transactional) {
+      target <- file.path(library, package)
+      callback <- renv_file_backup(target)
+      backups$push(list(target = target, callback = callback))
+    }
+
     renv_install_package_cache(records[[package]], caches[[package]], linker)
 
+  }
+
   restored
+
+}
+
+# drop the packages renv_pak_restore_cache() replaced, or put them back in
+# place of the cache entries with 'rollback'
+renv_pak_restore_finish <- function(backups, rollback) {
+
+  # cleared first, so that an interrupt can't then roll back a package whose
+  # backup is already gone
+  data <- backups$data()
+  backups$clear()
+
+  # the callback deletes a backup if its replacement is still there
+  for (backup in data) {
+    if (rollback && unlink(backup$target, recursive = TRUE) != 0L)
+      next
+    backup$callback()
+  }
 
 }
 
