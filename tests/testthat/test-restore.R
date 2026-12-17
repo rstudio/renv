@@ -1106,8 +1106,8 @@ test_that("restore(retry = TRUE) retries failed dependencies outside the request
   renv_tests_scope("breakfast")
   init()
 
-  # build from source, so that toast fails when bread is unavailable
-  renv_scope_options(renv.config.cache.enabled = FALSE)
+  # even a cached breakfast is blocked through toast when bread is unavailable
+  renv_scope_options(renv.caution.verbose = TRUE)
 
   # record a non-existent version of bread, a dependency of toast
   lockfile <- renv_lockfile_load(project = getwd())
@@ -1121,12 +1121,33 @@ test_that("restore(retry = TRUE) retries failed dependencies outside the request
   # must resolve it to the latest available version rather than the same
   # unavailable lockfile version
   expect_warning(
-    restore(exclude = "bread", retry = TRUE),
+    expect_output(
+      restore(exclude = "bread", rebuild = "toast", retry = TRUE),
+      "[breakfast]: dependency failed (toast)",
+      fixed = TRUE
+    ),
     "using dependencies from the latest version"
   )
   expect_true(renv_package_installed("toast"))
   expect_true(renv_package_installed("bread"))
   expect_equal(renv_package_version("bread"), "1.0.0")
+})
+
+test_that("restore(retry = TRUE) keeps the lockfile version when a dependency fails to download", {
+  skip_on_cran()
+  renv_tests_scope(isolated = TRUE)
+  init()
+
+  # bread 9.9.9 can't be downloaded, so toast should wait for the retry
+  # https://github.com/rstudio/renv/issues/2682
+  record(c("bread@9.9.9", "toast@0.1.0"), enrich = FALSE)
+  renv_scope_options(renv.caution.verbose = TRUE)
+  expect_warning(
+    expect_output(restore(retry = TRUE), "[toast]: dependency failed (bread)", fixed = TRUE),
+    "using dependencies from the latest version"
+  )
+  expect_equal(renv_package_version("bread"), "1.0.0")
+  expect_equal(renv_package_version("toast"), "0.1.0")
 })
 
 test_that("restore(retry = TRUE) retries blocked packages at their lockfile versions", {

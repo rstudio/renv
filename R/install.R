@@ -202,6 +202,31 @@ install <- function(packages = NULL,
 
   }
 
+  renv_install_packages(
+    packages = packages,
+    libpaths = libpaths,
+    project  = project,
+    rebuild  = rebuild,
+    prompt   = prompt,
+    lock     = lock,
+    include  = include,
+    exclude  = exclude
+  )
+
+}
+
+# The native installer shared by install() and update(). Only update()
+# restricts which versions of dependencies may be installed.
+renv_install_packages <- function(packages,
+                                  libpaths,
+                                  project,
+                                  rebuild,
+                                  prompt,
+                                  lock,
+                                  include = NULL,
+                                  exclude = NULL,
+                                  validate = NULL)
+{
   # share clones of git remotes across the steps of this install
   renv_scope_git_clones()
 
@@ -278,6 +303,7 @@ install <- function(packages = NULL,
     packages,
     records  = records,
     project  = project,
+    reuse    = TRUE,
     excluded = exclude
   )
   if (empty(descriptions)) {
@@ -293,6 +319,9 @@ install <- function(packages = NULL,
   needed <- Filter(function(pkg) {
     renv_graph_needs_update(pkg, descriptions[[pkg]], requirements)
   }, names(descriptions))
+
+  if (!is.null(validate))
+    descriptions[needed] <- validate(descriptions[needed], requirements)
 
   if (empty(needed)) {
     writef("- All packages are already installed.")
@@ -330,6 +359,15 @@ install <- function(packages = NULL,
     pkg %in% needed || isTRUE(attr(descriptions[[pkg]], "resolution_failed"))
   }, intersect(requested, names(descriptions)))
 
+  # A retained root may still need a missing dependency repaired, even
+  # when there was no root to install or roll back.
+  failures <- attr(records, "failed", exact = TRUE)
+  if (length(failures)) {
+    retained <- setdiff(requested, needed)
+    required <- renv_graph_deps_expand(retained, descriptions)
+    expected <- union(expected, intersect(required, failures))
+  }
+
   failed <- renv_graph_install_failed(records, expected)
   if (length(failed)) {
     recorded <- attr(records, "reasons", exact = TRUE)
@@ -341,7 +379,8 @@ install <- function(packages = NULL,
       sprintf("- %s: %s", failed, reasons),
       sprintf("- %s", failed)
     )
-    stop(paste(c("package installation failed", lines), collapse = "\n"))
+    message <- paste(c("package installation failed", lines), collapse = "\n")
+    stop(simpleError(message, sys.call(sys.parent())))
   }
 
   # check loaded packages and inform user if out-of-sync

@@ -93,7 +93,9 @@ renv_update_find_git_impl <- function(record) {
   if (sha %in% shas)
     return(NULL)
 
-  current <- record
+  # Keep the Git source, but let the new commit supply its own
+  # dependencies, including any it dropped since the last snapshot.
+  current <- record[renv_record_names(record)]
   current$RemoteSha <- shas[[1L]]
 
   # the clone is handed back to the caller, so that it can be re-used to
@@ -382,6 +384,11 @@ update <- function(packages = NULL,
 
   }
 
+  # Use the same repositories for checking updates and installing them.
+  repos <- config$repos.override()
+  if (length(repos))
+    renv_scope_options(repos = repos)
+
   # get package records
   renv_scope_binding(the, "snapshot_hash", FALSE)
   libpaths <- if (all) library else library[[1L]]
@@ -513,15 +520,115 @@ update <- function(packages = NULL,
     cancel_if(prompt && !proceed())
   }
 
-  # perform the install
-  install(
+  # A dependency discovered during resolution may require an update we
+  # didn't see above. Check the version actually selected, including for
+  # repository dependencies of updates from other sources (#2658).
+  validate <- function(descriptions, requirements) {
+    renv_update_binaries_validate(
+      descriptions = descriptions,
+      requirements = requirements,
+      updates      = updates,
+      installed    = records,
+      checked      = binaries,
+      project      = project
+    )
+  }
+
+  renv_install_packages(
     packages = updates,
-    library  = library,
+    libpaths = library,
+    project  = project,
     rebuild  = rebuild,
     prompt   = FALSE,
     lock     = lock,
-    project  = project
+    validate = validate
   )
+
+}
+
+# Resolution can activate repositories, such as Bioconductor's for a Git
+# update that declares biocViews, so the binaries to wait for are only
+# known now (#2687). The updates found above were checked against the
+# types known then ('checked'), and only need checking for the others.
+# The types known then are kept: a type kept because its repository was
+# unreachable isn't seen as unreachable again, as the failed index query
+# is memoized for the rest of this call.
+renv_update_binaries_validate <- function(descriptions,
+                                          requirements,
+                                          updates,
+                                          installed,
+                                          checked,
+                                          project)
+{
+  types <- union(checked, renv_update_binaries_types(project))
+
+  for (package in names(descriptions)) {
+
+    desc <- descriptions[[package]]
+    pending <- types
+    if (identical(desc$Version, updates[[package]]$Version))
+      pending <- setdiff(types, checked)
+
+    if (length(pending)) {
+      reqs <- requirements[[package]]
+      descriptions[[package]] <- renv_update_binaries_check(desc, reqs, installed, pending)
+    }
+
+  }
+
+  descriptions
+
+}
+
+renv_update_binaries_check <- function(desc, reqs, installed, types) {
+
+  source <- renv_record_source(desc, normalize = TRUE)
+  if (!source %in% c("repository", "bioconductor"))
+    return(desc)
+
+  # A named repository request may have no version. Keep the selected
+  # version on sequential retrieval, even when no binary check is needed.
+  record <- attr(desc, "record", exact = TRUE)
+  if (!is.null(record) && is.null(record$Version))
+    attr(desc, "record")$Version <- desc$Version
+
+  # New dependencies have no installed version to keep. A package that
+  # disappeared since we checked for updates is a different matter.
+  package <- desc$Package
+  path <- renv_package_find(package, lib.loc = renv_libpaths_all())
+  if (!nzchar(path)) {
+    if (!is.null(installed[[package]]))
+      stopf("package '%s' is no longer installed", package)
+    return(desc)
+  }
+
+  version <- renv_description_read(path)$Version
+  if (!renv_version_gt(desc$Version, version))
+    return(desc)
+
+  # When repositories tie on version, use the planned download's
+  # repository for both the binary check and any sequential retry.
+  urls <- renv_graph_urls(named(list(desc), package))
+  repo <- urls[[package]]$repourl
+  if (!is.null(repo))
+    attr(desc, "record")$Repository <- repo
+
+  missing <- renv_update_binaries_missing(desc, types)
+  if (empty(missing))
+    return(desc)
+
+  # Report the requirement that made the installed version unsuitable.
+  fmt <- "'update.filter' is holding back '%s %s' (waiting for %s)"
+  reason <- sprintf(fmt, package, desc$Version, paste(missing, collapse = ", "))
+  reqs <- renv_graph_requirements_active(reqs, desc)
+  unsatisfied <- which(renv_graph_unsatisfied(version, reqs))
+  if (length(unsatisfied)) {
+    i <- unsatisfied[[1L]]
+    required <- paste(package, reqs$Require[[i]], reqs$Version[[i]])
+    stopf("'%s' requires '%s', but %s", reqs$RequiredBy[[i]], required, reason)
+  }
+
+  stop(reason)
 
 }
 
@@ -589,6 +696,7 @@ renv_update_binaries_entry <- function(record) {
       package = record$Package,
       type    = "source",
       filter  = record$Version,
+      prefer  = attr(record, "record", exact = TRUE)[["Repository"]],
       quiet   = TRUE
     )
   )
