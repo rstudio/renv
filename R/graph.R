@@ -3,6 +3,7 @@ renv_graph_init <- function(remotes,
                             records = list(),
                             project = NULL,
                             excluded = NULL,
+                            reuse = FALSE,
                             scope = parent.frame())
 {
 
@@ -51,6 +52,10 @@ renv_graph_init <- function(remotes,
   # an exact version requirement in the project
   fixed <- union(pinned, exact)
 
+  # install() can discover roots from project code. Only explicitly
+  # requested packages must be installed even if already present.
+  state <- renv_restore_state()
+
   # phase 1: resolve top-level remotes with extended dependency fields;
   # BFS ensures explicit user requests take priority over implicit lookups
   queue <- list()
@@ -61,6 +66,7 @@ renv_graph_init <- function(remotes,
       sources  = sources,
       records  = records,
       fields   = fields,
+      reuse    = reuse && !is.null(state) && !remote %in% state$packages,
       pinned   = fixed,
       excluded = excluded
     )
@@ -98,20 +104,32 @@ renv_graph_init <- function(remotes,
         sources  = sources,
         records  = records,
         pinned   = fixed,
+        reuse    = reuse,
         excluded = excluded
       )
       queue <- c(queue, as.list(deps))
     }
 
+    # An upgrade can drop dependencies. Only those still reachable from
+    # the original requests contribute requirements or get installed. Keep
+    # the others in 'envir' in case a later upgrade needs them again.
+    descriptions <- as.list(envir)
+    if (reuse && length(upgraded)) {
+      roots <- names(resolved)
+      direct <- lapply(descriptions[roots], renv_graph_deps, fields, excluded)
+      deps <- renv_graph_deps_expand(unique(unlist(direct)), descriptions)
+      descriptions <- keep(descriptions, c(roots, deps))
+    }
+
     # phase 3: check version requirements; if a resolved package
     # doesn't satisfy constraints from other packages in the graph,
     # try to upgrade it to the latest available version
-    requirements <- renv_graph_requirements(as.list(envir), project = project)
+    requirements <- renv_graph_requirements(descriptions, project = project)
 
     queue <- list()
     count <- length(upgraded)
 
-    for (package in ls(envir = requirements)) {
+    for (package in intersect(ls(envir = requirements), names(descriptions))) {
 
       # read the description from the graph, as resolving a package upgraded
       # earlier in this pass can replace other packages through its Remotes
@@ -135,6 +153,7 @@ renv_graph_init <- function(remotes,
 
       if (ispinned) {
         attr(desc, "pinned") <- TRUE
+        descriptions[[package]] <- desc
         assign(package, desc, envir = envir)
       }
 
@@ -190,7 +209,6 @@ renv_graph_init <- function(remotes,
   }
 
   # warn about any remaining unsatisfied version requirements
-  descriptions <- as.list(envir)
   renv_graph_requirements_check(descriptions, requirements)
 
   descriptions
@@ -203,6 +221,7 @@ renv_graph_resolve <- function(remote,
                                records = NULL,
                                fields = NULL,
                                override = FALSE,
+                               reuse = FALSE,
                                pinned = character(),
                                excluded = NULL)
 {
@@ -292,9 +311,20 @@ renv_graph_resolve <- function(remote,
   # reserve the slot to prevent re-processing via dependency cycles
   assign(package, NULL, envir = envir)
 
-  # fetch DESCRIPTION-level metadata for this record;
-  # renv_graph_description_repository asks the cellar as well
-  desc <- catch(renv_graph_description(record, cache = TRUE))
+  # For an unpinned dependency, start with the copy we would keep. If
+  # another package needs a newer version, phase 3 will resolve it again
+  # from the repositories, with that version's own dependencies (#2658).
+  reuse <-
+    reuse &&
+    is.null(sources[[package]]) &&
+    !renv_graph_pinned_record(package, records, pinned) &&
+    renv_record_source(record, normalize = TRUE) %in% c("repository", "bioconductor")
+
+  desc <- if (reuse) renv_graph_description_library(record)
+
+  if (is.null(desc))
+    desc <- catch(renv_graph_description(record, cache = TRUE))
+
   if (inherits(desc, "error")) {
     desc <- structure(list(),
       resolution_failed = TRUE,
@@ -746,6 +776,31 @@ renv_graph_description_cache <- function(record) {
   if (is.null(path))
     stopf("package '%s' is not available from the cache", record$Package)
 
+  renv_graph_description_installed(path, record)
+
+}
+
+renv_graph_description_library <- function(record) {
+
+  path <- renv_package_find(record$Package, lib.loc = renv_libpaths_all())
+  if (!nzchar(path))
+    return(NULL)
+
+  desc <- catch(renv_graph_description_installed(path, record))
+  if (inherits(desc, "error") || !identical(desc$Package, record$Package))
+    return(NULL)
+  if (!renv_version_valid(desc$Version))
+    return(NULL)
+  if (!is.null(record$Version) && !identical(record$Version, desc$Version))
+    return(NULL)
+
+  attr(desc, "installed") <- TRUE
+  desc
+
+}
+
+renv_graph_description_installed <- function(path, record) {
+
   # an installed DESCRIPTION also says how that copy was built and installed
   # ('Built', 'RemoteType', ...). leave those fields out, so that what's left
   # is what the package's sources declare, and the remote fields are those of
@@ -754,7 +809,7 @@ renv_graph_description_cache <- function(record) {
   pattern <- "^(?:Built$|Github|Remote(?!s$))"
   desc <- desc[grep(pattern, names(desc), perl = TRUE, invert = TRUE)]
 
-  # the repository the cached copy came from only stands in for one that the
+  # the repository the installed copy came from only stands in for one that the
   # record doesn't name; it's still needed then, as it's what tells a CRAN
   # package that declares 'biocViews' from a Bioconductor package
   desc[["Repository"]] <- record[["Repository"]] %||% desc[["Repository"]]
@@ -1440,6 +1495,19 @@ renv_graph_roots <- function(records, fields) {
 
 renv_graph_needs_update <- function(pkg, record, requirements) {
 
+  # When no suitable replacement was found, the installed copy still
+  # matches itself. Do not accept it on that basis alone.
+  if (isTRUE(attr(record, "installed", exact = TRUE))) {
+    reqs <- renv_graph_requirements_active(requirements[[pkg]], record)
+    failed <- which(renv_graph_unsatisfied(record$Version, reqs))
+    if (length(failed)) {
+      req <- reqs[failed[[1L]], ]
+      fmt <- "'%s' requires '%s %s %s', but version %s is installed"
+      stopf(fmt, req$RequiredBy, pkg, req$Require, req$Version, record$Version)
+    }
+    return(FALSE)
+  }
+
   # check whether the resolved version is already installed
   path <- renv_restore_find(pkg, record)
   if (nzchar(path))
@@ -1465,6 +1533,18 @@ renv_graph_needs_update <- function(pkg, record, requirements) {
 
 }
 
+renv_graph_build_deps <- function(desc, external) {
+
+  deps <- renv_graph_deps(desc)
+  if (is.null(desc$LinkingTo) || !length(external))
+    return(renv_graph_deps_expand(deps, external))
+
+  # A LinkingTo dependency supplies headers without loading its imports.
+  desc$LinkingTo <- NULL
+  union(deps, renv_graph_deps_expand(renv_graph_deps(desc), external))
+
+}
+
 renv_graph_adjacency <- function(descriptions, external = NULL) {
 
   packages <- names(descriptions)
@@ -1474,8 +1554,7 @@ renv_graph_adjacency <- function(descriptions, external = NULL) {
   # outside the set (e.g. linked from the cache) is followed when 'external'
   # describes it, since loading it still needs its own dependencies from the set
   adj <- lapply(descriptions, function(desc) {
-    deps <- renv_graph_deps(desc)
-    deps <- renv_graph_deps_expand(deps, external)
+    deps <- renv_graph_build_deps(desc, external)
     intersect(deps, packages)
   })
   names(adj) <- packages
@@ -2415,9 +2494,12 @@ renv_graph_install <- function(descriptions) {
     }
   }
 
-  # packages linked from the cache are not part of the graph, but packages
-  # depending on them still have to wait for their dependencies
-  external <- descriptions[names(cachehits)]
+  # Loading a retained or cached package still needs its runtime imports.
+  # Headers are only needed when the package itself is being built.
+  retained <- map_lgl(descriptions, function(desc) isTRUE(attr(desc, "installed", exact = TRUE)))
+  external <- descriptions[union(names(cachehits), packages[retained])]
+  for (pkg in names(external))
+    external[[pkg]]$LinkingTo <- NULL
 
   if (getRversion() >= "4.0") {
 
@@ -3188,8 +3270,7 @@ renv_graph_install_reasons <- function(errors, failed, descriptions, external = 
   # the packages in 'external', as in renv_graph_adjacency()
   skipped <- setdiff(failed, names(reasons))
   for (pkg in skipped) {
-    deps <- renv_graph_deps(descriptions[[pkg]])
-    deps <- renv_graph_deps_expand(deps, external)
+    deps <- renv_graph_build_deps(descriptions[[pkg]], external)
     deps_failed <- intersect(deps, failed)
     reasons[[pkg]] <- sprintf("dependency failed (%s)", paste(deps_failed, collapse = ", "))
   }
