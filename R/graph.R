@@ -1810,15 +1810,20 @@ renv_graph_url_repository_p3m <- function(desc) {
 
 }
 
-# the name of the configured repository whose index described a package;
-# NULL when it was described from elsewhere, e.g. the cellar
+# the name of the configured repository a package was described from. its
+# description names that repository, e.g. when it was read from an archived
+# tarball, or gives the URL of the index it was listed in. NULL when the
+# package was described from elsewhere, e.g. the cellar
 renv_graph_described_repository <- function(desc) {
 
   repository <- desc[["Repository"]]
-  if (!is.character(repository) || !grepl("://", repository, fixed = TRUE))
+  if (!is.character(repository) || length(repository) != 1L)
     return(NULL)
 
   repos <- getOption("repos")
+  if (!grepl("://", repository, fixed = TRUE))
+    return(if (repository %in% names(repos)) repository)
+
   matches <- which(renv_repos_matches(repos, renv_repos_baseurl(repository)))
   if (length(matches) && !is.null(names(repos)))
     names(repos)[[matches[[1L]]]]
@@ -2231,10 +2236,11 @@ renv_graph_install <- function(descriptions) {
 
     # make legacy retrieval use the records chosen by the graph, so each
     # package comes from the same source as its metadata. a request for a
-    # repository package gets the version described, and the repository it
-    # was described from, when it names neither: retrieval would otherwise
-    # take the newest version again, or the version from the first repository
-    # with it, either of which can have dependencies nothing resolved
+    # repository package gets the version described when it names none, and
+    # prefers the repository it was described from to the one it names:
+    # retrieval would otherwise take the newest version again, or the version
+    # from another repository, either of which can have dependencies nothing
+    # resolved. a strict record keeps the repository it is restricted to
     # https://github.com/rstudio/renv/issues/2684
     restore <- renv_restore_state()
     for (pkg in packages) {
@@ -2247,7 +2253,8 @@ renv_graph_install <- function(descriptions) {
       source <- renv_record_source(resolved, normalize = TRUE)
       if (source %in% c("repository", "bioconductor")) {
         resolved$Version <- resolved$Version %||% desc$Version
-        resolved$Repository <- resolved$Repository %||% renv_graph_described_repository(desc)
+        if (is.null(renv_restore_strict_repository(resolved)))
+          resolved$Repository <- renv_graph_described_repository(desc) %||% resolved$Repository
       }
 
       restore$records[[pkg]] <- resolved

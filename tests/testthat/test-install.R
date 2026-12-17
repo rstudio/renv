@@ -2234,11 +2234,7 @@ test_that("install() retrieves the version described when its download fails", {
 })
 
 # https://github.com/rstudio/renv/issues/2684
-test_that("install() retrieves a package from the repository it was described from when its download fails", {
-
-  renv_tests_scope()
-  renv_scope_envvars(RENV_PATHS_CACHE = renv_scope_tempfile("renv-cache-"))
-  init(bare = TRUE)
+test_that("install() retrieves a package from the repository it was described from when another one archives it", {
 
   # 'basil' keeps the first repository's index from being empty, as
   # write_PACKAGES() leaves an index alone when it finds no packages
@@ -2271,7 +2267,7 @@ test_that("install() retrieves a package from the repository it was described fr
   first <- getOption("repos")[["CRAN"]]
   secondpath <- renv_tests_scope_repos_custom(secondpkgs)
   second <- getOption("repos")[["CRAN"]]
-  renv_scope_options(repos = c(FIRST = first, SECOND = second))
+  repos <- c(FIRST = first, SECOND = second)
 
   # both repositories have archived their own build of the same version,
   # and only the second one's index still lists it
@@ -2286,11 +2282,50 @@ test_that("install() retrieves a package from the repository it was described fr
   contrib <- file.path(firstpath, "src/contrib")
   tools::write_PACKAGES(contrib, type = "source", latestOnly = FALSE)
 
-  install("spice")
-  expect_true(renv_package_installed("mint"))
+  # a request naming the first repository is described from the second one
+  # too, as the first one doesn't list the package. each request gets a
+  # library, cache and download tree of its own
+  for (request in c("spice", "FIRST::spice")) local({
 
-  desc <- renv_description_read(renv_package_find("spice"))
-  expect_equal(desc$Title, "Second")
+    renv_tests_scope(isolated = TRUE)
+    init(bare = TRUE)
+    renv_scope_options(repos = repos)
+
+    install(request)
+    expect_true(renv_package_installed("mint"))
+
+    desc <- renv_description_read(renv_package_find("spice"))
+    expect_equal(desc$Title, "Second", info = request)
+
+  })
+
+  # no index lists the package now, but the second repository's archive
+  # index does; the package is described from the tarball it lists
+  contrib <- file.path(secondpath, "src/contrib")
+  tools::write_PACKAGES(contrib, type = "source", latestOnly = FALSE)
+
+  meta <- file.path(contrib, "Meta")
+  ensure_directory(meta)
+  entries <- data.frame(size = 1024L, row.names = "spice/spice_2.0.0.tar.gz")
+  saveRDS(list(spice = entries), file = file.path(meta, "archive.rds"))
+
+  local({
+
+    renv_tests_scope(isolated = TRUE)
+    init(bare = TRUE)
+    renv_scope_options(
+      repos = repos,
+      renv.config.crandb.enabled = FALSE,
+      renv.install.allowArchivedPackages = TRUE
+    )
+
+    install("spice")
+    expect_true(renv_package_installed("mint"))
+
+    desc <- renv_description_read(renv_package_find("spice"))
+    expect_equal(desc$Title, "Second")
+
+  })
 
 })
 
