@@ -2331,14 +2331,10 @@ renv_graph_install <- function(descriptions) {
 
   entries <- list()
 
-  for (package in sort(setdiff(remaining, failed$data()))) {
+  # publish successful downloads even for packages blocked until a retry
+  for (package in names(downloaded)) {
 
     record <- downloaded[[package]]
-    if (is.null(record)) {
-      failed$push(package)
-      next
-    }
-
     type <- renv_graph_install_classify(record)
 
     # an archive downloaded to a private file can be published, now that we
