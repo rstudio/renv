@@ -1828,9 +1828,10 @@ renv_graph_provenance <- function(url, name) {
 # 'record' is another repository's package of the version described. it is
 # used when it declares the same dependencies, as e.g. a P3M binary of a CRAN
 # package does. otherwise, the package of that version in the repository it
-# was described from is used, of the type selected or the type described.
-# NULL when that repository doesn't list the version, e.g. it was described
-# from its archive: retrieval then gets it from there
+# was described from is used, of the type selected or the type described, if
+# that type may be installed. NULL when that repository doesn't list the
+# version as such, e.g. it was described from its archive: retrieval then
+# gets it from there, or fails
 renv_graph_url_repository_described <- function(desc, record, provenance) {
 
   package <- desc$Package
@@ -1850,7 +1851,8 @@ renv_graph_url_repository_described <- function(desc, record, provenance) {
   if (same)
     return(record)
 
-  for (pkgtype in unique(c(type, desc$Type %||% "source"))) {
+  pkgtypes <- unique(c(type, desc$Type %||% "source"))
+  for (pkgtype in intersect(pkgtypes, renv_graph_url_repository_types())) {
 
     entry <- catch(renv_available_packages_entry(
       package = package,
@@ -2096,8 +2098,9 @@ renv_graph_install_record <- function(desc) {
 
   record$Version <- record$Version %||% desc$Version
 
+  # retrieval looks for the commit in the record, as in renv_retrieve_repos()
   provenance <- attr(desc, "provenance", exact = TRUE)
-  commit <- all(c("RemoteUrl", "RemoteSha") %in% names(desc))
+  commit <- all(c("RemoteUrl", "RemoteSha") %in% names(record))
   if (is.null(provenance) || commit || !is.null(renv_restore_strict_repository(record)))
     return(record)
 

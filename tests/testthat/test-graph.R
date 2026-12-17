@@ -875,13 +875,51 @@ test_that("a failed download is retried from the repository the package was desc
   expect_equal(record$Version, "2.0.0")
   expect_null(attr(record, "strict"))
 
-  # a package stamped with the commit it was built from can still be
-  # retrieved from that commit
+  # a package stamped with the commit it was built from is only restricted
+  # when retrieval can't get it from that commit, as the record retrieved
+  # doesn't name the commit
   attr(desc, "provenance") <- provenance
   desc$RemoteUrl <- "https://github.com/user/spice"
   desc$RemoteSha <- "8d3c4f2"
   record <- renv_graph_install_record(desc)
+  expect_identical(renv_restore_strict_repository(record), provenance)
+
+  request$RemoteUrl <- desc$RemoteUrl
+  request$RemoteSha <- desc$RemoteSha
+  attr(desc, "record") <- request
+  record <- renv_graph_install_record(desc)
   expect_null(attr(record, "strict"))
+
+})
+
+# https://github.com/rstudio/renv/issues/2684
+test_that("a package described with other dependencies is only taken as a type that may be installed", {
+
+  renv_scope_options(pkgType = "binary")
+
+  # the repository listed first has a binary with other dependencies, and
+  # the one the package was described from only has the source
+  local_mocked_bindings(
+    renv_graph_url_repository_types = function() "binary",
+    renv_available_packages_entry = function(package, type, repos = NULL, filter = NULL, ...) {
+      if (is.null(repos))
+        return(data.frame(Package = package, Version = filter, Imports = "mint"))
+      if (identical(type, "binary"))
+        stop("no binary")
+      data.frame(Package = package, Version = filter, Name = "SECOND", Repository = repos)
+    }
+  )
+
+  provenance <- c(SECOND = "https://second.example.org")
+  desc <- list(Package = "spice", Version = "2.0.0", Type = "source")
+  record <- renv_record_tag(
+    record = list(Package = "spice", Version = "2.0.0"),
+    type   = "binary",
+    url    = "https://first.example.org/bin/contrib",
+    name   = "FIRST"
+  )
+
+  expect_null(renv_graph_url_repository_described(desc, record, provenance))
 
 })
 
