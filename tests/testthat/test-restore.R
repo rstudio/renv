@@ -1106,8 +1106,8 @@ test_that("restore(retry = TRUE) retries failed dependencies outside the request
   renv_tests_scope("breakfast")
   init()
 
-  # build from source, so that toast fails when bread is unavailable
-  renv_scope_options(renv.config.cache.enabled = FALSE)
+  # breakfast is blocked through toast when bread is unavailable
+  renv_scope_options(renv.config.cache.enabled = FALSE, renv.caution.verbose = TRUE)
 
   # record a non-existent version of bread, a dependency of toast
   lockfile <- renv_lockfile_load(project = getwd())
@@ -1121,7 +1121,11 @@ test_that("restore(retry = TRUE) retries failed dependencies outside the request
   # must resolve it to the latest available version rather than the same
   # unavailable lockfile version
   expect_warning(
-    restore(exclude = "bread", retry = TRUE),
+    expect_output(
+      restore(exclude = "bread", retry = TRUE),
+      "[breakfast]: dependency failed (toast)",
+      fixed = TRUE
+    ),
     "using dependencies from the latest version"
   )
   expect_true(renv_package_installed("toast"))
