@@ -2306,14 +2306,25 @@ renv_graph_install <- function(descriptions) {
   writef(header("Installing packages"))
   timer$tick()
 
-  # block dependents before failed downloads drop out of the install graph,
-  # following dependencies through packages already in the library
+  # follow dependencies through packages already in the library, both when
+  # a download fails and when scheduling the retry. the installed version
+  # can differ from the one resolved, and only its runtime dependencies matter
+  pending <- c(remaining, names(cachehits))
+  external <- descriptions[setdiff(packages, pending)]
+  for (pkg in names(external)) {
+    path <- renv_package_find(pkg, lib.loc = renv_libpaths_all())
+    if (nzchar(path)) {
+      desc <- catch(renv_description_read(path))
+      if (!inherits(desc, "error"))
+        external[[pkg]] <- desc
+    }
+    external[[pkg]]$LinkingTo <- NULL
+  }
+
+  # block dependents before failed downloads drop out of the install graph
   # https://github.com/rstudio/renv/issues/2682
-  installed <- NULL
   if (!failed$empty()) {
-    pending <- c(remaining, names(cachehits))
-    installed <- descriptions[setdiff(packages, pending)]
-    graph <- renv_graph_adjacency(descriptions[pending], external = installed)
+    graph <- renv_graph_adjacency(descriptions[pending], external = external)
     waiting <- setdiff(pending, failed$data())
     blocked <- renv_graph_blocked(graph$revadj, failed$data(), waiting)
     for (pkg in blocked) failed$push(pkg)
@@ -2439,13 +2450,12 @@ renv_graph_install <- function(descriptions) {
 
   # packages linked from the cache are not part of the graph, but packages
   # depending on them still have to wait for their dependencies
-  linked <- descriptions[names(cachehits)]
-  external <- c(installed, linked)
+  external <- c(external, descriptions[names(cachehits)])
 
   if (getRversion() >= "4.0") {
 
     # ready-queue event loop (live Kahn's algorithm)
-    graph <- renv_graph_adjacency(installdescs, external = linked)
+    graph <- renv_graph_adjacency(installdescs, external = external)
     indegree <- graph$indegree
     revadj <- graph$revadj
 
@@ -2923,7 +2933,7 @@ renv_graph_install <- function(descriptions) {
   } else {
 
     # R < 4.0 fallback: wave-based, pipe-based collection
-    waves <- renv_graph_waves(installdescs, external = linked)
+    waves <- renv_graph_waves(installdescs, external = external)
 
     remaining <- installnames
 
