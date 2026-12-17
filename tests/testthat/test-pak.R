@@ -1897,6 +1897,92 @@ test_that("restore() updates a dependency too old for a cached package with pak 
 
 })
 
+test_that("a transactional restore() puts back packages replaced from the cache if pak fails (#2659)", {
+
+  skip_on_cran()
+  skip_on_windows()
+  skip_if_not_installed("pak")
+  pak <- renv_namespace_load("pak")
+
+  tempcache <- renv_scope_tempfile("renv-tempcache-")
+  ensure_directory(tempcache)
+  renv_scope_envvars(RENV_PATHS_CACHE = tempcache)
+
+  # the lockfile records 'bread' 1.0.0, which is in the cache, and 'oatmeal',
+  # which isn't; the library has 'bread' 0.1.0 and no 'oatmeal'
+  renv_tests_scope(c("bread", "oatmeal"))
+  init()
+  library <- renv_paths_library()
+  unlink(list.files(library, full.names = TRUE))
+  unlink(renv_cache_list(packages = "oatmeal"), recursive = TRUE)
+  local({
+    renv_scope_options(
+      renv.config.pak.enabled    = FALSE,
+      renv.config.cache.enabled  = FALSE,
+      renv.config.auto.snapshot  = FALSE
+    )
+    quietly(install("bread@0.1.0"))
+  })
+
+  renv_scope_options(renv.config.pak.enabled = TRUE)
+  local_mocked_bindings(proceed = function(...) TRUE)
+  cache <- renv_cache_list(packages = "bread")
+
+  # pak fails, or the user declines pak's prompt, after 'bread' was linked
+  for (failure in c("simulated pak failure", "Aborted.")) {
+
+    local_mocked_bindings(
+      .package = "pak",
+      pkg_install = function(...) stop(failure, call. = FALSE)
+    )
+
+    expect_error(
+      quietly(restore(transactional = TRUE, prompt = TRUE)),
+      failure,
+      fixed = TRUE
+    )
+
+    expect_equal(list.files(library), "bread")
+    expect_length(list.files(library, "^[.]renv-backup-", all.files = TRUE), 0L)
+    expect_equal(renv_file_type(file.path(library, "bread")), "directory")
+    expect_equal(renv_package_version("bread"), "0.1.0")
+    expect_true(file.exists(file.path(cache, "DESCRIPTION")))
+
+  }
+
+  # once pak succeeds, 'bread' 0.1.0 is dropped
+  local_mocked_bindings(
+    .package = "pak",
+    pkg_install = function(...) data.frame(package = character(), type = character())
+  )
+
+  quietly(restore(transactional = TRUE, prompt = FALSE))
+  expect_equal(list.files(library), "bread")
+  expect_length(list.files(library, "^[.]renv-backup-", all.files = TRUE), 0L)
+  expect_equal(renv_package_version("bread"), "1.0.0")
+
+  # without a transaction, the packages from the cache stay
+  unlink(file.path(library, "bread"))
+  local({
+    renv_scope_options(
+      renv.config.pak.enabled    = FALSE,
+      renv.config.cache.enabled  = FALSE,
+      renv.config.auto.snapshot  = FALSE
+    )
+    quietly(install("bread@0.1.0"))
+  })
+
+  local_mocked_bindings(
+    .package = "pak",
+    pkg_install = function(...) stop("simulated pak failure", call. = FALSE)
+  )
+
+  expect_error(quietly(restore(transactional = FALSE, prompt = FALSE)))
+  expect_equal(list.files(library), "bread")
+  expect_equal(renv_package_version("bread"), "1.0.0")
+
+})
+
 test_that("restore() leaves a package to pak when the lockfile doesn't record a dependency (#1846)", {
 
   skip_on_cran()
