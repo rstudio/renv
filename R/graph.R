@@ -2306,6 +2306,18 @@ renv_graph_install <- function(descriptions) {
   writef(header("Installing packages"))
   timer$tick()
 
+  # block dependents before linking from the cache or dropping failed
+  # downloads from the install graph
+  # https://github.com/rstudio/renv/issues/2682
+  if (!failed$empty()) {
+    pending <- c(remaining, names(cachehits))
+    graph <- renv_graph_adjacency(descriptions[pending])
+    waiting <- setdiff(pending, failed$data())
+    blocked <- renv_graph_blocked(graph$revadj, failed$data(), waiting)
+    for (pkg in blocked) failed$push(pkg)
+    cachehits[blocked] <- NULL
+  }
+
   # install packages from the cache
   for (pkg in names(cachehits)) {
     entry <- cachehits[[pkg]]
@@ -2321,14 +2333,10 @@ renv_graph_install <- function(descriptions) {
 
   entries <- list()
 
-  for (package in sort(setdiff(remaining, failed$data()))) {
+  # publish successful downloads even for packages blocked until a retry
+  for (package in names(downloaded)) {
 
     record <- downloaded[[package]]
-    if (is.null(record)) {
-      failed$push(package)
-      next
-    }
-
     type <- renv_graph_install_classify(record)
 
     # an archive downloaded to a private file can be published, now that we
@@ -2346,18 +2354,6 @@ renv_graph_install <- function(descriptions) {
   }
 
   showstatus <- !testing() && !verbose && !ci()
-
-  # packages linked from the cache are not part of the graph, but packages
-  # depending on them still have to wait for their dependencies
-  external <- descriptions[names(cachehits)]
-
-  # block dependents before failed downloads drop out of the install graph
-  # https://github.com/rstudio/renv/issues/2682
-  if (!failed$empty()) {
-    graph <- renv_graph_adjacency(descriptions[remaining], external = external)
-    blocked <- renv_graph_blocked(graph$revadj, failed$data(), names(entries))
-    for (pkg in blocked) failed$push(pkg)
-  }
 
   installnames <- setdiff(names(entries), failed$data())
   installdescs <- descriptions[intersect(installnames, names(descriptions))]
@@ -2438,6 +2434,10 @@ renv_graph_install <- function(descriptions) {
       failed$push(pkg)
     }
   }
+
+  # packages linked from the cache are not part of the graph, but packages
+  # depending on them still have to wait for their dependencies
+  external <- descriptions[names(cachehits)]
 
   if (getRversion() >= "4.0") {
 
