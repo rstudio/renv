@@ -525,8 +525,9 @@ update <- function(packages = NULL,
   # repository dependencies of updates from other sources (#2658).
   binaries <- binaries %||% renv_update_binaries_types(project)
   validate <- if (length(binaries)) function(desc, reqs) {
-    if (!identical(desc$Version, updates[[desc$Package]]$Version))
-      renv_update_binaries_check(desc, reqs, records, binaries)
+    if (identical(desc$Version, updates[[desc$Package]]$Version))
+      return(desc)
+    renv_update_binaries_check(desc, reqs, records, binaries)
   }
 
   renv_install_packages(
@@ -545,7 +546,7 @@ renv_update_binaries_check <- function(desc, reqs, installed, types) {
 
   source <- renv_record_source(desc, normalize = TRUE)
   if (!source %in% c("repository", "bioconductor"))
-    return(invisible())
+    return(desc)
 
   # New dependencies have no installed version to keep. A package that
   # disappeared since we checked for updates is a different matter.
@@ -554,16 +555,22 @@ renv_update_binaries_check <- function(desc, reqs, installed, types) {
   if (!nzchar(path)) {
     if (!is.null(installed[[package]]))
       stopf("package '%s' is no longer installed", package)
-    return(invisible())
+    return(desc)
   }
 
   version <- renv_description_read(path)$Version
   if (!renv_version_gt(desc$Version, version))
-    return(invisible())
+    return(desc)
 
   missing <- renv_update_binaries_missing(desc, types)
-  if (empty(missing))
-    return(invisible())
+  if (empty(missing)) {
+    # A named repository request may have no version. Give sequential
+    # retrieval the version we checked so it cannot choose a newer one.
+    record <- attr(desc, "record", exact = TRUE)
+    if (!is.null(record) && is.null(record$Version))
+      attr(desc, "record")$Version <- desc$Version
+    return(desc)
+  }
 
   # Report the requirement that made the installed version unsuitable.
   fmt <- "'update.filter' is holding back '%s %s' (waiting for %s)"

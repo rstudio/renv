@@ -502,6 +502,45 @@ test_that("update.filter checks repository dependencies of a Git update", {
 
 })
 
+test_that("sequential retrieval keeps the version approved by update.filter", {
+
+  skip_on_cran()
+  renv_tests_scope(isolated = TRUE)
+  renv_scope_options(renv.index.enabled = FALSE)
+  init(bare = TRUE)
+  settings$use.cache(FALSE)
+
+  type <- if (renv_platform_windows()) "mac.binary.big-sur-arm64" else "win.binary"
+  settings$update.filter(type)
+  renv_tests_scope_repos_custom(list("Package: spice\nVersion: 2.0.0\nNeedsCompilation: yes"))
+  renv_tests_update_binary_index(type, "Package: spice\nVersion: 2.0.0")
+  first <- getOption("repos")[["CRAN"]]
+  renv_tests_scope_repos_custom(list(
+    "Package: spice\nVersion: 1.0.0\nNeedsCompilation: yes",
+    "Package: spice\nVersion: 3.0.0\nNeedsCompilation: yes",
+    "Package: sauce\nVersion: 1.0.0\nImports: spice\nRemotes: FIRST::spice",
+    "Package: pie\nVersion: 1.0.0\nImports: spice (>= 2.0.0)",
+    "Package: dish\nVersion: 1.0.0\nImports: sauce\nNeedsCompilation: no",
+    "Package: dish\nVersion: 2.0.0\nImports: sauce, pie\nNeedsCompilation: no"
+  ))
+  second <- getOption("repos")[["CRAN"]]
+  renv_scope_options(repos = c(FIRST = first, SECOND = second))
+  install(c("dish@1.0.0", "sauce@1.0.0", "spice@1.0.0"))
+
+  # Only FIRST's version has a binary. Force the sequential download
+  # path, which would otherwise select the latest version again.
+  urls <- renv_graph_urls
+  local_mocked_bindings(renv_graph_urls = function(descriptions) {
+    info <- urls(descriptions)
+    info$spice <- NULL
+    info
+  })
+  update("dish", prompt = FALSE)
+  expect_equal(renv_package_version("dish"), "2.0.0")
+  expect_equal(renv_package_version("spice"), "2.0.0")
+
+})
+
 test_that("update.filter uses compilation metadata from the selected repository", {
 
   renv_tests_scope()

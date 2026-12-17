@@ -317,13 +317,13 @@ renv_install_packages <- function(packages,
   library <- renv_libpaths_active()
   requirements <- renv_graph_requirements(descriptions, project = project)
   needed <- Filter(function(pkg) {
-    desc <- descriptions[[pkg]]
-    if (!renv_graph_needs_update(pkg, desc, requirements))
-      return(FALSE)
-    if (!is.null(validate))
-      validate(desc, requirements[[pkg]])
-    TRUE
+    renv_graph_needs_update(pkg, descriptions[[pkg]], requirements)
   }, names(descriptions))
+
+  if (!is.null(validate)) {
+    for (pkg in needed)
+      descriptions[[pkg]] <- validate(descriptions[[pkg]], requirements[[pkg]])
+  }
 
   if (empty(needed)) {
     writef("- All packages are already installed.")
