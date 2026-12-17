@@ -519,7 +519,7 @@ test_that("sequential retrieval keeps the version approved by update.filter", {
     "Package: spice\nVersion: 1.0.0\nNeedsCompilation: yes",
     "Package: spice\nVersion: 3.0.0\nNeedsCompilation: yes",
     "Package: sauce\nVersion: 1.0.0\nImports: spice\nRemotes: FIRST::spice",
-    "Package: pie\nVersion: 1.0.0\nImports: spice (>= 2.0.0)",
+    "Package: pie\nVersion: 1.0.0\nImports: spice (== 2.0.0)",
     "Package: dish\nVersion: 1.0.0\nImports: sauce\nNeedsCompilation: no",
     "Package: dish\nVersion: 2.0.0\nImports: sauce, pie\nNeedsCompilation: no"
   ))
@@ -539,9 +539,16 @@ test_that("sequential retrieval keeps the version approved by update.filter", {
   expect_equal(renv_package_version("dish"), "2.0.0")
   expect_equal(renv_package_version("spice"), "2.0.0")
 
+  # The same requirement can call for a downgrade. Falling back to
+  # the latest version would silently leave pie's requirement unmet.
+  install(c("dish@1.0.0", "spice@3.0.0"))
+  expect_equal(renv_package_version("spice"), "3.0.0")
+  update("dish", prompt = FALSE)
+  expect_equal(renv_package_version("spice"), "2.0.0")
+
 })
 
-test_that("update.filter uses compilation metadata from the selected repository", {
+test_that("update.filter uses compilation metadata from the download repository", {
 
   renv_tests_scope()
   renv_tests_scope_repos_custom(list("Package: spice\nVersion: 2.0.0\nNeedsCompilation: yes"))
@@ -557,8 +564,11 @@ test_that("update.filter uses compilation metadata from the selected repository"
     selected <- names(repos)[[2L]]
     spec <- paste0(selected, "::spice")
     desc <- renv_graph_init(spec)$spice
+    # The two versions tie, so the download comes from the first repository.
+    info <- renv_graph_urls(list(spice = desc))$spice
+    expect_identical(info$url, file.path(repos[[first]], "src/contrib/spice_2.0.0.tar.gz"))
     missing <- renv_update_binaries_missing(desc, "win.binary")
-    expect_identical(missing, if (selected == "compiled") "win.binary" else character())
+    expect_identical(missing, if (first == "compiled") "win.binary" else character())
   }
 
 })

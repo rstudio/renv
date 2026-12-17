@@ -548,6 +548,12 @@ renv_update_binaries_check <- function(desc, reqs, installed, types) {
   if (!source %in% c("repository", "bioconductor"))
     return(desc)
 
+  # A named repository request may have no version. Keep the selected
+  # version on sequential retrieval, even when no binary check is needed.
+  record <- attr(desc, "record", exact = TRUE)
+  if (!is.null(record) && is.null(record$Version))
+    attr(desc, "record")$Version <- desc$Version
+
   # New dependencies have no installed version to keep. A package that
   # disappeared since we checked for updates is a different matter.
   package <- desc$Package
@@ -563,14 +569,8 @@ renv_update_binaries_check <- function(desc, reqs, installed, types) {
     return(desc)
 
   missing <- renv_update_binaries_missing(desc, types)
-  if (empty(missing)) {
-    # A named repository request may have no version. Give sequential
-    # retrieval the version we checked so it cannot choose a newer one.
-    record <- attr(desc, "record", exact = TRUE)
-    if (!is.null(record) && is.null(record$Version))
-      attr(desc, "record")$Version <- desc$Version
+  if (empty(missing))
     return(desc)
-  }
 
   # Report the requirement that made the installed version unsuitable.
   fmt <- "'update.filter' is holding back '%s %s' (waiting for %s)"
@@ -646,12 +646,20 @@ renv_update_binaries_candidate <- function(record) {
 # what the version requires. empty when the repositories don't have it
 renv_update_binaries_entry <- function(record) {
 
+  # When repositories tie on version, the download can come from a
+  # different repository than the one named in Remotes.
+  prefer <- attr(record, "record", exact = TRUE)[["Repository"]]
+  if (!is.null(prefer)) {
+    urls <- renv_graph_urls(named(list(record), record$Package))
+    prefer <- urls[[record$Package]]$repourl %||% prefer
+  }
+
   entry <- catch(
     renv_available_packages_entry(
       package = record$Package,
       type    = "source",
       filter  = record$Version,
-      prefer  = attr(record, "record", exact = TRUE)[["Repository"]],
+      prefer  = prefer,
       quiet   = TRUE
     )
   )
