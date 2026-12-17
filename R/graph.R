@@ -1813,19 +1813,23 @@ renv_graph_url_repository_p3m <- function(desc) {
 
 }
 
-# the name of the configured repository a package was described from. its
-# description names that repository, e.g. when it was read from an archived
-# tarball, or gives the URL of the index it was listed in. NULL when the
-# package was described from elsewhere, e.g. the cellar
+# the name of the configured repository a package was described from: the
+# one whose archive it was found in, or whose index listed it. NULL when it
+# was described from elsewhere, e.g. the cellar or crandb. the 'Repository'
+# field of a DESCRIPTION read from a tarball is left alone: it says where
+# the package was built for, e.g. "CRAN", not where it was found
 renv_graph_described_repository <- function(desc) {
 
-  repository <- desc[["Repository"]]
-  if (!is.character(repository) || length(repository) != 1L)
-    return(NULL)
-
   repos <- getOption("repos")
-  if (!grepl("://", repository, fixed = TRUE))
-    return(if (repository %in% names(repos)) repository)
+
+  if (renv_record_archived(desc)) {
+    name <- attr(desc, "name", exact = TRUE)
+    return(if (is.character(name) && name %in% names(repos)) name)
+  }
+
+  repository <- desc[["Repository"]]
+  if (!is.character(repository) || !grepl("://", repository, fixed = TRUE))
+    return(NULL)
 
   matches <- which(renv_repos_matches(repos, renv_repos_baseurl(repository)))
   if (length(matches) && !is.null(names(repos)))
@@ -2238,12 +2242,13 @@ renv_graph_install <- function(descriptions) {
     }
 
     # make legacy retrieval use the records chosen by the graph, so each
-    # package comes from the same source as its metadata. a request for a
-    # repository package gets the version described when it names none, and
-    # prefers the repository it was described from to the one it names:
-    # retrieval would otherwise take the newest version again, or the version
-    # from another repository, either of which can have dependencies nothing
-    # resolved. a strict record keeps the repository it is restricted to
+    # package comes from the same source as its metadata. a repository
+    # package is retrieved at the version described, which a request without
+    # a version would otherwise look up again. a package described from one
+    # of the repositories is retrieved from that repository only, as another
+    # one's package of the same version can have other dependencies: the
+    # retrieval fails rather than install it. a strict record keeps the
+    # repository it is restricted to
     # https://github.com/rstudio/renv/issues/2684
     restore <- renv_restore_state()
     for (pkg in packages) {
@@ -2255,9 +2260,15 @@ renv_graph_install <- function(descriptions) {
 
       source <- renv_record_source(resolved, normalize = TRUE)
       if (source %in% c("repository", "bioconductor")) {
+
         resolved$Version <- resolved$Version %||% desc$Version
-        if (is.null(renv_restore_strict_repository(resolved)))
-          resolved$Repository <- renv_graph_described_repository(desc) %||% resolved$Repository
+
+        described <- renv_graph_described_repository(desc)
+        if (!is.null(described) && is.null(renv_restore_strict_repository(resolved))) {
+          resolved$Repository <- described
+          attr(resolved, "strict") <- getOption("repos")[described]
+        }
+
       }
 
       restore$records[[pkg]] <- resolved

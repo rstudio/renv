@@ -515,10 +515,19 @@ renv_restore_state <- function(key = NULL) {
 # are all left out, both when choosing a version and when downloading it.
 # the package cache and the cellar are still used.
 #
+# a record is also restricted this way when its 'strict' attribute has the
+# URL of a repository: renv_graph_install() retries a download that failed
+# only from the repository the package was described from
+# https://github.com/rstudio/renv/issues/2684
+#
 # 'record' may be a description resolved by renv_graph_resolve(). the record
 # it was resolved from then decides, as a description's 'Repository' is
 # whatever the source that described the package put there
 renv_restore_strict_repository <- function(record) {
+
+  restricted <- attr(record, "strict", exact = TRUE)
+  if (!is.null(restricted))
+    return(restricted)
 
   strict <- renv_restore_state(key = "strict") %||% FALSE
   if (!strict)

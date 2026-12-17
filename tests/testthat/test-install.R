@@ -2329,6 +2329,62 @@ test_that("install() retrieves a package from the repository it was described fr
 
 })
 
+# https://github.com/rstudio/renv/issues/2684
+test_that("install() doesn't retrieve another repository's package when its download fails", {
+
+  renv_tests_scope()
+  renv_scope_envvars(RENV_PATHS_CACHE = renv_scope_tempfile("renv-cache-"))
+  init(bare = TRUE)
+
+  # 'basil' keeps the first repository's index from being empty, as
+  # write_PACKAGES() leaves an index alone when it finds no packages
+  firstpkgs <- list(
+    heredoc("
+      Package: spice
+      Version: 2.0.0
+      Title: First
+    "),
+    heredoc("
+      Package: basil
+      Version: 1.0.0
+    ")
+  )
+
+  secondpkgs <- list(
+    heredoc("
+      Package: spice
+      Version: 2.0.0
+      Title: Second
+      Imports: mint
+    "),
+    heredoc("
+      Package: mint
+      Version: 1.0.0
+    ")
+  )
+
+  firstpath <- renv_tests_scope_repos_custom(firstpkgs)
+  first <- getOption("repos")[["CRAN"]]
+  secondpath <- renv_tests_scope_repos_custom(secondpkgs)
+  second <- getOption("repos")[["CRAN"]]
+  renv_scope_options(repos = c(FIRST = first, SECOND = second))
+
+  # only the first repository has archived its build of the version, and
+  # only the second one's index lists it, whose tarball is gone
+  contrib <- file.path(firstpath, "src/contrib")
+  archive <- file.path(contrib, "Archive/spice")
+  ensure_directory(archive)
+  tarball <- "spice_2.0.0.tar.gz"
+  file.rename(file.path(contrib, tarball), file.path(archive, tarball))
+  tools::write_PACKAGES(contrib, type = "source", latestOnly = FALSE)
+
+  unlink(file.path(secondpath, "src/contrib", tarball))
+
+  expect_error(install("spice"))
+  expect_false(renv_package_installed("spice"))
+
+})
+
 # https://github.com/rstudio/renv/issues/2662
 test_that("install() doesn't put a downloaded file that isn't an archive in the download cache", {
   skip_on_cran()

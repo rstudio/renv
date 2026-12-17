@@ -347,7 +347,9 @@
   And when a package requested without a version failed to download, the
   newest version was looked up again, and could be installed without the
   packages it depends on. The package is now downloaded from the repository
-  it was resolved from, at the version resolved. (#2684)
+  it was resolved from, at the version resolved. If that download fails,
+  the package is retrieved again from that repository only, its archive
+  included, and its installation fails if it isn't found there. (#2684)
 
 ## pak integration
 
