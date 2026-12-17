@@ -473,7 +473,6 @@ renv_download_parallel_supported_libcurl <- function() {
 renv_download_parallel_curl <- function(urls, destfiles, types, callback = NULL) {
 
   n <- length(urls)
-  names <- names(urls) %||% urls
 
   # ensure parent directories exist
   for (destfile in destfiles)
@@ -567,10 +566,7 @@ renv_download_parallel_curl <- function(urls, destfiles, types, callback = NULL)
     renv_download_parallel_curl_pipe(command, callback)
   }
 
-  # determine success by checking which destfiles exist and are non-empty
-  ok <- file.exists(destfiles) & (file.size(destfiles) > 0L)
-  names(ok) <- names
-  ok
+  renv_download_parallel_status(urls, destfiles)
 
 }
 
@@ -737,7 +733,6 @@ renv_download_parallel_curl_socket <- function(command, callback) {
 renv_download_parallel_libcurl <- function(urls, destfiles, types) {
 
   n <- length(urls)
-  names <- names(urls) %||% urls
 
   # ensure parent directories exist
   for (destfile in destfiles)
@@ -784,9 +779,43 @@ renv_download_parallel_libcurl <- function(urls, destfiles, types) {
 
   }
 
-  # determine success by checking which destfiles exist
+  renv_download_parallel_status(urls, destfiles)
+
+}
+
+# report which of the files a parallel download produced are usable: a file
+# must be nonempty and, if it is named as an archive, readable as one. a
+# server can answer a request with something else, such as an error page.
+# download() lists each archive, but that takes a tar process for each file;
+# here, an archive is only listed when its start doesn't show what it is. an
+# archive damaged further in instead fails when its package is installed
+renv_download_parallel_status <- function(urls, destfiles) {
+
   ok <- file.exists(destfiles) & (file.size(destfiles) > 0L)
-  names(ok) <- names
+
+  for (i in which(ok)) {
+
+    destfile <- destfiles[[i]]
+    if (renv_archive_type_ext(destfile) == "unknown")
+      next
+
+    # the start of an archive can't always be read in this process, e.g.
+    # when R can't decompress it; tar may still read the archive
+    if (!is.null(renv_archive_type_sniff(destfile)))
+      next
+
+    status <- renv_download_check_archive(destfile)
+    if (!inherits(status, "error"))
+      next
+
+    # remove the file, so that a retry doesn't take it for an earlier
+    # download that's still up to date; see download()
+    unlink(destfile)
+    ok[[i]] <- FALSE
+
+  }
+
+  names(ok) <- names(urls) %||% urls
   ok
 
 }

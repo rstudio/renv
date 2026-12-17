@@ -521,6 +521,50 @@ test_that("install() from a repository doesn't link a copy installed from a URL"
 
 })
 
+# https://github.com/rstudio/renv/issues/2662
+test_that("install() from a URL downloads a package again when its parallel download isn't an archive", {
+
+  skip_on_cran()
+  skip_if_not_installed("webfakes")
+  skip_if(is.null(renv_download_parallel_supported_curl()), "curl can't download in parallel")
+
+  # a server whose second answer, to the parallel download that follows the
+  # download made to resolve the URL, is an error page. it starts before
+  # renv_tests_scope() leaves it no library to load webfakes from
+  app <- webfakes::new_app()
+  app$locals$archive <- file.path(renv_tests_repopath(), "src/contrib/oatmeal_1.0.0.tar.gz")
+  app$locals$requests <- 0L
+  app$get("/oatmeal_1.0.0.tar.gz", function(req, res) {
+    req$app$locals$requests <- req$app$locals$requests + 1L
+    if (req$app$locals$requests == 2L)
+      return(res$send("<html>try again later</html>"))
+    archive <- req$app$locals$archive
+    res$set_type("application/gzip")$send(readBin(archive, "raw", file.size(archive)))
+  })
+  app$get("/requests", function(req, res) {
+    res$send(as.character(req$app$locals$requests))
+  })
+
+  server <- webfakes::new_app_process(app)
+  url <- server$url("/oatmeal_1.0.0.tar.gz")
+
+  renv_tests_scope()
+  renv_scope_envvars(
+    RENV_PATHS_CACHE = renv_scope_tempfile("renv-cache-"),
+    RENV_DOWNLOAD_METHOD = "curl"
+  )
+
+  install(url)
+  expect_true(renv_package_installed("oatmeal"))
+
+  # the archive was downloaded to resolve the URL, in parallel, and again
+  expect_equal(readLines(server$url("/requests"), warn = FALSE), "3")
+
+  path <- renv_paths_source("url", paste0(md5(url), ".tar.gz"))
+  expect_equal(renv_description_read(path)$Package, "oatmeal")
+
+})
+
 test_that("install() prefers cellar when available", {
 
   skip_on_cran()
@@ -2096,5 +2140,53 @@ test_that("the newest version of a package is described when binaries are used",
   record$Repository <- "FIRST"
   desc <- renv_graph_description_repository(record)
   expect_equal(desc$Version, "1.0.0")
+
+})
+
+# https://github.com/rstudio/renv/issues/2662
+test_that("install() doesn't put a downloaded file that isn't an archive in the download cache", {
+  skip_on_cran()
+  skip_if_not_installed("webfakes")
+  skip_if(is.null(renv_download_parallel_supported_curl()), "curl can't download in parallel")
+
+  descriptions <- list(
+    heredoc("
+      Package: readablearchive
+      Version: 1.0.0
+    "),
+    heredoc("
+      Package: unreadablearchive
+      Version: 1.0.0
+    ")
+  )
+
+  repopath <- renv_tests_scope_repos_custom(descriptions)
+  tarball <- file.path(repopath, "src/contrib/unreadablearchive_1.0.0.tar.gz")
+  writeBin(charToRaw("abcdef"), con = tarball)
+
+  # serve the repository over HTTP, as download() copies local files as-is.
+  # the server starts before renv_tests_scope() leaves it no library to load
+  # webfakes from
+  app <- webfakes::new_app()
+  app$use(webfakes::mw_static(root = repopath))
+  server <- webfakes::new_app_process(app)
+  url <- server$url()
+
+  renv_tests_scope()
+  renv_scope_options(repos = c(CRAN = url))
+  renv_scope_envvars(RENV_DOWNLOAD_METHOD = "curl")
+
+  # the file is downloaded again on its own, and rejected then
+  error <- catch(install(c("readablearchive", "unreadablearchive")))
+  expect_s3_class(error, "error")
+  expect_match(conditionMessage(error), "unreadablearchive: error downloading .*archive cannot be read")
+
+  # the other package in the batch was downloaded
+  readable <- renv_paths_source("repository", "readablearchive", "readablearchive_1.0.0.tar.gz")
+  expect_true(file.exists(readable))
+
+  trees <- c(renv_paths_source(), renv_paths_binary())
+  files <- list.files(trees, pattern = "^unreadablearchive", recursive = TRUE)
+  expect_length(files, 0L)
 
 })

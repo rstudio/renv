@@ -14,6 +14,13 @@ renv_archive_type <- function(archive) {
   if (!is.null(type))
     return(type)
 
+  renv_archive_type_ext(archive)
+
+}
+
+# the archive type that the file's name implies
+renv_archive_type_ext <- function(archive) {
+
   ext <- fileext(archive)
 
   # both R's internal tar and system tar detect the compression used
