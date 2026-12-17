@@ -192,12 +192,13 @@
 
 - When a failed restore is retried (with `renv::restore(retry = TRUE)`,
   or from the interactive retry prompt), only the packages that failed
-  to install are retried at their latest available versions. Packages
+  to download or install are retried at the latest version. Packages
   that were never attempted, because one of their dependencies failed,
   are now retried at the versions recorded in the lockfile, and at their
   latest available versions only if that fails in turn.
   ([\#2452](https://github.com/rstudio/renv/issues/2452),
-  [\#2578](https://github.com/rstudio/renv/issues/2578))
+  [\#2578](https://github.com/rstudio/renv/issues/2578),
+  [\#2682](https://github.com/rstudio/renv/issues/2682))
 
 - Fixed an issue where
   [`renv::install()`](https://rstudio.github.io/renv/dev/reference/install.md)
