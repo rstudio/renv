@@ -2098,3 +2098,51 @@ test_that("the newest version of a package is described when binaries are used",
   expect_equal(desc$Version, "1.0.0")
 
 })
+
+# https://github.com/rstudio/renv/issues/2662
+test_that("install() doesn't put a downloaded file that isn't an archive in the download cache", {
+  skip_on_cran()
+  skip_if_not_installed("webfakes")
+  skip_if(is.null(renv_download_parallel_supported_curl()), "curl can't download in parallel")
+
+  descriptions <- list(
+    heredoc("
+      Package: readablearchive
+      Version: 1.0.0
+    "),
+    heredoc("
+      Package: unreadablearchive
+      Version: 1.0.0
+    ")
+  )
+
+  repopath <- renv_tests_scope_repos_custom(descriptions)
+  tarball <- file.path(repopath, "src/contrib/unreadablearchive_1.0.0.tar.gz")
+  writeBin(charToRaw("abcdef"), con = tarball)
+
+  # serve the repository over HTTP, as download() copies local files as-is.
+  # the server starts before renv_tests_scope() leaves it no library to load
+  # webfakes from
+  app <- webfakes::new_app()
+  app$use(webfakes::mw_static(root = repopath))
+  server <- webfakes::new_app_process(app)
+  url <- server$url()
+
+  renv_tests_scope()
+  renv_scope_options(repos = c(CRAN = url))
+  renv_scope_envvars(RENV_DOWNLOAD_METHOD = "curl")
+
+  # the file is downloaded again on its own, and rejected then
+  error <- catch(install(c("readablearchive", "unreadablearchive")))
+  expect_s3_class(error, "error")
+  expect_match(conditionMessage(error), "unreadablearchive: error downloading .*archive cannot be read")
+
+  # the other package in the batch was downloaded
+  readable <- renv_paths_source("repository", "readablearchive", "readablearchive_1.0.0.tar.gz")
+  expect_true(file.exists(readable))
+
+  trees <- c(renv_paths_source(), renv_paths_binary())
+  files <- list.files(trees, pattern = "^unreadablearchive", recursive = TRUE)
+  expect_length(files, 0L)
+
+})

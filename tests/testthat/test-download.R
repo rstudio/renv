@@ -496,3 +496,47 @@ test_that("renv_download_parallel reports failure for bad URLs", {
   unlink(destfiles)
 
 })
+
+# https://github.com/rstudio/renv/issues/2662
+test_that("parallel downloads fail for a file named as an archive that isn't one", {
+  skip_on_cran()
+  skip_if_not_installed("webfakes")
+
+  renv_scope_tempdir()
+  dir.create("good")
+  writeLines(c("Package: good", "Version: 1.0.0"), con = "good/DESCRIPTION")
+  tar("good_1.0.0.tar.gz", files = "good", compression = "gzip", tar = "internal")
+  writeBin(charToRaw("abcdef"), con = "bad_1.0.0.tar.gz")
+
+  app <- webfakes::new_app()
+  app$use(webfakes::mw_static(root = getwd()))
+  server <- webfakes::new_app_process(app)
+
+  urls <- c(
+    good = server$url("/good_1.0.0.tar.gz"),
+    bad  = server$url("/bad_1.0.0.tar.gz")
+  )
+  types <- rep("repository", 2L)
+
+  backends <- list()
+  if (!is.null(renv_download_parallel_supported_curl()))
+    backends$curl <- renv_download_parallel_curl
+  if (!is.null(renv_download_parallel_supported_libcurl()) && capabilities("libcurl"))
+    backends$libcurl <- renv_download_parallel_libcurl
+
+  skip_if(length(backends) == 0L, "no parallel download backend available")
+
+  for (backend in backends) {
+
+    destdir <- renv_scope_tempfile("renv-parallel-archive-")
+    destfiles <- file.path(destdir, basename(urls))
+    ok <- backend(urls, destfiles, types)
+
+    # the other download in the batch still succeeds, and the file that
+    # isn't an archive is removed, for the package to be retrieved again
+    expect_equal(ok, c(good = TRUE, bad = FALSE))
+    expect_equal(file.exists(destfiles), c(TRUE, FALSE))
+
+  }
+
+})
