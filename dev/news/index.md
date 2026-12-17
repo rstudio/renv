@@ -384,6 +384,15 @@
 - renv now rejects downloaded package archives which cannot be read.
   ([\#2429](https://github.com/rstudio/renv/issues/2429))
 
+- Fixed an issue where
+  [`renv::install()`](https://rstudio.github.io/renv/dev/reference/install.md)
+  and
+  [`renv::restore()`](https://rstudio.github.io/renv/dev/reference/restore.md)
+  could save a downloaded file that was not a package archive, such as
+  an error page served in its place, to renv’s download cache. Such a
+  file is now downloaded again on its own, and rejected.
+  ([\#2662](https://github.com/rstudio/renv/issues/2662))
+
 - On Windows, renv no longer sets the `TAR` environment variable to
   `internal` for the whole R session. Doing so kept
   [`install.packages()`](https://rdrr.io/r/utils/install.packages.html)
