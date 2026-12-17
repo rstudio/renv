@@ -108,6 +108,14 @@
 
 ### Installing and restoring packages
 
+- When
+  [`renv::install()`](https://rstudio.github.io/renv/dev/reference/install.md)
+  or
+  [`renv::update()`](https://rstudio.github.io/renv/dev/reference/update.md)
+  keeps an installed dependency, it now follows the requirements of that
+  version. This avoids installing or updating packages needed only by a
+  newer version. ([\#2658](https://github.com/rstudio/renv/issues/2658))
+
 - On Linux, a binary package load failure now suggests installing the
   system library that provides the missing shared object.
   ([\#1834](https://github.com/rstudio/renv/issues/1834))
