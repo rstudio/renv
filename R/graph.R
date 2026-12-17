@@ -1584,6 +1584,18 @@ renv_graph_adjacency <- function(descriptions, external = NULL) {
 
 }
 
+# find the packages still waiting on a failed dependency, directly or indirectly
+renv_graph_blocked <- function(revadj, failed, waiting) {
+  blocked <- character()
+  pending <- failed
+  while (length(pending)) {
+    pending <- intersect(unlist(revadj[pending], use.names = FALSE), waiting)
+    pending <- setdiff(pending, blocked)
+    blocked <- c(blocked, pending)
+  }
+  blocked
+}
+
 renv_graph_sort <- function(descriptions) {
 
   packages <- names(descriptions)
@@ -2373,6 +2385,18 @@ renv_graph_install <- function(descriptions) {
   writef(header("Installing packages"))
   timer$tick()
 
+  # block dependents before linking from the cache or dropping failed
+  # downloads from the install graph
+  # https://github.com/rstudio/renv/issues/2682
+  if (!failed$empty()) {
+    pending <- c(remaining, names(cachehits))
+    graph <- renv_graph_adjacency(descriptions[pending])
+    waiting <- setdiff(pending, failed$data())
+    blocked <- renv_graph_blocked(graph$revadj, failed$data(), waiting)
+    for (pkg in blocked) failed$push(pkg)
+    cachehits[blocked] <- NULL
+  }
+
   # install packages from the cache
   for (pkg in names(cachehits)) {
     entry <- cachehits[[pkg]]
@@ -2388,14 +2412,10 @@ renv_graph_install <- function(descriptions) {
 
   entries <- list()
 
-  for (package in sort(setdiff(remaining, failed$data()))) {
+  # publish successful downloads even for packages blocked until a retry
+  for (package in names(downloaded)) {
 
     record <- downloaded[[package]]
-    if (is.null(record)) {
-      failed$push(package)
-      next
-    }
-
     type <- renv_graph_install_classify(record)
 
     # an archive downloaded to a private file can be published, now that we
@@ -2975,12 +2995,7 @@ renv_graph_install <- function(descriptions) {
     # attempted, so remember them separately from the packages which failed
     # themselves. packages stuck for another reason (a dependency cycle)
     # aren't waiting on a failure, so they are not blocked (#2452)
-    pending <- failed$data()
-    while (length(pending)) {
-      pending <- intersect(unlist(revadj[pending], use.names = FALSE), stuck)
-      pending <- setdiff(pending, blocked)
-      blocked <- c(blocked, pending)
-    }
+    blocked <- c(blocked, renv_graph_blocked(revadj, failed$data(), stuck))
 
     for (pkg in stuck) failed$push(pkg)
 

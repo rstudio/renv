@@ -134,10 +134,10 @@
 
 * When a failed restore is retried (with `renv::restore(retry = TRUE)`, or
   from the interactive retry prompt), only the packages that failed to
-  install are retried at their latest available versions. Packages that were
+  download or install are retried at the latest version. Packages that were
   never attempted, because one of their dependencies failed, are now retried
   at the versions recorded in the lockfile, and at their latest available
-  versions only if that fails in turn. (#2452, #2578)
+  versions only if that fails in turn. (#2452, #2578, #2682)
 
 * Fixed an issue where `renv::install()` did not install required dependencies
   (`Depends`, `Imports` and `LinkingTo`) when `dependencies` omitted any of
