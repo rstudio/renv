@@ -2184,14 +2184,17 @@ renv_graph_scope_setup <- function(scope = parent.frame()) {
 # the record that sequential retrieval gets a package from, for a package
 # the graph described. a repository package is retrieved at the version
 # described, which a request without a version would otherwise look up
-# again. a package described from a repository is retrieved from that
-# repository only, as another one's package of the same version can have
-# other dependencies: retrieval fails rather than install it. a strict
-# record keeps the repository it is restricted to, and a record naming the
-# commit its package was built from (r-universe, Bioconductor) can still be
-# retrieved from that commit
+# again. a package described from a repository is retrieved only from the
+# repository its download was planned from, when that is one of the
+# repositories, and then from the one it was described from: another
+# repository's package of the same version can have other dependencies, and
+# retrieval fails rather than install it. renv_graph_url_repository() only
+# plans a download from another repository whose package declares the
+# dependencies described. a strict record keeps the repository it is
+# restricted to, and a record naming the commit its package was built from
+# (r-universe, Bioconductor) can still be retrieved from that commit
 # https://github.com/rstudio/renv/issues/2684
-renv_graph_install_record <- function(desc) {
+renv_graph_install_record <- function(desc, info = NULL) {
 
   record <- attr(desc, "record", exact = TRUE)
   if (is.null(record))
@@ -2211,7 +2214,12 @@ renv_graph_install_record <- function(desc) {
   if (is.null(provenance) || commit || !is.null(renv_restore_strict_repository(record)))
     return(record)
 
-  attr(record, "strict") <- provenance
+  strict <- provenance
+  planned <- renv_repos_baseurl(info$repourl %||% "")
+  if (renv_repos_matches(planned, getOption("repos")) && !renv_repos_matches(planned, provenance))
+    strict <- c(renv_graph_provenance(planned, info$reponame), provenance)
+
+  attr(record, "strict") <- strict
   record
 
 }
@@ -2427,7 +2435,7 @@ renv_graph_install <- function(descriptions) {
     # package comes from the same source as its metadata
     restore <- renv_restore_state()
     for (pkg in packages) {
-      resolved <- renv_graph_install_record(descriptions[[pkg]])
+      resolved <- renv_graph_install_record(descriptions[[pkg]], urlinfo[[pkg]])
       if (!is.null(resolved))
         restore$records[[pkg]] <- resolved
     }

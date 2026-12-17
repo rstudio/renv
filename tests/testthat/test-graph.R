@@ -868,6 +868,20 @@ test_that("a failed download is retried from the repository the package was desc
   expect_equal(record$Version, "2.0.0")
   expect_identical(renv_restore_strict_repository(record), provenance)
 
+  # the download may have been planned from another of the repositories,
+  # whose package declares the dependencies described. it is retried there
+  # first
+  renv_scope_options(repos = c(FIRST = "https://first.example.org", provenance))
+  info <- list(repourl = "https://first.example.org/src/contrib", reponame = "FIRST")
+  record <- renv_graph_install_record(desc, info)
+  expected <- c(FIRST = "https://first.example.org", provenance)
+  expect_identical(renv_restore_strict_repository(record), expected)
+
+  # but not from somewhere that isn't one of the repositories, e.g. P3M
+  info <- list(repourl = "https://p3m.dev/cran/2024-01-15/src/contrib", reponame = "P3M")
+  record <- renv_graph_install_record(desc, info)
+  expect_identical(renv_restore_strict_repository(record), provenance)
+
   # a package described from elsewhere, e.g. crandb, can be retrieved from
   # any repository
   attr(desc, "provenance") <- NULL

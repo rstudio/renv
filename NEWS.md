@@ -354,7 +354,7 @@
   repository it was resolved from, unless the repository listed first has a
   package of that version with the same dependencies (as a P3M binary of a
   CRAN package does). If that download fails, the package is retrieved
-  again from that repository only, its archive included, and its
+  again only from those repositories, their archives included, and its
   installation fails if it isn't found there. (#2684)
 
 ## pak integration
