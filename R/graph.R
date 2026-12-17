@@ -487,6 +487,7 @@ renv_graph_description_repository <- function(record, cache = FALSE) {
         if (is.null(latest[[field]]))
           latest[[field]] <- desc[[field]]
 
+      attr(latest, "provenance") <- attr(desc, "provenance", exact = TRUE)
       return(as.list(latest))
 
     }
@@ -1677,16 +1678,16 @@ renv_graph_url_repository <- function(desc) {
     return(NULL)
 
   # when several repositories have this version, it is taken from the first
-  # one listed, which need not be the one the package was described from. a
-  # version named by crandb has no repository, and is left alone
+  # one listed, which need not be the one the package was described from.
+  # versions named elsewhere (crandb, P3M, the cellar) are left alone
   # https://github.com/rstudio/renv/issues/2684
   provenance <- if (is.null(pinned)) attr(desc, "provenance", exact = TRUE)
-  selected <- attr(record, "url", exact = TRUE)
+  selected <- renv_repos_baseurl(attr(record, "url", exact = TRUE) %||% "")
   tied <-
     !is.null(provenance) &&
-    !is.null(selected) &&
     identical(record$Version, version) &&
-    !renv_repos_matches(renv_repos_baseurl(selected), provenance)
+    renv_repos_matches(selected, repos %||% getOption("repos")) &&
+    !renv_repos_matches(selected, provenance)
 
   if (tied) {
     record <- renv_graph_url_repository_described(desc, record, provenance)
@@ -1828,41 +1829,36 @@ renv_graph_provenance <- function(url, name) {
 # 'record' is another repository's package of the version described. it is
 # used when it declares the same dependencies, as e.g. a P3M binary of a CRAN
 # package does. otherwise, the package of that version in the repository it
-# was described from is used, of the type selected or the type described, if
-# that type may be installed. NULL when that repository doesn't list the
-# version as such, e.g. it was described from its archive: retrieval then
-# gets it from there, or fails
+# was described from is used, of a type that may be installed, when it
+# declares those dependencies. NULL when there is none, e.g. the package was
+# described from that repository's archive: retrieval then gets it from
+# there, or fails
 renv_graph_url_repository_described <- function(desc, record, provenance) {
 
-  package <- desc$Package
-  version <- desc$Version
+  # the record doesn't have the dependencies its package declares. the first
+  # repository listed with the version has them, as it is the one selected
   type <- attr(record, "type", exact = TRUE) %||% "source"
-
   selected <- catch(renv_available_packages_entry(
-    package = package,
+    package = desc$Package,
     type    = type,
-    filter  = version
+    filter  = desc$Version
   ))
 
-  same <-
-    !inherits(selected, "error") &&
-    identical(renv_graph_dependency_fields(selected), renv_graph_dependency_fields(desc))
-
-  if (same)
+  if (!inherits(selected, "error") && renv_graph_dependencies_equal(selected, desc))
     return(record)
 
-  pkgtypes <- unique(c(type, desc$Type %||% "source"))
-  for (pkgtype in intersect(pkgtypes, renv_graph_url_repository_types())) {
+  types <- unique(c(type, desc$Type %||% "source"))
+  for (type in intersect(types, renv_graph_url_repository_types())) {
 
     entry <- catch(renv_available_packages_entry(
-      package = package,
-      type    = pkgtype,
+      package = desc$Package,
+      type    = type,
       repos   = provenance,
-      filter  = version
+      filter  = desc$Version
     ))
 
-    if (!inherits(entry, "error"))
-      return(renv_available_packages_record(entry, pkgtype))
+    if (!inherits(entry, "error") && renv_graph_dependencies_equal(entry, desc))
+      return(renv_available_packages_record(entry, type))
 
   }
 
@@ -1870,14 +1866,31 @@ renv_graph_url_repository_described <- function(desc, record, provenance) {
 
 }
 
-# the strong dependencies a package declares, without whitespace, so that
-# two repositories' packages of a version can be compared
-renv_graph_dependency_fields <- function(desc) {
-  fields <- c("Depends", "Imports", "LinkingTo")
-  map_chr(fields, function(field) {
-    value <- desc[[field]] %||% ""
-    if (is.na(value)) "" else gsub("[[:space:]]+", "", value)
-  })
+# whether two packages declare the same strong dependencies, in any order
+renv_graph_dependencies_equal <- function(lhs, rhs) {
+
+  for (field in c("Depends", "Imports", "LinkingTo")) {
+    lhskey <- renv_graph_dependencies_key(lhs[[field]])
+    rhskey <- renv_graph_dependencies_key(rhs[[field]])
+    if (!identical(lhskey, rhskey))
+      return(FALSE)
+  }
+
+  TRUE
+
+}
+
+renv_graph_dependencies_key <- function(field) {
+
+  if (is.character(field))
+    field <- gsub("[[:space:]]+", "", field)
+
+  parsed <- renv_description_parse_field(field)
+  if (is.null(parsed))
+    return(character())
+
+  sort(unique(paste(parsed$Package, parsed$Require, parsed$Version)))
+
 }
 
 # the package types to search, in preference order, when the record we're

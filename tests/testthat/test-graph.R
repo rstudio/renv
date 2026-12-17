@@ -923,6 +923,108 @@ test_that("a package described with other dependencies is only taken as a type t
 
 })
 
+# https://github.com/rstudio/renv/issues/2684
+test_that("a package described with other dependencies is only taken with the dependencies described", {
+
+  # the repository the package was described from has a binary and a source
+  # package of the version, which declare other dependencies
+  local_mocked_bindings(
+    renv_graph_url_repository_types = function() c("binary", "source"),
+    renv_available_packages_entry = function(package, type, repos = NULL, filter = NULL, ...) {
+      if (is.null(repos))
+        return(data.frame(Package = package, Version = filter, Imports = "parsley"))
+      imports <- if (identical(type, "binary")) "basil" else "mint"
+      data.frame(
+        Package    = package,
+        Version    = filter,
+        Imports    = imports,
+        Name       = "SECOND",
+        Repository = repos
+      )
+    }
+  )
+
+  provenance <- c(SECOND = "https://second.example.org")
+  desc <- list(Package = "spice", Version = "2.0.0", Type = "source", Imports = "mint")
+  record <- renv_record_tag(
+    record = list(Package = "spice", Version = "2.0.0"),
+    type   = "binary",
+    url    = "https://first.example.org/bin/contrib",
+    name   = "FIRST"
+  )
+
+  selected <- renv_graph_url_repository_described(desc, record, provenance)
+  expect_equal(attr(selected, "type"), "source")
+  expect_equal(selected$Imports, "mint")
+
+})
+
+test_that("renv_graph_dependencies_equal compares declarations in any order", {
+
+  lhs <- list(Imports = "mint, basil (>= 1.0)", Depends = NA_character_)
+  rhs <- list(Imports = "basil (>=1.0),\n    mint")
+  expect_true(renv_graph_dependencies_equal(lhs, rhs))
+
+  rhs <- list(Imports = "basil (>= 1.1), mint")
+  expect_false(renv_graph_dependencies_equal(lhs, rhs))
+
+  rhs <- list(Imports = "mint, basil (>= 1.0)", LinkingTo = "mint")
+  expect_false(renv_graph_dependencies_equal(lhs, rhs))
+
+})
+
+# https://github.com/rstudio/renv/issues/2684
+test_that("renv_graph_url_repository uses P3M's binary of a version described from an archive", {
+
+  renv_tests_scope()
+
+  # no repository lists the version, P3M has a binary of it, and the
+  # repository's archive described it
+  p3murl <- "https://p3m.dev/cran/2024-01-15/bin/macosx/big-sur-arm64/contrib/4.5"
+  local_mocked_bindings(
+    renv_available_packages_latest = function(package, ...) {
+      record <- list(Package = package, Version = "1.0.0", Source = "Repository")
+      renv_record_tag(record, type = "binary", url = p3murl, name = "P3M")
+    },
+    renv_available_packages_entry = function(...) stop("version not available")
+  )
+
+  desc <- list(Package = "bread", Version = "1.0.0", Source = "Repository", Imports = "toast")
+  attr(desc, "provenance") <- renv_graph_provenance(getOption("repos")[[1L]], "CRAN")
+
+  info <- renv_graph_url_repository(desc)
+  expect_equal(info$reponame, "P3M")
+
+})
+
+# https://github.com/rstudio/renv/issues/2684
+test_that("a version named by P3M keeps the provenance of what described it", {
+
+  renv_tests_scope()
+
+  provenance <- renv_graph_provenance(getOption("repos")[[1L]], "CRAN")
+  local_mocked_bindings(
+    renv_available_packages_entry = function(...) stop("version not available"),
+    renv_available_packages_latest = function(package, ...) {
+      record <- list(Package = package, Version = "1.0.0", Source = "Repository")
+      renv_record_tag(record, type = "binary", url = "https://p3m.dev/cran/2024-01-15", name = "P3M")
+    },
+    renv_graph_description_repository_version = function(record, ...) {
+      structure(
+        list(Package = record$Package, Version = record$Version, Imports = "toast"),
+        provenance = provenance
+      )
+    }
+  )
+
+  record <- list(Package = "bread", Source = "Repository")
+  desc <- renv_graph_description_repository(record)
+
+  expect_equal(desc$Imports, "toast")
+  expect_identical(attr(desc, "provenance"), provenance)
+
+})
+
 test_that("renv_graph_url_repository prefers a P3M binary over the source archive", {
 
   renv_tests_scope()
