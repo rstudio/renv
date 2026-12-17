@@ -498,6 +498,26 @@
   for example, `[134 kB in 32s]` rather than `[134 kB in 32ms]`.
   ([\#2616](https://github.com/rstudio/renv/issues/2616))
 
+- Fixed an issue where
+  [`renv::install()`](https://rstudio.github.io/renv/dev/reference/install.md)
+  and
+  [`renv::restore()`](https://rstudio.github.io/renv/dev/reference/restore.md)
+  could install a package other than the one whose dependencies they had
+  resolved. When several repositories had the same version of a package,
+  it was downloaded from the first of them, even when the repository
+  named in the request (as in
+  `renv::install("<repository>::<package>")`) or in the lockfile had a
+  build of that version with other dependencies. And when a package
+  requested without a version failed to download, the newest version was
+  looked up again, and could be installed without the packages it
+  depends on. A package is now downloaded at the version resolved, from
+  the repository it was resolved from, unless the repository listed
+  first has a package of that version with the same dependencies (as a
+  P3M binary of a CRAN package does). If that download fails, the
+  package is retrieved again only from those repositories, their
+  archives included, and its installation fails if it isn’t found there.
+  ([\#2684](https://github.com/rstudio/renv/issues/2684))
+
 ### pak integration
 
 - [`renv::restore()`](https://rstudio.github.io/renv/dev/reference/restore.md)
