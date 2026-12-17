@@ -320,10 +320,8 @@ renv_install_packages <- function(packages,
     renv_graph_needs_update(pkg, descriptions[[pkg]], requirements)
   }, names(descriptions))
 
-  if (!is.null(validate)) {
-    for (pkg in needed)
-      descriptions[[pkg]] <- validate(descriptions[[pkg]], requirements[[pkg]])
-  }
+  if (!is.null(validate))
+    descriptions[needed] <- validate(descriptions[needed], requirements)
 
   if (empty(needed)) {
     writef("- All packages are already installed.")
