@@ -419,7 +419,9 @@ renv_graph_description_repository <- function(record, cache = FALSE) {
     if (is.null(version))
       entry <- renv_graph_description_repository_latest(entry, repos, prefer)
 
-    return(as.list(entry))
+    desc <- as.list(entry)
+    attr(desc, "provenance") <- renv_graph_provenance(entry$Repository, entry$Name)
+    return(desc)
 
   }
 
@@ -812,6 +814,7 @@ renv_graph_description_archive_enrich <- function(record) {
     if (is.null(record[[field]]))
       record[[field]] <- desc[[field]]
 
+  attr(record, "provenance") <- attr(desc, "provenance", exact = TRUE)
   record
 
 }
@@ -831,8 +834,9 @@ renv_graph_description_archive <- function(record) {
   destfile <- renv_retrieve_path(record, type = "source", name = name)
   ensure_parent_directory(destfile)
 
-  for (repo in repos) {
+  for (i in seq_along(repos)) {
 
+    repo <- repos[[i]]
     root <- renv_retrieve_repos_archive_root(repo, record)
     if (is.null(root))
       next
@@ -843,8 +847,14 @@ renv_graph_description_archive <- function(record) {
       next
 
     desc <- catch(renv_description_read(path))
-    if (!inherits(desc, "error"))
-      return(as.list(desc))
+    if (inherits(desc, "error"))
+      next
+
+    # the 'Repository' field of the DESCRIPTION says what the package was
+    # built for, e.g. "CRAN", not where it was found
+    desc <- as.list(desc)
+    attr(desc, "provenance") <- renv_graph_provenance(repo, names(repos)[i])
+    return(desc)
 
   }
 
@@ -1667,30 +1677,21 @@ renv_graph_url_repository <- function(desc) {
     return(NULL)
 
   # when several repositories have this version, it is taken from the first
-  # one listed. take it from the repository the package was described from,
-  # whose package can have other dependencies, when that one has it as the
-  # type selected. the repositories are not reordered for the lookup above,
-  # as their indexes are cached by the order they're listed in
+  # one listed, which need not be the one the package was described from. a
+  # version named by crandb has no repository, and is left alone
   # https://github.com/rstudio/renv/issues/2684
-  # a version named by crandb has no repository, and is left alone
-  described <- if (is.null(pinned)) renv_graph_described_repository(desc)
-  selected <- attr(record, "name", exact = TRUE)
+  provenance <- if (is.null(pinned)) attr(desc, "provenance", exact = TRUE)
+  selected <- attr(record, "url", exact = TRUE)
   tied <-
-    !is.null(described) &&
+    !is.null(provenance) &&
     !is.null(selected) &&
     identical(record$Version, version) &&
-    !identical(selected, described)
+    !renv_repos_matches(renv_repos_baseurl(selected), provenance)
 
   if (tied) {
-    type <- attr(record, "type", exact = TRUE) %||% "source"
-    entry <- catch(renv_available_packages_entry(
-      package = package,
-      type    = type,
-      filter  = version,
-      prefer  = described
-    ))
-    if (!inherits(entry, "error"))
-      record <- renv_available_packages_record(entry, type)
+    record <- renv_graph_url_repository_described(desc, record, provenance)
+    if (is.null(record))
+      return(NULL)
   }
 
   # the repositories may only have this version as source, and the cellar a
@@ -1813,28 +1814,68 @@ renv_graph_url_repository_p3m <- function(desc) {
 
 }
 
-# the name of the configured repository a package was described from: the
-# one whose archive it was found in, or whose index listed it. NULL when it
-# was described from elsewhere, e.g. the cellar or crandb. the 'Repository'
-# field of a DESCRIPTION read from a tarball is left alone: it says where
-# the package was built for, e.g. "CRAN", not where it was found
-renv_graph_described_repository <- function(desc) {
+# the repository a package was described from: the URL of the repository
+# whose index listed it, or whose archive served the tarball it was read
+# from, named by that repository's name. a description has it as its
+# 'provenance' attribute; descriptions from elsewhere (crandb, the cache, the
+# cellar, a git commit) have none
+renv_graph_provenance <- function(url, name) {
+  provenance <- renv_repos_baseurl(url)
+  names(provenance) <- if (is.character(name) && nzchar(name)) name else provenance
+  provenance
+}
 
-  repos <- getOption("repos")
+# 'record' is another repository's package of the version described. it is
+# used when it declares the same dependencies, as e.g. a P3M binary of a CRAN
+# package does. otherwise, the package of that version in the repository it
+# was described from is used, of the type selected or the type described.
+# NULL when that repository doesn't list the version, e.g. it was described
+# from its archive: retrieval then gets it from there
+renv_graph_url_repository_described <- function(desc, record, provenance) {
 
-  if (renv_record_archived(desc)) {
-    name <- attr(desc, "name", exact = TRUE)
-    return(if (is.character(name) && name %in% names(repos)) name)
+  package <- desc$Package
+  version <- desc$Version
+  type <- attr(record, "type", exact = TRUE) %||% "source"
+
+  selected <- catch(renv_available_packages_entry(
+    package = package,
+    type    = type,
+    filter  = version
+  ))
+
+  same <-
+    !inherits(selected, "error") &&
+    identical(renv_graph_dependency_fields(selected), renv_graph_dependency_fields(desc))
+
+  if (same)
+    return(record)
+
+  for (pkgtype in unique(c(type, desc$Type %||% "source"))) {
+
+    entry <- catch(renv_available_packages_entry(
+      package = package,
+      type    = pkgtype,
+      repos   = provenance,
+      filter  = version
+    ))
+
+    if (!inherits(entry, "error"))
+      return(renv_available_packages_record(entry, pkgtype))
+
   }
 
-  repository <- desc[["Repository"]]
-  if (!is.character(repository) || !grepl("://", repository, fixed = TRUE))
-    return(NULL)
+  NULL
 
-  matches <- which(renv_repos_matches(repos, renv_repos_baseurl(repository)))
-  if (length(matches) && !is.null(names(repos)))
-    names(repos)[[matches[[1L]]]]
+}
 
+# the strong dependencies a package declares, without whitespace, so that
+# two repositories' packages of a version can be compared
+renv_graph_dependency_fields <- function(desc) {
+  fields <- c("Depends", "Imports", "LinkingTo")
+  map_chr(fields, function(field) {
+    value <- desc[[field]] %||% ""
+    if (is.na(value)) "" else gsub("[[:space:]]+", "", value)
+  })
 }
 
 # the package types to search, in preference order, when the record we're
@@ -2033,6 +2074,37 @@ renv_graph_scope_setup <- function(scope = parent.frame()) {
 
 }
 
+
+# the record that sequential retrieval gets a package from, for a package
+# the graph described. a repository package is retrieved at the version
+# described, which a request without a version would otherwise look up
+# again. a package described from a repository is retrieved from that
+# repository only, as another one's package of the same version can have
+# other dependencies: retrieval fails rather than install it. a strict
+# record keeps the repository it is restricted to, and a package stamped
+# with the commit it was built from can still be retrieved from that commit
+# https://github.com/rstudio/renv/issues/2684
+renv_graph_install_record <- function(desc) {
+
+  record <- attr(desc, "record", exact = TRUE)
+  if (is.null(record))
+    return(NULL)
+
+  source <- renv_record_source(record, normalize = TRUE)
+  if (!source %in% c("repository", "bioconductor"))
+    return(record)
+
+  record$Version <- record$Version %||% desc$Version
+
+  provenance <- attr(desc, "provenance", exact = TRUE)
+  commit <- all(c("RemoteUrl", "RemoteSha") %in% names(desc))
+  if (is.null(provenance) || commit || !is.null(renv_restore_strict_repository(record)))
+    return(record)
+
+  attr(record, "strict") <- provenance
+  record
+
+}
 
 renv_graph_install <- function(descriptions) {
 
@@ -2242,37 +2314,12 @@ renv_graph_install <- function(descriptions) {
     }
 
     # make legacy retrieval use the records chosen by the graph, so each
-    # package comes from the same source as its metadata. a repository
-    # package is retrieved at the version described, which a request without
-    # a version would otherwise look up again. a package described from one
-    # of the repositories is retrieved from that repository only, as another
-    # one's package of the same version can have other dependencies: the
-    # retrieval fails rather than install it. a strict record keeps the
-    # repository it is restricted to
-    # https://github.com/rstudio/renv/issues/2684
+    # package comes from the same source as its metadata
     restore <- renv_restore_state()
     for (pkg in packages) {
-
-      desc <- descriptions[[pkg]]
-      resolved <- attr(desc, "record", exact = TRUE)
-      if (is.null(resolved))
-        next
-
-      source <- renv_record_source(resolved, normalize = TRUE)
-      if (source %in% c("repository", "bioconductor")) {
-
-        resolved$Version <- resolved$Version %||% desc$Version
-
-        described <- renv_graph_described_repository(desc)
-        if (!is.null(described) && is.null(renv_restore_strict_repository(resolved))) {
-          resolved$Repository <- described
-          attr(resolved, "strict") <- getOption("repos")[described]
-        }
-
-      }
-
-      restore$records[[pkg]] <- resolved
-
+      resolved <- renv_graph_install_record(descriptions[[pkg]])
+      if (!is.null(resolved))
+        restore$records[[pkg]] <- resolved
     }
 
     # sequential fallback for unsupported sources or failed parallel downloads;

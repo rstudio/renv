@@ -772,7 +772,116 @@ test_that("renv_graph_url_repository leaves an untagged record of the version de
     Repository = repourl
   )
 
+  attr(desc, "provenance") <- renv_graph_provenance(repourl, "CRAN")
   expect_null(renv_graph_url_repository(desc))
+
+})
+
+# https://github.com/rstudio/renv/issues/2684
+test_that("renv_graph_url_repository takes another repository's package of a version with the same dependencies", {
+
+  renv_tests_scope()
+
+  renv_tests_scope_repos_custom(list(
+    heredoc("
+      Package: spice
+      Version: 2.0.0
+      Title: First
+      Imports: mint
+    ")
+  ))
+  first <- getOption("repos")[["CRAN"]]
+
+  renv_tests_scope_repos_custom(list(
+    heredoc("
+      Package: spice
+      Version: 2.0.0
+      Title: Second
+      Imports: mint
+    ")
+  ))
+  second <- getOption("repos")[["CRAN"]]
+
+  renv_scope_options(repos = c(FIRST = first, SECOND = second))
+
+  record <- list(Package = "spice", Source = "Repository", Repository = "SECOND")
+  desc <- renv_graph_description_repository(record)
+  expect_identical(attr(desc, "provenance"), c(SECOND = second))
+
+  # the package listed first is used, as e.g. a P3M binary of a CRAN package
+  # is, as it has the same dependencies as the one described
+  info <- renv_graph_url_repository(desc)
+  expect_equal(info$reponame, "FIRST")
+
+})
+
+# https://github.com/rstudio/renv/issues/2684
+test_that("an archived DESCRIPTION's provenance is the repository that served it", {
+
+  renv_tests_scope()
+
+  renv_tests_scope_repos_custom(list(
+    heredoc("
+      Package: basil
+      Version: 1.0.0
+    ")
+  ))
+  first <- getOption("repos")[["CRAN"]]
+
+  # the second repository's package says it was built for the first one
+  description <- sprintf(heredoc("
+    Package: spice
+    Version: 1.0.0
+    Repository: %s
+  "), first)
+  secondpath <- renv_tests_scope_repos_custom(list(description))
+  second <- getOption("repos")[["CRAN"]]
+
+  contrib <- file.path(secondpath, "src/contrib")
+  archive <- file.path(contrib, "Archive/spice")
+  ensure_directory(archive)
+  tarball <- "spice_1.0.0.tar.gz"
+  file.rename(file.path(contrib, tarball), file.path(archive, tarball))
+
+  # the first repository's archive, asked first, doesn't have the package
+  renv_scope_options(repos = c(FIRST = first, SECOND = second))
+  record <- list(Package = "spice", Version = "1.0.0", Source = "Repository")
+  desc <- renv_graph_description_archive(record)
+
+  expect_equal(desc$Repository, first)
+  expect_identical(attr(desc, "provenance"), c(SECOND = second))
+
+})
+
+# https://github.com/rstudio/renv/issues/2684
+test_that("a failed download is retried from the repository the package was described from", {
+
+  provenance <- c(SECOND = "https://second.example.org")
+  request <- list(Package = "spice", Source = "Repository")
+  desc <- structure(
+    list(Package = "spice", Version = "2.0.0", Source = "Repository"),
+    record     = request,
+    provenance = provenance
+  )
+
+  record <- renv_graph_install_record(desc)
+  expect_equal(record$Version, "2.0.0")
+  expect_identical(renv_restore_strict_repository(record), provenance)
+
+  # a package described from elsewhere, e.g. crandb, can be retrieved from
+  # any repository
+  attr(desc, "provenance") <- NULL
+  record <- renv_graph_install_record(desc)
+  expect_equal(record$Version, "2.0.0")
+  expect_null(attr(record, "strict"))
+
+  # a package stamped with the commit it was built from can still be
+  # retrieved from that commit
+  attr(desc, "provenance") <- provenance
+  desc$RemoteUrl <- "https://github.com/user/spice"
+  desc$RemoteSha <- "8d3c4f2"
+  record <- renv_graph_install_record(desc)
+  expect_null(attr(record, "strict"))
 
 })
 

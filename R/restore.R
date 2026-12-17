@@ -516,8 +516,8 @@ renv_restore_state <- function(key = NULL) {
 # the package cache and the cellar are still used.
 #
 # a record is also restricted this way when its 'strict' attribute has the
-# URL of a repository: renv_graph_install() retries a download that failed
-# only from the repository the package was described from
+# URL of a repository: a download that failed is retried only from the
+# repository the package was described from; see renv_graph_install_record()
 # https://github.com/rstudio/renv/issues/2684
 #
 # 'record' may be a description resolved by renv_graph_resolve(). the record
