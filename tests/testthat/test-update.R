@@ -568,6 +568,55 @@ test_that("the 'binary' filter waits for binaries in repositories activated by r
 
 })
 
+test_that("the 'binary' filter keeps waiting for binaries of an unreachable repository", {
+
+  skip_on_cran()
+  skip_if(!nzchar(Sys.which("git")), "git is not installed")
+  renv_tests_scope(isolated = TRUE)
+  renv_scope_options(renv.index.enabled = FALSE)
+  init(bare = TRUE)
+
+  settings$update.filter("binary")
+  renv_tests_scope_repos_custom(list(
+    "Package: caraway\nVersion: 1.0.0\nNeedsCompilation: yes",
+    "Package: caraway\nVersion: 2.0.0\nNeedsCompilation: yes"
+  ))
+
+  repo <- renv_tests_git_init()
+  url <- paste0("file://", renv_path_normalize(repo))
+  renv_tests_git_scope_spec("baker/bread", list(url = url, repo = "bread"))
+  renv_tests_git_commit(repo, "1.0.0", depends = "caraway")
+  install(c("baker/bread", "caraway@1.0.0"))
+  renv_tests_git_commit(repo, "2.0.0", depends = "caraway (>= 2.0.0)")
+
+  # The index of these binaries times out, so they may yet be available.
+  # update() holds back caraway 2.0.0, which bread now requires.
+  unreachable <- setdiff(renv_pkgtype_cran(), .Platform$pkgType)[[1L]]
+  query <- renv_available_packages_query_impl
+  local_mocked_bindings(renv_available_packages_query_impl = function(url, type, errors) {
+
+    if (type != unreachable)
+      return(query(url, type, errors))
+
+    error <- simpleError("Timeout was reached")
+    error$method <- "curl"
+    error$status <- 28L
+    assign(url, list(error), envir = errors)
+    NULL
+
+  })
+
+  expected <- sprintf(
+    "'bread' requires 'caraway >= 2.0.0', but 'update.filter' is holding back 'caraway 2.0.0' (waiting for %s)",
+    unreachable
+  )
+
+  expect_error(update(prompt = FALSE), expected, fixed = TRUE)
+  expect_equal(renv_package_version("bread"), "1.0.0")
+  expect_equal(renv_package_version("caraway"), "1.0.0")
+
+})
+
 test_that("sequential retrieval keeps the version approved by update.filter", {
 
   skip_on_cran()

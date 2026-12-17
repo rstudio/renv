@@ -550,6 +550,9 @@ update <- function(packages = NULL,
 # update that declares biocViews, so the binaries to wait for are only
 # known now (#2687). The updates found above were checked against the
 # types known then ('checked'), and only need checking for the others.
+# The types known then are kept: a type kept because its repository was
+# unreachable isn't seen as unreachable again, as the failed index query
+# is memoized for the rest of this call.
 renv_update_binaries_validate <- function(descriptions,
                                           requirements,
                                           updates,
@@ -557,7 +560,7 @@ renv_update_binaries_validate <- function(descriptions,
                                           checked,
                                           project)
 {
-  types <- renv_update_binaries_types(project)
+  types <- union(checked, renv_update_binaries_types(project))
 
   for (package in names(descriptions)) {
 
