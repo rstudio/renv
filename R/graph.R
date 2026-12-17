@@ -2096,8 +2096,9 @@ renv_graph_scope_setup <- function(scope = parent.frame()) {
 # again. a package described from a repository is retrieved from that
 # repository only, as another one's package of the same version can have
 # other dependencies: retrieval fails rather than install it. a strict
-# record keeps the repository it is restricted to, and a package stamped
-# with the commit it was built from can still be retrieved from that commit
+# record keeps the repository it is restricted to, and a record naming the
+# commit its package was built from (r-universe, Bioconductor) can still be
+# retrieved from that commit
 # https://github.com/rstudio/renv/issues/2684
 renv_graph_install_record <- function(desc) {
 
@@ -2113,7 +2114,9 @@ renv_graph_install_record <- function(desc) {
 
   # retrieval looks for the commit in the record, as in renv_retrieve_repos()
   provenance <- attr(desc, "provenance", exact = TRUE)
-  commit <- all(c("RemoteUrl", "RemoteSha") %in% names(record))
+  commit <-
+    all(c("RemoteUrl", "RemoteSha") %in% names(record)) ||
+    all(c("git_url", "git_last_commit") %in% names(record))
   if (is.null(provenance) || commit || !is.null(renv_restore_strict_repository(record)))
     return(record)
 

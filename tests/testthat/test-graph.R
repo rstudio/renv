@@ -890,6 +890,17 @@ test_that("a failed download is retried from the repository the package was desc
   record <- renv_graph_install_record(desc)
   expect_null(attr(record, "strict"))
 
+  # as can a Bioconductor record naming the commit it was built from
+  request <- list(
+    Package         = "spice",
+    Source          = "Bioconductor",
+    git_url         = "https://git.bioconductor.org/packages/spice",
+    git_last_commit = "8d3c4f2"
+  )
+  attr(desc, "record") <- request
+  record <- renv_graph_install_record(desc)
+  expect_null(attr(record, "strict"))
+
 })
 
 # https://github.com/rstudio/renv/issues/2684
