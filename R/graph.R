@@ -1630,12 +1630,8 @@ renv_graph_url_repository <- function(desc) {
   # this handles binary vs source selection (including P3M),
   # NeedsCompilation checks, and toolchain availability
   #
-  # the repository the package was described from is asked first, so that
-  # the newest version it has is downloaded from there and not from another
-  # repository with the same version, whose package can have other
-  # dependencies. it is included when it's not one of the repositories, so
-  # that packages only available on non-standard repositories can be found
-  # https://github.com/rstudio/renv/issues/2684
+  # include custom repository URL (if any) so packages only
+  # available on non-standard repositories can be found.
   #
   # a strict record is only looked for in the repository it names. P3M and
   # crandb are not that repository, so neither is asked
@@ -1645,11 +1641,8 @@ renv_graph_url_repository <- function(desc) {
   repos <- pinned %||% if (is.character(repository) && grepl("://", repository, fixed = TRUE)) {
     baseurl <- renv_repos_baseurl(repository)
     current <- getOption("repos")
-    described <- renv_repos_matches(current, baseurl)
-    if (any(described))
-      c(current[described], current[!described])
-    else
-      c(baseurl, current)
+    matches <- any(renv_repos_matches(baseurl, current))
+    when(matches, current, c(baseurl, current))
   }
 
   # r-universe stamps a package with the commit it was built from (currently
@@ -1672,6 +1665,30 @@ renv_graph_url_repository <- function(desc) {
 
   if (inherits(record, "error"))
     return(NULL)
+
+  # when several repositories have this version, it is taken from the first
+  # one listed. take it from the repository the package was described from,
+  # whose package can have other dependencies, when that one has it as the
+  # type selected. the repositories are not reordered for the lookup above,
+  # as their indexes are cached by the order they're listed in
+  # https://github.com/rstudio/renv/issues/2684
+  described <- if (is.null(pinned)) renv_graph_described_repository(desc)
+  tied <-
+    !is.null(described) &&
+    identical(record$Version, version) &&
+    !identical(attr(record, "name", exact = TRUE), described)
+
+  if (tied) {
+    type <- attr(record, "type", exact = TRUE) %||% "source"
+    entry <- catch(renv_available_packages_entry(
+      package = package,
+      type    = type,
+      filter  = version,
+      prefer  = described
+    ))
+    if (!inherits(entry, "error"))
+      record <- renv_available_packages_record(entry, type)
+  }
 
   # the repositories may only have this version as source, and the cellar a
   # binary of it. the binary is used, so that the version need not be built.
@@ -1790,6 +1807,21 @@ renv_graph_url_repository_p3m <- function(desc) {
     repourl  = base,
     reponame = "P3M"
   )
+
+}
+
+# the name of the configured repository whose index described a package;
+# NULL when it was described from elsewhere, e.g. the cellar
+renv_graph_described_repository <- function(desc) {
+
+  repository <- desc[["Repository"]]
+  if (!is.character(repository) || !grepl("://", repository, fixed = TRUE))
+    return(NULL)
+
+  repos <- getOption("repos")
+  matches <- which(renv_repos_matches(repos, renv_repos_baseurl(repository)))
+  if (length(matches) && !is.null(names(repos)))
+    names(repos)[[matches[[1L]]]]
 
 }
 
@@ -2199,9 +2231,10 @@ renv_graph_install <- function(descriptions) {
 
     # make legacy retrieval use the records chosen by the graph, so each
     # package comes from the same source as its metadata. a request for a
-    # repository package without a version gets the version described:
-    # retrieval would otherwise take the newest version again, which can be
-    # another one, with dependencies nothing resolved
+    # repository package gets the version described, and the repository it
+    # was described from, when it names neither: retrieval would otherwise
+    # take the newest version again, or the version from the first repository
+    # with it, either of which can have dependencies nothing resolved
     # https://github.com/rstudio/renv/issues/2684
     restore <- renv_restore_state()
     for (pkg in packages) {
@@ -2212,8 +2245,10 @@ renv_graph_install <- function(descriptions) {
         next
 
       source <- renv_record_source(resolved, normalize = TRUE)
-      if (is.null(resolved$Version) && source %in% c("repository", "bioconductor"))
-        resolved$Version <- desc$Version
+      if (source %in% c("repository", "bioconductor")) {
+        resolved$Version <- resolved$Version %||% desc$Version
+        resolved$Repository <- resolved$Repository %||% renv_graph_described_repository(desc)
+      }
 
       restore$records[[pkg]] <- resolved
 

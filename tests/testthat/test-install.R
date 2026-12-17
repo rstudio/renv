@@ -2233,6 +2233,67 @@ test_that("install() retrieves the version described when its download fails", {
 
 })
 
+# https://github.com/rstudio/renv/issues/2684
+test_that("install() retrieves a package from the repository it was described from when its download fails", {
+
+  renv_tests_scope()
+  renv_scope_envvars(RENV_PATHS_CACHE = renv_scope_tempfile("renv-cache-"))
+  init(bare = TRUE)
+
+  # 'basil' keeps the first repository's index from being empty, as
+  # write_PACKAGES() leaves an index alone when it finds no packages
+  firstpkgs <- list(
+    heredoc("
+      Package: spice
+      Version: 2.0.0
+      Title: First
+    "),
+    heredoc("
+      Package: basil
+      Version: 1.0.0
+    ")
+  )
+
+  secondpkgs <- list(
+    heredoc("
+      Package: spice
+      Version: 2.0.0
+      Title: Second
+      Imports: mint
+    "),
+    heredoc("
+      Package: mint
+      Version: 1.0.0
+    ")
+  )
+
+  firstpath <- renv_tests_scope_repos_custom(firstpkgs)
+  first <- getOption("repos")[["CRAN"]]
+  secondpath <- renv_tests_scope_repos_custom(secondpkgs)
+  second <- getOption("repos")[["CRAN"]]
+  renv_scope_options(repos = c(FIRST = first, SECOND = second))
+
+  # both repositories have archived their own build of the same version,
+  # and only the second one's index still lists it
+  for (repopath in c(firstpath, secondpath)) {
+    contrib <- file.path(repopath, "src/contrib")
+    archive <- file.path(contrib, "Archive/spice")
+    ensure_directory(archive)
+    tarball <- "spice_2.0.0.tar.gz"
+    file.rename(file.path(contrib, tarball), file.path(archive, tarball))
+  }
+
+  contrib <- file.path(firstpath, "src/contrib")
+  tools::write_PACKAGES(contrib, type = "source", latestOnly = FALSE)
+
+  install("spice")
+  expect_true(renv_package_installed("mint"))
+
+  desc <- renv_description_read(renv_package_find("spice"))
+  expect_equal(desc$Title, "Second")
+
+})
+
 # https://github.com/rstudio/renv/issues/2662
 test_that("install() doesn't put a downloaded file that isn't an archive in the download cache", {
   skip_on_cran()
