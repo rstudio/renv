@@ -449,7 +449,9 @@ renv_graph_description_repository <- function(record, cache = FALSE) {
     if (is.null(version))
       entry <- renv_graph_description_repository_latest(entry, repos, prefer)
 
-    return(as.list(entry))
+    desc <- as.list(entry)
+    attr(desc, "provenance") <- renv_graph_provenance(entry$Repository, entry$Name)
+    return(desc)
 
   }
 
@@ -515,6 +517,7 @@ renv_graph_description_repository <- function(record, cache = FALSE) {
         if (is.null(latest[[field]]))
           latest[[field]] <- desc[[field]]
 
+      attr(latest, "provenance") <- attr(desc, "provenance", exact = TRUE)
       return(as.list(latest))
 
     }
@@ -867,6 +870,7 @@ renv_graph_description_archive_enrich <- function(record) {
     if (is.null(record[[field]]))
       record[[field]] <- desc[[field]]
 
+  attr(record, "provenance") <- attr(desc, "provenance", exact = TRUE)
   record
 
 }
@@ -886,8 +890,9 @@ renv_graph_description_archive <- function(record) {
   destfile <- renv_retrieve_path(record, type = "source", name = name)
   ensure_parent_directory(destfile)
 
-  for (repo in repos) {
+  for (i in seq_along(repos)) {
 
+    repo <- repos[[i]]
     root <- renv_retrieve_repos_archive_root(repo, record)
     if (is.null(root))
       next
@@ -898,8 +903,14 @@ renv_graph_description_archive <- function(record) {
       next
 
     desc <- catch(renv_description_read(path))
-    if (!inherits(desc, "error"))
-      return(as.list(desc))
+    if (inherits(desc, "error"))
+      next
+
+    # the 'Repository' field of the DESCRIPTION says what the package was
+    # built for, e.g. "CRAN", not where it was found
+    desc <- as.list(desc)
+    attr(desc, "provenance") <- renv_graph_provenance(repo, names(repos)[i])
+    return(desc)
 
   }
 
@@ -1757,6 +1768,24 @@ renv_graph_url_repository <- function(desc) {
   if (inherits(record, "error"))
     return(NULL)
 
+  # when several repositories have this version, it is taken from the first
+  # one listed, which need not be the one the package was described from.
+  # versions named elsewhere (crandb, P3M, the cellar) are left alone
+  # https://github.com/rstudio/renv/issues/2684
+  provenance <- if (is.null(pinned)) attr(desc, "provenance", exact = TRUE)
+  selected <- renv_repos_baseurl(attr(record, "url", exact = TRUE) %||% "")
+  tied <-
+    !is.null(provenance) &&
+    identical(record$Version, version) &&
+    renv_repos_matches(selected, repos %||% getOption("repos")) &&
+    !renv_repos_matches(selected, provenance)
+
+  if (tied) {
+    record <- renv_graph_url_repository_described(desc, record, provenance)
+    if (is.null(record))
+      return(NULL)
+  }
+
   # the repositories may only have this version as source, and the cellar a
   # binary of it. the binary is used, so that the version need not be built.
   # a record pinned to a commit is matched by that commit and not by its
@@ -1874,6 +1903,84 @@ renv_graph_url_repository_p3m <- function(desc) {
     repourl  = base,
     reponame = "P3M"
   )
+
+}
+
+# the repository a package was described from: the URL of the repository
+# whose index listed it, or whose archive served the tarball it was read
+# from, named by that repository's name. a description has it as its
+# 'provenance' attribute; descriptions from elsewhere (crandb, the cache, the
+# cellar, a git commit) have none
+renv_graph_provenance <- function(url, name) {
+  provenance <- renv_repos_baseurl(url)
+  names(provenance) <- if (is.character(name) && nzchar(name)) name else provenance
+  provenance
+}
+
+# 'record' is another repository's package of the version described. it is
+# used when it declares the same dependencies, as e.g. a P3M binary of a CRAN
+# package does. otherwise, the package of that version in the repository it
+# was described from is used, of a type that may be installed, when it
+# declares those dependencies. NULL when there is none, e.g. the package was
+# described from that repository's archive: retrieval then gets it from
+# there, or fails
+renv_graph_url_repository_described <- function(desc, record, provenance) {
+
+  # the record doesn't have the dependencies its package declares. the first
+  # repository listed with the version has them, as it is the one selected
+  type <- attr(record, "type", exact = TRUE) %||% "source"
+  selected <- catch(renv_available_packages_entry(
+    package = desc$Package,
+    type    = type,
+    filter  = desc$Version
+  ))
+
+  if (!inherits(selected, "error") && renv_graph_dependencies_equal(selected, desc))
+    return(record)
+
+  types <- unique(c(type, desc$Type %||% "source"))
+  for (type in intersect(types, renv_graph_url_repository_types())) {
+
+    entry <- catch(renv_available_packages_entry(
+      package = desc$Package,
+      type    = type,
+      repos   = provenance,
+      filter  = desc$Version
+    ))
+
+    if (!inherits(entry, "error") && renv_graph_dependencies_equal(entry, desc))
+      return(renv_available_packages_record(entry, type))
+
+  }
+
+  NULL
+
+}
+
+# whether two packages declare the same strong dependencies, in any order
+renv_graph_dependencies_equal <- function(lhs, rhs) {
+
+  for (field in c("Depends", "Imports", "LinkingTo")) {
+    lhskey <- renv_graph_dependencies_key(lhs[[field]])
+    rhskey <- renv_graph_dependencies_key(rhs[[field]])
+    if (!identical(lhskey, rhskey))
+      return(FALSE)
+  }
+
+  TRUE
+
+}
+
+renv_graph_dependencies_key <- function(field) {
+
+  if (is.character(field))
+    field <- gsub("[[:space:]]+", "", field)
+
+  parsed <- renv_description_parse_field(field)
+  if (is.null(parsed))
+    return(character())
+
+  sort(unique(paste(parsed$Package, parsed$Require, parsed$Version)))
 
 }
 
@@ -2073,6 +2180,49 @@ renv_graph_scope_setup <- function(scope = parent.frame()) {
 
 }
 
+
+# the record that sequential retrieval gets a package from, for a package
+# the graph described. a repository package is retrieved at the version
+# described, which a request without a version would otherwise look up
+# again. a package described from a repository is retrieved only from the
+# repository its download was planned from, when that is one of the
+# repositories, and then from the one it was described from: another
+# repository's package of the same version can have other dependencies, and
+# retrieval fails rather than install it. renv_graph_url_repository() only
+# plans a download from another repository whose package declares the
+# dependencies described. a strict record keeps the repository it is
+# restricted to, and a record naming the commit its package was built from
+# (r-universe, Bioconductor) can still be retrieved from that commit
+# https://github.com/rstudio/renv/issues/2684
+renv_graph_install_record <- function(desc, info = NULL) {
+
+  record <- attr(desc, "record", exact = TRUE)
+  if (is.null(record))
+    return(NULL)
+
+  source <- renv_record_source(record, normalize = TRUE)
+  if (!source %in% c("repository", "bioconductor"))
+    return(record)
+
+  record$Version <- record$Version %||% desc$Version
+
+  # retrieval looks for the commit in the record, as in renv_retrieve_repos()
+  provenance <- attr(desc, "provenance", exact = TRUE)
+  commit <-
+    all(c("RemoteUrl", "RemoteSha") %in% names(record)) ||
+    all(c("git_url", "git_last_commit") %in% names(record))
+  if (is.null(provenance) || commit || !is.null(renv_restore_strict_repository(record)))
+    return(record)
+
+  strict <- provenance
+  planned <- renv_repos_baseurl(info$repourl %||% "")
+  if (renv_repos_matches(planned, getOption("repos")) && !renv_repos_matches(planned, provenance))
+    strict <- c(renv_graph_provenance(planned, info$reponame), provenance)
+
+  attr(record, "strict") <- strict
+  record
+
+}
 
 renv_graph_install <- function(descriptions) {
 
@@ -2285,7 +2435,7 @@ renv_graph_install <- function(descriptions) {
     # package comes from the same source as its metadata
     restore <- renv_restore_state()
     for (pkg in packages) {
-      resolved <- attr(descriptions[[pkg]], "record", exact = TRUE)
+      resolved <- renv_graph_install_record(descriptions[[pkg]], urlinfo[[pkg]])
       if (!is.null(resolved))
         restore$records[[pkg]] <- resolved
     }

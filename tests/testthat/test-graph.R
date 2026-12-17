@@ -751,6 +751,305 @@ test_that("renv_graph_url_repository honors a source request for untagged record
 
 })
 
+# https://github.com/rstudio/renv/issues/2684
+test_that("renv_graph_url_repository leaves an untagged record of the version described to retrieval", {
+
+  renv_tests_scope()
+
+  # the package was described from the repository's index, and crandb names
+  # the same version, without a repository or package type to download from
+  local_mocked_bindings(
+    renv_available_packages_latest = function(package, ...) {
+      list(Package = package, Version = "1.0.0", Source = "Repository")
+    }
+  )
+
+  repourl <- contrib.url(getOption("repos")[[1L]], type = "source")
+  desc <- list(
+    Package    = "bread",
+    Version    = "1.0.0",
+    Source     = "Repository",
+    Repository = repourl
+  )
+
+  attr(desc, "provenance") <- renv_graph_provenance(repourl, "CRAN")
+  expect_null(renv_graph_url_repository(desc))
+
+})
+
+# https://github.com/rstudio/renv/issues/2684
+test_that("renv_graph_url_repository takes another repository's package of a version with the same dependencies", {
+
+  renv_tests_scope()
+
+  renv_tests_scope_repos_custom(list(
+    heredoc("
+      Package: spice
+      Version: 2.0.0
+      Title: First
+      Imports: mint
+    ")
+  ))
+  first <- getOption("repos")[["CRAN"]]
+
+  renv_tests_scope_repos_custom(list(
+    heredoc("
+      Package: spice
+      Version: 2.0.0
+      Title: Second
+      Imports: mint
+    ")
+  ))
+  second <- getOption("repos")[["CRAN"]]
+
+  renv_scope_options(repos = c(FIRST = first, SECOND = second))
+
+  record <- list(Package = "spice", Source = "Repository", Repository = "SECOND")
+  desc <- renv_graph_description_repository(record)
+  expect_identical(attr(desc, "provenance"), c(SECOND = second))
+
+  # the package listed first is used, as e.g. a P3M binary of a CRAN package
+  # is, as it has the same dependencies as the one described
+  info <- renv_graph_url_repository(desc)
+  expect_equal(info$reponame, "FIRST")
+
+})
+
+# https://github.com/rstudio/renv/issues/2684
+test_that("an archived DESCRIPTION's provenance is the repository that served it", {
+
+  renv_tests_scope()
+
+  renv_tests_scope_repos_custom(list(
+    heredoc("
+      Package: basil
+      Version: 1.0.0
+    ")
+  ))
+  first <- getOption("repos")[["CRAN"]]
+
+  # the second repository's package says it was built for the first one
+  description <- sprintf(heredoc("
+    Package: spice
+    Version: 1.0.0
+    Repository: %s
+  "), first)
+  secondpath <- renv_tests_scope_repos_custom(list(description))
+  second <- getOption("repos")[["CRAN"]]
+
+  contrib <- file.path(secondpath, "src/contrib")
+  archive <- file.path(contrib, "Archive/spice")
+  ensure_directory(archive)
+  tarball <- "spice_1.0.0.tar.gz"
+  file.rename(file.path(contrib, tarball), file.path(archive, tarball))
+
+  # the first repository's archive, asked first, doesn't have the package
+  renv_scope_options(repos = c(FIRST = first, SECOND = second))
+  record <- list(Package = "spice", Version = "1.0.0", Source = "Repository")
+  desc <- renv_graph_description_archive(record)
+
+  expect_equal(desc$Repository, first)
+  expect_identical(attr(desc, "provenance"), c(SECOND = second))
+
+})
+
+# https://github.com/rstudio/renv/issues/2684
+test_that("a failed download is retried from the repository the package was described from", {
+
+  provenance <- c(SECOND = "https://second.example.org")
+  request <- list(Package = "spice", Source = "Repository")
+  desc <- structure(
+    list(Package = "spice", Version = "2.0.0", Source = "Repository"),
+    record     = request,
+    provenance = provenance
+  )
+
+  record <- renv_graph_install_record(desc)
+  expect_equal(record$Version, "2.0.0")
+  expect_identical(renv_restore_strict_repository(record), provenance)
+
+  # the download may have been planned from another of the repositories,
+  # whose package declares the dependencies described. it is retried there
+  # first
+  renv_scope_options(repos = c(FIRST = "https://first.example.org", provenance))
+  info <- list(repourl = "https://first.example.org/src/contrib", reponame = "FIRST")
+  record <- renv_graph_install_record(desc, info)
+  expected <- c(FIRST = "https://first.example.org", provenance)
+  expect_identical(renv_restore_strict_repository(record), expected)
+
+  # but not from somewhere that isn't one of the repositories, e.g. P3M
+  info <- list(repourl = "https://p3m.dev/cran/2024-01-15/src/contrib", reponame = "P3M")
+  record <- renv_graph_install_record(desc, info)
+  expect_identical(renv_restore_strict_repository(record), provenance)
+
+  # a package described from elsewhere, e.g. crandb, can be retrieved from
+  # any repository
+  attr(desc, "provenance") <- NULL
+  record <- renv_graph_install_record(desc)
+  expect_equal(record$Version, "2.0.0")
+  expect_null(attr(record, "strict"))
+
+  # a package stamped with the commit it was built from is only restricted
+  # when retrieval can't get it from that commit, as the record retrieved
+  # doesn't name the commit
+  attr(desc, "provenance") <- provenance
+  desc$RemoteUrl <- "https://github.com/user/spice"
+  desc$RemoteSha <- "8d3c4f2"
+  record <- renv_graph_install_record(desc)
+  expect_identical(renv_restore_strict_repository(record), provenance)
+
+  request$RemoteUrl <- desc$RemoteUrl
+  request$RemoteSha <- desc$RemoteSha
+  attr(desc, "record") <- request
+  record <- renv_graph_install_record(desc)
+  expect_null(attr(record, "strict"))
+
+  # as can a Bioconductor record naming the commit it was built from
+  request <- list(
+    Package         = "spice",
+    Source          = "Bioconductor",
+    git_url         = "https://git.bioconductor.org/packages/spice",
+    git_last_commit = "8d3c4f2"
+  )
+  attr(desc, "record") <- request
+  record <- renv_graph_install_record(desc)
+  expect_null(attr(record, "strict"))
+
+})
+
+# https://github.com/rstudio/renv/issues/2684
+test_that("a package described with other dependencies is only taken as a type that may be installed", {
+
+  renv_scope_options(pkgType = "binary")
+
+  # the repository listed first has a binary with other dependencies, and
+  # the one the package was described from only has the source
+  local_mocked_bindings(
+    renv_graph_url_repository_types = function() "binary",
+    renv_available_packages_entry = function(package, type, repos = NULL, filter = NULL, ...) {
+      if (is.null(repos))
+        return(data.frame(Package = package, Version = filter, Imports = "mint"))
+      if (identical(type, "binary"))
+        stop("no binary")
+      data.frame(Package = package, Version = filter, Name = "SECOND", Repository = repos)
+    }
+  )
+
+  provenance <- c(SECOND = "https://second.example.org")
+  desc <- list(Package = "spice", Version = "2.0.0", Type = "source")
+  record <- renv_record_tag(
+    record = list(Package = "spice", Version = "2.0.0"),
+    type   = "binary",
+    url    = "https://first.example.org/bin/contrib",
+    name   = "FIRST"
+  )
+
+  expect_null(renv_graph_url_repository_described(desc, record, provenance))
+
+})
+
+# https://github.com/rstudio/renv/issues/2684
+test_that("a package described with other dependencies is only taken with the dependencies described", {
+
+  # the repository the package was described from has a binary and a source
+  # package of the version, which declare other dependencies
+  local_mocked_bindings(
+    renv_graph_url_repository_types = function() c("binary", "source"),
+    renv_available_packages_entry = function(package, type, repos = NULL, filter = NULL, ...) {
+      if (is.null(repos))
+        return(data.frame(Package = package, Version = filter, Imports = "parsley"))
+      imports <- if (identical(type, "binary")) "basil" else "mint"
+      data.frame(
+        Package    = package,
+        Version    = filter,
+        Imports    = imports,
+        Name       = "SECOND",
+        Repository = repos
+      )
+    }
+  )
+
+  provenance <- c(SECOND = "https://second.example.org")
+  desc <- list(Package = "spice", Version = "2.0.0", Type = "source", Imports = "mint")
+  record <- renv_record_tag(
+    record = list(Package = "spice", Version = "2.0.0"),
+    type   = "binary",
+    url    = "https://first.example.org/bin/contrib",
+    name   = "FIRST"
+  )
+
+  selected <- renv_graph_url_repository_described(desc, record, provenance)
+  expect_equal(attr(selected, "type"), "source")
+  expect_equal(selected$Imports, "mint")
+
+})
+
+test_that("renv_graph_dependencies_equal compares declarations in any order", {
+
+  lhs <- list(Imports = "mint, basil (>= 1.0)", Depends = NA_character_)
+  rhs <- list(Imports = "basil (>=1.0),\n    mint")
+  expect_true(renv_graph_dependencies_equal(lhs, rhs))
+
+  rhs <- list(Imports = "basil (>= 1.1), mint")
+  expect_false(renv_graph_dependencies_equal(lhs, rhs))
+
+  rhs <- list(Imports = "mint, basil (>= 1.0)", LinkingTo = "mint")
+  expect_false(renv_graph_dependencies_equal(lhs, rhs))
+
+})
+
+# https://github.com/rstudio/renv/issues/2684
+test_that("renv_graph_url_repository uses P3M's binary of a version described from an archive", {
+
+  renv_tests_scope()
+
+  # no repository lists the version, P3M has a binary of it, and the
+  # repository's archive described it
+  p3murl <- "https://p3m.dev/cran/2024-01-15/bin/macosx/big-sur-arm64/contrib/4.5"
+  local_mocked_bindings(
+    renv_available_packages_latest = function(package, ...) {
+      record <- list(Package = package, Version = "1.0.0", Source = "Repository")
+      renv_record_tag(record, type = "binary", url = p3murl, name = "P3M")
+    },
+    renv_available_packages_entry = function(...) stop("version not available")
+  )
+
+  desc <- list(Package = "bread", Version = "1.0.0", Source = "Repository", Imports = "toast")
+  attr(desc, "provenance") <- renv_graph_provenance(getOption("repos")[[1L]], "CRAN")
+
+  info <- renv_graph_url_repository(desc)
+  expect_equal(info$reponame, "P3M")
+
+})
+
+# https://github.com/rstudio/renv/issues/2684
+test_that("a version named by P3M keeps the provenance of what described it", {
+
+  renv_tests_scope()
+
+  provenance <- renv_graph_provenance(getOption("repos")[[1L]], "CRAN")
+  local_mocked_bindings(
+    renv_available_packages_entry = function(...) stop("version not available"),
+    renv_available_packages_latest = function(package, ...) {
+      record <- list(Package = package, Version = "1.0.0", Source = "Repository")
+      renv_record_tag(record, type = "binary", url = "https://p3m.dev/cran/2024-01-15", name = "P3M")
+    },
+    renv_graph_description_repository_version = function(record, ...) {
+      structure(
+        list(Package = record$Package, Version = record$Version, Imports = "toast"),
+        provenance = provenance
+      )
+    }
+  )
+
+  record <- list(Package = "bread", Source = "Repository")
+  desc <- renv_graph_description_repository(record)
+
+  expect_equal(desc$Imports, "toast")
+  expect_identical(attr(desc, "provenance"), provenance)
+
+})
+
 test_that("renv_graph_url_repository prefers a P3M binary over the source archive", {
 
   renv_tests_scope()
