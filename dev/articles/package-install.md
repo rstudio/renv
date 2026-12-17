@@ -43,6 +43,14 @@ The process by which packages enter the cache is roughly as follows:
     package is then copied into the global package cache, and then
     symlinked into the project library.
 
+renv identifies a package by its name and version. Every copy of a given
+version, whether it is in the cache, in the cellar, or in any of your
+package repositories, is expected to be the same package. So renv may
+link a cached copy instead of downloading that version again, even if
+the cached copy came from a different repository. If you build a
+modified copy of a package, give it a version of its own (for example
+`1.0.0.9000`) so renv can tell the two apart.
+
 In some cases, renv will be unable to directly link from the global
 package cache to your project library, e.g. if the package cache and
 your project library live on different disk volumes. In such a case,

@@ -282,7 +282,11 @@ otherwise be accessible from its associated remote source. For example,
 if `skeleton 1.0.0` was also available on CRAN,
 [`renv::restore()`](https://rstudio.github.io/renv/dev/reference/restore.md)
 would still use the tarball available in the cellar rather than the
-version available from CRAN.
+version available from CRAN. A package in the cellar is expected to be
+the same package as any other copy of that version (see the cache
+section of
+[`vignette("package-install")`](https://rstudio.github.io/renv/dev/articles/package-install.md)).
+To park a modified build there, give it a version of its own.
 
 If you want to see what paths renv is using for the cellar, you can use:
 

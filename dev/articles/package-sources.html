@@ -346,7 +346,11 @@ that copy of the package will be preferred even if that package might
 otherwise be accessible from its associated remote source. For example,
 if <code>skeleton 1.0.0</code> was also available on CRAN,
 <code><a href="../reference/restore.html">renv::restore()</a></code> would still use the tarball available in
-the cellar rather than the version available from CRAN.</p>
+the cellar rather than the version available from CRAN. A package in the
+cellar is expected to be the same package as any other copy of that
+version (see the cache section of
+<code><a href="../articles/package-install.html">vignette("package-install")</a></code>). To park a modified build
+there, give it a version of its own.</p>
 <p>If you want to see what paths renv is using for the cellar, you can
 use:</p>
 <div class="sourceCode" id="cb10"><pre class="downlit sourceCode r">
