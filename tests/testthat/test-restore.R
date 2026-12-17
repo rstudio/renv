@@ -1148,15 +1148,6 @@ test_that("restore(retry = TRUE) keeps the lockfile version when a dependency fa
   )
   expect_equal(renv_package_version("bread"), "1.0.0")
   expect_equal(renv_package_version("toast"), "0.1.0")
-
-  # even with toast now in the cache, don't link it while bread is missing
-  remove(c("bread", "toast"))
-  renv_scope_options(renv.caution.verbose = FALSE)
-  expect_warning(
-    expect_error(restore(retry = FALSE, transactional = FALSE), "toast"),
-    "using dependencies from the latest version"
-  )
-  expect_false(renv_package_installed("toast"))
 })
 
 test_that("restore(retry = TRUE) retries blocked packages at their lockfile versions", {
