@@ -751,6 +751,31 @@ test_that("renv_graph_url_repository honors a source request for untagged record
 
 })
 
+# https://github.com/rstudio/renv/issues/2684
+test_that("renv_graph_url_repository leaves an untagged record of the version described to retrieval", {
+
+  renv_tests_scope()
+
+  # the package was described from the repository's index, and crandb names
+  # the same version, without a repository or package type to download from
+  local_mocked_bindings(
+    renv_available_packages_latest = function(package, ...) {
+      list(Package = package, Version = "1.0.0", Source = "Repository")
+    }
+  )
+
+  repourl <- contrib.url(getOption("repos")[[1L]], type = "source")
+  desc <- list(
+    Package    = "bread",
+    Version    = "1.0.0",
+    Source     = "Repository",
+    Repository = repourl
+  )
+
+  expect_null(renv_graph_url_repository(desc))
+
+})
+
 test_that("renv_graph_url_repository prefers a P3M binary over the source archive", {
 
   renv_tests_scope()

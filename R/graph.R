@@ -1672,11 +1672,14 @@ renv_graph_url_repository <- function(desc) {
   # type selected. the repositories are not reordered for the lookup above,
   # as their indexes are cached by the order they're listed in
   # https://github.com/rstudio/renv/issues/2684
+  # a version named by crandb has no repository, and is left alone
   described <- if (is.null(pinned)) renv_graph_described_repository(desc)
+  selected <- attr(record, "name", exact = TRUE)
   tied <-
     !is.null(described) &&
+    !is.null(selected) &&
     identical(record$Version, version) &&
-    !identical(attr(record, "name", exact = TRUE), described)
+    !identical(selected, described)
 
   if (tied) {
     type <- attr(record, "type", exact = TRUE) %||% "source"
