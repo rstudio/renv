@@ -523,11 +523,15 @@ update <- function(packages = NULL,
   # A dependency discovered during resolution may require an update we
   # didn't see above. Check the version actually selected, including for
   # repository dependencies of updates from other sources (#2658).
-  binaries <- binaries %||% renv_update_binaries_types(project)
-  validate <- if (length(binaries)) function(desc, reqs) {
-    if (identical(desc$Version, updates[[desc$Package]]$Version))
-      return(desc)
-    renv_update_binaries_check(desc, reqs, records, binaries)
+  validate <- function(descriptions, requirements) {
+    renv_update_binaries_validate(
+      descriptions = descriptions,
+      requirements = requirements,
+      updates      = updates,
+      installed    = records,
+      checked      = binaries,
+      project      = project
+    )
   }
 
   renv_install_packages(
@@ -539,6 +543,37 @@ update <- function(packages = NULL,
     lock     = lock,
     validate = validate
   )
+
+}
+
+# Resolution can activate repositories, such as Bioconductor's for a Git
+# update that declares biocViews, so the binaries to wait for are only
+# known now (#2687). The updates found above were checked against the
+# types known then ('checked'), and only need checking for the others.
+renv_update_binaries_validate <- function(descriptions,
+                                          requirements,
+                                          updates,
+                                          installed,
+                                          checked,
+                                          project)
+{
+  types <- renv_update_binaries_types(project)
+
+  for (package in names(descriptions)) {
+
+    desc <- descriptions[[package]]
+    pending <- types
+    if (identical(desc$Version, updates[[package]]$Version))
+      pending <- setdiff(types, checked)
+
+    if (length(pending)) {
+      reqs <- requirements[[package]]
+      descriptions[[package]] <- renv_update_binaries_check(desc, reqs, installed, pending)
+    }
+
+  }
+
+  descriptions
 
 }
 
