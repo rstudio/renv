@@ -936,13 +936,17 @@ renv_pak_restore_cache <- function(records, plan, prompt, project, backups) {
 # place of the cache entries with 'rollback'
 renv_pak_restore_finish <- function(backups, rollback) {
 
-  for (backup in backups$data()) {
-    if (rollback)
-      unlink(backup$target, recursive = TRUE)
+  # cleared first, so that an interrupt can't then roll back a package whose
+  # backup is already gone
+  data <- backups$data()
+  backups$clear()
+
+  # the callback deletes a backup if its replacement is still there
+  for (backup in data) {
+    if (rollback && unlink(backup$target, recursive = TRUE) != 0L)
+      next
     backup$callback()
   }
-
-  backups$clear()
 
 }
 

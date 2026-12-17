@@ -1908,9 +1908,9 @@ test_that("a transactional restore() puts back packages replaced from the cache 
   ensure_directory(tempcache)
   renv_scope_envvars(RENV_PATHS_CACHE = tempcache)
 
-  # the lockfile records 'bread' 1.0.0, which is in the cache, and 'oatmeal',
-  # which isn't; the library has 'bread' 0.1.0 and no 'oatmeal'
-  renv_tests_scope(c("bread", "oatmeal"))
+  # the lockfile records 'bread' 1.0.0 and 'egg', which are in the cache, and
+  # 'oatmeal', which isn't; the library has only 'bread' 0.1.0
+  renv_tests_scope(c("bread", "egg", "oatmeal"))
   init()
   library <- renv_paths_library()
   unlink(list.files(library, full.names = TRUE))
@@ -1928,7 +1928,8 @@ test_that("a transactional restore() puts back packages replaced from the cache 
   local_mocked_bindings(proceed = function(...) TRUE)
   cache <- renv_cache_list(packages = "bread")
 
-  # pak fails, or the user declines pak's prompt, after 'bread' was linked
+  # pak fails, or the user declines pak's prompt, after 'bread' and 'egg' were
+  # linked
   for (failure in c("simulated pak failure", "Aborted.")) {
 
     local_mocked_bindings(
@@ -1957,7 +1958,7 @@ test_that("a transactional restore() puts back packages replaced from the cache 
   )
 
   quietly(restore(transactional = TRUE, prompt = FALSE))
-  expect_equal(list.files(library), "bread")
+  expect_equal(list.files(library), c("bread", "egg"))
   expect_length(list.files(library, "^[.]renv-backup-", all.files = TRUE), 0L)
   expect_equal(renv_package_version("bread"), "1.0.0")
 
@@ -1978,7 +1979,7 @@ test_that("a transactional restore() puts back packages replaced from the cache 
   )
 
   expect_error(quietly(restore(transactional = FALSE, prompt = FALSE)))
-  expect_equal(list.files(library), "bread")
+  expect_equal(list.files(library), c("bread", "egg"))
   expect_equal(renv_package_version("bread"), "1.0.0")
 
 })
