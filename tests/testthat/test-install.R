@@ -2143,6 +2143,96 @@ test_that("the newest version of a package is described when binaries are used",
 
 })
 
+# https://github.com/rstudio/renv/issues/2684
+test_that("install() downloads a package from the repository it was described from", {
+
+  renv_tests_scope()
+  renv_scope_envvars(RENV_PATHS_CACHE = renv_scope_tempfile("renv-cache-"))
+  init(bare = TRUE)
+
+  # both repositories have the same version, with different dependencies
+  firstpkgs <- list(
+    heredoc("
+      Package: spice
+      Version: 2.0.0
+      Title: First
+    ")
+  )
+
+  secondpkgs <- list(
+    heredoc("
+      Package: spice
+      Version: 2.0.0
+      Title: Second
+      Imports: mint
+    "),
+    heredoc("
+      Package: mint
+      Version: 1.0.0
+    ")
+  )
+
+  renv_tests_scope_repos_custom(firstpkgs)
+  first <- getOption("repos")[["CRAN"]]
+  renv_tests_scope_repos_custom(secondpkgs)
+  second <- getOption("repos")[["CRAN"]]
+  renv_scope_options(repos = c(FIRST = first, SECOND = second))
+
+  install("SECOND::spice")
+  expect_true(renv_package_installed("mint"))
+
+  desc <- renv_description_read(renv_package_find("spice"))
+  expect_equal(desc$Title, "Second")
+
+})
+
+# https://github.com/rstudio/renv/issues/2684
+test_that("install() retrieves the version described when its download fails", {
+
+  renv_tests_scope()
+  renv_scope_envvars(RENV_PATHS_CACHE = renv_scope_tempfile("renv-cache-"))
+  init(bare = TRUE)
+
+  older <- list(
+    heredoc("
+      Package: spice
+      Version: 2.0.0
+    ")
+  )
+
+  newer <- list(
+    heredoc("
+      Package: spice
+      Version: 3.0.0
+    ")
+  )
+
+  repopath <- renv_tests_scope_repos_custom(older)
+  first <- getOption("repos")[["CRAN"]]
+  renv_tests_scope_repos_custom(newer)
+  second <- getOption("repos")[["CRAN"]]
+  renv_scope_options(repos = c(FIRST = first, SECOND = second))
+
+  # the index still lists a version whose archive is gone
+  contrib <- file.path(repopath, "src/contrib")
+  tarball <- file.path(contrib, "spice_2.0.0.tar.gz")
+  moved <- renv_scope_tempfile("renv-spice-")
+  file.rename(tarball, moved)
+
+  # the newer version in the other repository isn't installed in its place
+  expect_error(install("FIRST::spice"))
+  expect_false(renv_package_installed("spice"))
+
+  # the version described is found where the repository archives it
+  archive <- file.path(contrib, "Archive/spice")
+  ensure_directory(archive)
+  file.rename(moved, file.path(archive, "spice_2.0.0.tar.gz"))
+
+  install("FIRST::spice")
+  expect_equal(renv_package_version("spice"), "2.0.0")
+
+})
+
 # https://github.com/rstudio/renv/issues/2662
 test_that("install() doesn't put a downloaded file that isn't an archive in the download cache", {
   skip_on_cran()

@@ -1630,8 +1630,12 @@ renv_graph_url_repository <- function(desc) {
   # this handles binary vs source selection (including P3M),
   # NeedsCompilation checks, and toolchain availability
   #
-  # include custom repository URL (if any) so packages only
-  # available on non-standard repositories can be found.
+  # the repository the package was described from is asked first, so that
+  # the newest version it has is downloaded from there and not from another
+  # repository with the same version, whose package can have other
+  # dependencies. it is included when it's not one of the repositories, so
+  # that packages only available on non-standard repositories can be found
+  # https://github.com/rstudio/renv/issues/2684
   #
   # a strict record is only looked for in the repository it names. P3M and
   # crandb are not that repository, so neither is asked
@@ -1641,8 +1645,11 @@ renv_graph_url_repository <- function(desc) {
   repos <- pinned %||% if (is.character(repository) && grepl("://", repository, fixed = TRUE)) {
     baseurl <- renv_repos_baseurl(repository)
     current <- getOption("repos")
-    matches <- any(renv_repos_matches(baseurl, current))
-    when(matches, current, c(baseurl, current))
+    described <- renv_repos_matches(current, baseurl)
+    if (any(described))
+      c(current[described], current[!described])
+    else
+      c(baseurl, current)
   }
 
   # r-universe stamps a package with the commit it was built from (currently
@@ -2191,12 +2198,25 @@ renv_graph_install <- function(descriptions) {
     }
 
     # make legacy retrieval use the records chosen by the graph, so each
-    # package comes from the same source as its metadata
+    # package comes from the same source as its metadata. a request for a
+    # repository package without a version gets the version described:
+    # retrieval would otherwise take the newest version again, which can be
+    # another one, with dependencies nothing resolved
+    # https://github.com/rstudio/renv/issues/2684
     restore <- renv_restore_state()
     for (pkg in packages) {
-      resolved <- attr(descriptions[[pkg]], "record", exact = TRUE)
-      if (!is.null(resolved))
-        restore$records[[pkg]] <- resolved
+
+      desc <- descriptions[[pkg]]
+      resolved <- attr(desc, "record", exact = TRUE)
+      if (is.null(resolved))
+        next
+
+      source <- renv_record_source(resolved, normalize = TRUE)
+      if (is.null(resolved$Version) && source %in% c("repository", "bioconductor"))
+        resolved$Version <- desc$Version
+
+      restore$records[[pkg]] <- resolved
+
     }
 
     # sequential fallback for unsupported sources or failed parallel downloads;
