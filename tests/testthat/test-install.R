@@ -521,6 +521,35 @@ test_that("install() from a repository doesn't link a copy installed from a URL"
 
 })
 
+test_that("install() from a URL uses the archive downloaded to resolve it", {
+
+  skip_on_cran()
+  skip_if_not_installed("webfakes")
+
+  # a server that sends the archive once, and an error page after that. it
+  # starts before renv_tests_scope() leaves it no library to load webfakes from
+  app <- webfakes::new_app()
+  app$locals$archive <- file.path(renv_tests_repopath(), "src/contrib/oatmeal_1.0.0.tar.gz")
+  app$locals$sent <- FALSE
+  app$get("/oatmeal_1.0.0.tar.gz", function(req, res) {
+    if (req$app$locals$sent)
+      return(res$set_status(200L)$send("<html>try again later</html>"))
+    req$app$locals$sent <- TRUE
+    archive <- req$app$locals$archive
+    res$set_type("application/gzip")$send(readBin(archive, "raw", file.size(archive)))
+  })
+
+  server <- webfakes::new_app_process(app)
+  url <- server$url("/oatmeal_1.0.0.tar.gz")
+
+  renv_tests_scope()
+  renv_scope_envvars(RENV_PATHS_CACHE = renv_scope_tempfile("renv-cache-"))
+
+  install(url)
+  expect_true(renv_package_installed("oatmeal"))
+
+})
+
 test_that("install() prefers cellar when available", {
 
   skip_on_cran()

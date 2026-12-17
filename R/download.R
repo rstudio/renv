@@ -784,11 +784,11 @@ renv_download_parallel_libcurl <- function(urls, destfiles, types) {
 }
 
 # report which of the files a parallel download produced are usable: a file
-# must be nonempty and, if it is named as an archive, begin like one. a
+# must be nonempty and, if it is named as an archive, readable as one. a
 # server can answer a request with something else, such as an error page.
-# only the start of an archive is read, whereas download() lists the whole
-# archive; that takes a tar process for each file. an archive damaged further
-# in instead fails when its package is installed
+# download() lists each archive, but that takes a tar process for each file;
+# here, an archive is only listed when its start doesn't show what it is. an
+# archive damaged further in instead fails when its package is installed
 renv_download_parallel_status <- function(urls, destfiles) {
 
   ok <- file.exists(destfiles) & (file.size(destfiles) > 0L)
@@ -796,8 +796,16 @@ renv_download_parallel_status <- function(urls, destfiles) {
   for (i in which(ok)) {
 
     destfile <- destfiles[[i]]
-    named <- renv_archive_type_ext(destfile) != "unknown"
-    if (!named || !is.null(renv_archive_type_sniff(destfile)))
+    if (renv_archive_type_ext(destfile) == "unknown")
+      next
+
+    # the start of an archive can't always be read in this process, e.g.
+    # when R can't decompress it; tar may still read the archive
+    if (!is.null(renv_archive_type_sniff(destfile)))
+      next
+
+    status <- renv_download_check_archive(destfile)
+    if (!inherits(status, "error"))
       next
 
     # remove the file, so that a retry doesn't take it for an earlier

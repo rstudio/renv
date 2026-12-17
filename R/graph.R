@@ -1893,6 +1893,14 @@ renv_graph_url_gitlab <- function(desc) {
 
 renv_graph_url_url <- function(desc) {
 
+  # a package resolved from its URL already has its archive, downloaded and
+  # checked while resolving it; renv_retrieve_declared() retrieves it from
+  # there, rather than downloading it again
+  record <- attr(desc, "record", exact = TRUE)
+  path <- record$Path
+  if (is.character(path) && file.exists(path))
+    return(NULL)
+
   # Preserve the direct URL if a legacy package reference cannot be parsed.
   url <- tryCatch(
     renv_retrieve_url_resolve(desc),

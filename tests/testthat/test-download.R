@@ -526,16 +526,30 @@ test_that("parallel downloads fail for a file named as an archive that isn't one
 
   skip_if(length(backends) == 0L, "no parallel download backend available")
 
-  for (backend in backends) {
+  for (sniff in c(TRUE, FALSE)) {
 
-    destdir <- renv_scope_tempfile("renv-parallel-archive-")
-    destfiles <- file.path(destdir, basename(urls))
-    ok <- backend(urls, destfiles, types)
+    # when the start of a file can't be read here, as for an archive that R
+    # can't decompress, tar decides
+    if (!sniff) {
+      renv_scope_binding(
+        envir       = asNamespace("renv"),
+        symbol      = "renv_archive_type_sniff",
+        replacement = function(archive) NULL
+      )
+    }
 
-    # the other download in the batch still succeeds, and the file that
-    # isn't an archive is removed, for the package to be retrieved again
-    expect_equal(ok, c(good = TRUE, bad = FALSE))
-    expect_equal(file.exists(destfiles), c(TRUE, FALSE))
+    for (backend in backends) {
+
+      destdir <- renv_scope_tempfile("renv-parallel-archive-")
+      destfiles <- file.path(destdir, basename(urls))
+      ok <- backend(urls, destfiles, types)
+
+      # the other download in the batch still succeeds, and the file that
+      # isn't an archive is removed, for the package to be retrieved again
+      expect_equal(ok, c(good = TRUE, bad = FALSE))
+      expect_equal(file.exists(destfiles), c(TRUE, FALSE))
+
+    }
 
   }
 
