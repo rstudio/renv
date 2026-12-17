@@ -93,7 +93,9 @@ renv_update_find_git_impl <- function(record) {
   if (sha %in% shas)
     return(NULL)
 
-  current <- record
+  # Keep the Git source, but let the new commit supply its own
+  # dependencies, including any it dropped since the last snapshot.
+  current <- record[renv_record_names(record)]
   current$RemoteSha <- shas[[1L]]
 
   # the clone is handed back to the caller, so that it can be re-used to
@@ -642,6 +644,7 @@ renv_update_binaries_entry <- function(record) {
       package = record$Package,
       type    = "source",
       filter  = record$Version,
+      prefer  = attr(record, "record", exact = TRUE)[["Repository"]],
       quiet   = TRUE
     )
   )

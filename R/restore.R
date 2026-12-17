@@ -252,14 +252,7 @@ restore <- function(project = NULL,
   # is set up below, once the packages to restore are known
   if (length(packages) && !is.null(requested)) {
     records <- renv_lockfile_records(renv_restore_normalize(lockfile))
-    # As in a full restore, use lockfile versions for scheduled changes,
-    # resolve removals afresh and keep compatible excluded packages.
-    renv_scope_restore(
-      project  = project,
-      records  = records,
-      packages = setdiff(names(diff), exclude),
-      strict   = strict
-    )
+    renv_scope_restore(project = project, records = records, strict = strict)
     descriptions <- renv_graph_init(packages, records = records, project = project)
     packages <- setdiff(names(descriptions), exclude)
   }
@@ -308,16 +301,15 @@ renv_restore_run_actions <- function(project, library, actions, current, lockfil
 
   lockrecords <- renv_lockfile_records(lockfile)
 
-  # A partial clean restore can still need a package absent from the
-  # lockfile. Reinstall it transactionally and check its result along
-  # with the requested installs, leaving the old copy until then.
-  removes <- actions[actions == "remove" & !names(actions) %in% names(descriptions)]
+  # first, handle package removals
+  removes <- actions[actions == "remove"]
   enumerate(removes, function(package, action) {
     renv_restore_remove(library, package, current)
   })
 
   # next, handle installs
-  packages <- setdiff(names(actions), names(removes))
+  installs <- actions[actions != "remove"]
+  packages <- names(installs)
 
   # resolve dependency graph using lockfile records as lookup table
   descriptions <- descriptions %||%

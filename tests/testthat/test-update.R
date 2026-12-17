@@ -492,6 +492,36 @@ test_that("update.filter checks repository dependencies of a Git update", {
   expect_equal(renv_package_version("flour"), "2.0.0")
   expect_equal(renv_package_version("yeast"), "1.0.0")
 
+  # An update that drops a dependency must not reinstall it from the
+  # previous commit's snapshot record.
+  renv_tests_git_commit(repo, "3.0.0")
+  remove("yeast")
+  update("bread", prompt = FALSE)
+  expect_equal(renv_package_version("bread"), "3.0.0")
+  expect_false(renv_package_installed("yeast"))
+
+})
+
+test_that("update.filter uses compilation metadata from the selected repository", {
+
+  renv_tests_scope()
+  renv_tests_scope_repos_custom(list("Package: spice\nVersion: 2.0.0\nNeedsCompilation: yes"))
+  compiled <- getOption("repos")[["CRAN"]]
+  renv_tests_scope_repos_custom(list("Package: spice\nVersion: 2.0.0\nNeedsCompilation: no"))
+  plain <- getOption("repos")[["CRAN"]]
+
+  local_mocked_bindings(renv_update_binaries_available = function(...) FALSE)
+  for (first in c("compiled", "plain")) {
+    repos <- c(compiled = compiled, plain = plain)
+    repos <- repos[c(first, setdiff(names(repos), first))]
+    renv_scope_options(repos = repos)
+    selected <- names(repos)[[2L]]
+    spec <- paste0(selected, "::spice")
+    desc <- renv_graph_init(spec)$spice
+    missing <- renv_update_binaries_missing(desc, "win.binary")
+    expect_identical(missing, if (selected == "compiled") "win.binary" else character())
+  }
+
 })
 
 test_that("update() checks and installs from the overriding repository", {

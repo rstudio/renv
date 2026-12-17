@@ -303,6 +303,7 @@ renv_install_packages <- function(packages,
     packages,
     records  = records,
     project  = project,
+    reuse    = TRUE,
     excluded = exclude
   )
   if (empty(descriptions)) {
@@ -360,8 +361,8 @@ renv_install_packages <- function(packages,
     pkg %in% needed || isTRUE(attr(descriptions[[pkg]], "resolution_failed"))
   }, intersect(requested, names(descriptions)))
 
-  # A retained root may still need a missing import repaired. If that
-  # repair failed, there might be no root to install or roll back.
+  # A retained root may still need a missing dependency repaired, even
+  # when there was no root to install or roll back.
   failures <- attr(records, "failed", exact = TRUE)
   if (length(failures)) {
     retained <- setdiff(requested, needed)
