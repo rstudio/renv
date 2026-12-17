@@ -568,6 +568,13 @@ renv_update_binaries_check <- function(desc, reqs, installed, types) {
   if (!renv_version_gt(desc$Version, version))
     return(desc)
 
+  # When repositories tie on version, use the planned download's
+  # repository for both the binary check and any sequential retry.
+  urls <- renv_graph_urls(named(list(desc), package))
+  repo <- urls[[package]]$repourl
+  if (!is.null(repo))
+    attr(desc, "record")$Repository <- repo
+
   missing <- renv_update_binaries_missing(desc, types)
   if (empty(missing))
     return(desc)
@@ -646,20 +653,12 @@ renv_update_binaries_candidate <- function(record) {
 # what the version requires. empty when the repositories don't have it
 renv_update_binaries_entry <- function(record) {
 
-  # When repositories tie on version, the download can come from a
-  # different repository than the one named in Remotes.
-  prefer <- attr(record, "record", exact = TRUE)[["Repository"]]
-  if (!is.null(prefer)) {
-    urls <- renv_graph_urls(named(list(record), record$Package))
-    prefer <- urls[[record$Package]]$repourl %||% prefer
-  }
-
   entry <- catch(
     renv_available_packages_entry(
       package = record$Package,
       type    = "source",
       filter  = record$Version,
-      prefer  = prefer,
+      prefer  = attr(record, "record", exact = TRUE)[["Repository"]],
       quiet   = TRUE
     )
   )

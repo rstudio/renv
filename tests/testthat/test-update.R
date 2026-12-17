@@ -548,28 +548,64 @@ test_that("sequential retrieval keeps the version approved by update.filter", {
 
 })
 
-test_that("update.filter uses compilation metadata from the download repository", {
+test_that("update.filter checks the download repository even on fallback", {
 
-  renv_tests_scope()
+  skip_on_cran()
+  renv_tests_scope(isolated = TRUE)
+  renv_scope_options(renv.index.enabled = FALSE)
+  init(bare = TRUE)
+  settings$use.cache(FALSE)
+
+  type <- if (renv_platform_windows()) "mac.binary.big-sur-arm64" else "win.binary"
+  settings$update.filter(type)
   renv_tests_scope_repos_custom(list("Package: spice\nVersion: 2.0.0\nNeedsCompilation: yes"))
   compiled <- getOption("repos")[["CRAN"]]
-  renv_tests_scope_repos_custom(list("Package: spice\nVersion: 2.0.0\nNeedsCompilation: no"))
+  renv_tests_scope_repos_custom(list(
+    "Package: spice\nVersion: 1.0.0\nNeedsCompilation: no",
+    "Package: spice\nVersion: 2.0.0\nNeedsCompilation: no\nTitle: Plain",
+    "Package: pie\nVersion: 1.0.0\nImports: spice (>= 2.0.0)",
+    "Package: dish\nVersion: 1.0.0\nNeedsCompilation: no",
+    "Package: dish\nVersion: 2.0.0\nImports: pie\nNeedsCompilation: no"
+  ))
+  renv_tests_update_binary_index(type, "Package: spice\nVersion: 1.0.0")
   plain <- getOption("repos")[["CRAN"]]
+  install(c("dish@1.0.0", "spice@1.0.0"))
 
-  local_mocked_bindings(renv_update_binaries_available = function(...) FALSE)
-  for (first in c("compiled", "plain")) {
-    repos <- c(compiled = compiled, plain = plain)
-    repos <- repos[c(first, setdiff(names(repos), first))]
-    renv_scope_options(repos = repos)
-    selected <- names(repos)[[2L]]
-    spec <- paste0(selected, "::spice")
-    desc <- renv_graph_init(spec)$spice
-    # The two versions tie, so the download comes from the first repository.
-    info <- renv_graph_urls(list(spice = desc))$spice
-    expect_identical(info$url, file.path(repos[[first]], "src/contrib/spice_2.0.0.tar.gz"))
-    missing <- renv_update_binaries_missing(desc, "win.binary")
-    expect_identical(missing, if (first == "compiled") "win.binary" else character())
-  }
+  # Both repositories list the same version. The download comes from
+  # the first repository even if the project names the second one.
+  renv_scope_options(repos = c(compiled = compiled, plain = plain))
+  writeLines(c("Type: Project", "Remotes: plain::spice"), "DESCRIPTION")
+  expect_error(update("dish", prompt = FALSE), "update.filter", fixed = TRUE)
+  expect_equal(renv_package_version("spice"), "1.0.0")
+
+  renv_scope_options(repos = c(plain = plain, compiled = compiled))
+  local({
+    # A version-only request can select a binary from the second
+    # repository even though the first one has uncompiled sources.
+    desc <- renv_graph_init("spice@2.0.0")$spice
+    local_mocked_bindings(renv_graph_urls = function(descriptions) {
+      list(spice = list(repourl = contrib.url(compiled, "win.binary")))
+    })
+    expect_error(
+      renv_update_binaries_check(desc, NULL, list(), type),
+      "update.filter",
+      fixed = TRUE
+    )
+  })
+
+  # Fail the parallel download and let sequential retrieval retry it.
+  writeLines(c("Type: Project", "Remotes: compiled::spice"), "DESCRIPTION")
+  download <- renv_download_parallel
+  local_mocked_bindings(renv_download_parallel = function(urls, ...) {
+    if ("spice" %in% names(urls)) {
+      expect_identical(urls[["spice"]], file.path(plain, "src/contrib/spice_2.0.0.tar.gz"))
+      urls[["spice"]] <- paste0(urls[["spice"]], ".missing")
+    }
+    download(urls, ...)
+  })
+  update("dish", prompt = FALSE)
+  expect_equal(renv_package_version("spice"), "2.0.0")
+  expect_equal(renv_description_read(renv_package_find("spice"))$Title, "Plain")
 
 })
 
