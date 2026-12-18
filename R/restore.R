@@ -99,7 +99,9 @@ restore <- function(project = NULL,
   renv_project_lock(project = project)
   renv_scope_verbose_if(prompt)
 
-  # resolve library, lockfile arguments
+  # resolve library, lockfile arguments. 'clean' removes packages from a
+  # library named here, and otherwise only from the project library
+  named <- !is.null(library)
   libpaths <- renv_libpaths_resolve(library)
   lockfile <- lockfile %||% renv_lockfile_load(project = project, strict = TRUE)
 
@@ -167,7 +169,16 @@ restore <- function(project = NULL,
     # pak doesn't handle package removals. run cleanup after validating
     # cached packages, with the original package selection
     cleanup <- if (clean) function() {
-      renv_pak_restore_clean(lockfile, libpaths, library, project, packages, exclude, prompt)
+      renv_pak_restore_clean(
+        lockfile = lockfile,
+        libpaths = libpaths,
+        library  = library,
+        named    = named,
+        project  = project,
+        packages = packages,
+        exclude  = exclude,
+        prompt   = prompt
+      )
     }
 
     records <- renv_pak_restore(
@@ -256,6 +267,9 @@ restore <- function(project = NULL,
     packages <- setdiff(names(descriptions), exclude)
   }
   diff <- diff[intersect(names(diff), packages)]
+
+  # leave packages in a library that is not this project's to clean
+  diff <- renv_restore_clean_filter(diff, library, named, project)
 
   if (!length(diff)) {
     name <- if (!missing(library)) "library" else "project"
@@ -693,6 +707,31 @@ renv_restore_removable <- function(packages, libpaths, library) {
 
   db <- installed_packages(lib.loc = library, priority = "NA")
   intersect(packages, db$Package)
+
+}
+
+# 'actions' without its removals, unless 'library', the library being
+# restored into, is one that restore(clean = TRUE) cleans: the project
+# library, or a library the caller named. in a project that isn't loaded,
+# packages are restored into the first of the session's library paths. that
+# is a user or site library, or the library of another project, and the
+# packages there that the lockfile doesn't record were not installed for
+# this project
+# https://github.com/rstudio/renv/issues/2698
+renv_restore_clean_filter <- function(actions, library, named, project) {
+
+  removes <- actions == "remove"
+  if (named || !any(removes))
+    return(actions)
+
+  if (renv_file_same(library, renv_paths_library(project = project)))
+    return(actions)
+
+  fmt <- "- Not removing %s from %s, as it is not the project library."
+  writef(fmt, nplural("package", sum(removes)), renv_path_pretty(library))
+  writef("- Use `renv::restore(library = <path>, clean = TRUE)` to remove packages from another library.")
+
+  actions[!removes]
 
 }
 

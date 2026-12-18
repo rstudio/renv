@@ -76,6 +76,34 @@ test_that("restore(library = <lib>, clean = TRUE) removes packages from that lib
 
 })
 
+test_that("restore(clean = TRUE) leaves a library that isn't the project's alone unless it is given (#2698)", {
+
+  # the project is not loaded, so packages are restored into the first of
+  # the session's library paths
+  renv_tests_scope("bread")
+  library <- renv_libpaths_active()
+  expect_false(renv_file_same(library, renv_paths_library()))
+
+  install("bread")
+  snapshot()
+  install("oatmeal")
+
+  renv_scope_options(renv.verbose = TRUE)
+  output <- capture.output(restore(clean = TRUE))
+  expect_match(output, "not the project library", fixed = TRUE, all = FALSE)
+  expect_false(any(grepl("Removing", output, fixed = TRUE)))
+  expect_true(renv_package_installed("oatmeal", lib.loc = library))
+
+  # nothing is said when there is nothing to remove, or without 'clean'
+  output <- capture.output(restore())
+  expect_false(any(grepl("not the project library", output, fixed = TRUE)))
+
+  quietly(restore(library = library, clean = TRUE))
+  expect_false(renv_package_installed("oatmeal", lib.loc = library))
+  expect_true(renv_package_installed("bread", lib.loc = library))
+
+})
+
 test_that("restore(clean = TRUE) uses the project library once the user activates the project", {
 
   renv_tests_scope("egg")

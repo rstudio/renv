@@ -1033,6 +1033,7 @@ renv_pak_cache_synchronize <- function(result, records = NULL, project = NULL) {
 renv_pak_restore_clean <- function(lockfile,
                                    libpaths,
                                    library,
+                                   named,
                                    project,
                                    packages,
                                    exclude,
@@ -1068,6 +1069,9 @@ renv_pak_restore_clean <- function(lockfile,
   else
     setdiff(packages, exclude)
   removes <- removes[intersect(names(removes), selected)]
+
+  # leave packages in a library that is not this project's to clean
+  removes <- renv_restore_clean_filter(removes, library, named, project)
 
   if (!length(removes))
     return(invisible(NULL))
