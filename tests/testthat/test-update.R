@@ -793,7 +793,8 @@ test_that("the 'binary' filter keeps waiting for binaries of an unreachable repo
   settings$update.filter("binary")
   renv_tests_scope_repos_custom(list(
     "Package: caraway\nVersion: 1.0.0\nNeedsCompilation: yes",
-    "Package: caraway\nVersion: 2.0.0\nNeedsCompilation: yes"
+    "Package: caraway\nVersion: 2.0.0\nNeedsCompilation: yes",
+    "Package: cumin\nVersion: 1.0.0\nImports: caraway (>= 2.0.0)\nNeedsCompilation: no"
   ))
 
   repo <- renv_tests_git_init()
@@ -801,10 +802,12 @@ test_that("the 'binary' filter keeps waiting for binaries of an unreachable repo
   renv_tests_git_scope_spec("baker/bread", list(url = url, repo = "bread"))
   renv_tests_git_commit(repo, "1.0.0", depends = "caraway")
   install(c("baker/bread", "caraway@1.0.0"))
-  renv_tests_git_commit(repo, "2.0.0", depends = "caraway (>= 2.0.0)")
+  renv_tests_git_commit(repo, "2.0.0", depends = "cumin")
 
   # The index of these binaries times out, so they may yet be available.
-  # update() holds back caraway 2.0.0, and bread, which now requires it.
+  # update() holds back caraway 2.0.0, which cumin, a new dependency of
+  # bread, requires. That's only seen during installation, which checks
+  # the index again and finds it memoized.
   unreachable <- setdiff(renv_pkgtype_cran(), .Platform$pkgType)[[1L]]
   query <- renv_available_packages_query_impl
   local_mocked_bindings(renv_available_packages_query_impl = function(url, type, errors) {
@@ -820,15 +823,15 @@ test_that("the 'binary' filter keeps waiting for binaries of an unreachable repo
 
   })
 
-  output <- local({
-    renv_scope_options(renv.verbose = TRUE, renv.caution.verbose = TRUE)
-    capture.output(update(prompt = FALSE))
-  })
+  expected <- sprintf(
+    "'cumin' requires 'caraway >= 2.0.0', but 'update.filter' is holding back 'caraway 2.0.0' (waiting for %s)",
+    unreachable
+  )
 
-  held <- "- bread [1.0.0 -> 2.0.0]: requires caraway (>= 2.0.0)"
-  expect_true(held %in% output)
+  expect_error(update(prompt = FALSE), expected, fixed = TRUE)
   expect_equal(renv_package_version("bread"), "1.0.0")
   expect_equal(renv_package_version("caraway"), "1.0.0")
+  expect_false(renv_package_installed("cumin"))
 
 })
 
@@ -1047,23 +1050,52 @@ test_that("the call that installs held-back updates names their sources", {
   code <- renv_update_binaries_install(old["pita"], new["pita"])
   expect_identical(code, 'renv::install("pita@2.0.0")')
 
-  # an update from GitHub can wait for a held-back dependency (#2699)
+  # an update from a Git repository can wait for a held-back dependency, and
+  # is named by the remote it was installed from, at its new commit (#2699)
   sha <- strrep("a", 40L)
-  remote <- list(
-    Package        = "bread",
-    Version        = "2.0.0",
-    Source         = "GitHub",
-    RemoteUsername = "baker",
-    RemoteRepo     = "bread",
-    RemoteRef      = "HEAD",
-    RemoteSha      = sha,
-    RemoteHost     = "api.github.com"
+  old <- list(
+    bread = list(
+      Package        = "bread",
+      Version        = "1.0.0",
+      Source         = "GitHub",
+      RemoteType     = "github",
+      RemoteHost     = "github.example.com/api/v3",
+      RemoteUsername = "baker",
+      RemoteRepo     = "bread",
+      RemoteRef      = "release",
+      RemoteSha      = strrep("0", 40L)
+    ),
+    rye = list(
+      Package      = "rye",
+      Version      = "1.0.0",
+      Source       = "git",
+      RemoteType   = "git",
+      RemoteUrl    = "https://example.com/baker/loaves.git",
+      RemoteSubdir = "rye",
+      RemoteRef    = "release",
+      RemoteSha    = strrep("0", 40L)
+    )
   )
 
-  old <- list(bread = modifyList(remote, list(Version = "1.0.0")))
-  new <- list(bread = remote)
+  # the update records found for these hold less than the installed records
+  new <- list(
+    bread = list(Package = "bread", Version = "2.0.0", Source = "GitHub", RemoteSha = sha),
+    rye   = list(Package = "rye", Version = "2.0.0", Source = "git", RemoteSha = sha)
+  )
+
   code <- renv_update_binaries_install(old, new)
-  expect_identical(code, sprintf('renv::install("baker/bread@%s")', sha))
+  remotes <- c(
+    sprintf("github@github.example.com/api/v3::baker/bread@%s", sha),
+    sprintf("git::https://example.com/baker/loaves.git:rye@%s", sha)
+  )
+  expect_identical(code, sprintf("renv::install(%s)", stringify(remotes)))
+
+  remote <- renv_remotes_parse(remotes[[2L]])
+  expect_identical(remote[c("url", "subdir", "ref")], list(
+    url    = "https://example.com/baker/loaves.git",
+    subdir = "rye",
+    ref    = sha
+  ))
 
 })
 

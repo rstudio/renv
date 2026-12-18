@@ -913,18 +913,40 @@ renv_update_binaries_report <- function(held, old, new) {
 # need not get the version reported here, so both are given. the records of
 # the updates don't say which came from Bioconductor, where install() only
 # looks when told to; the records of the installed packages do. an update
-# from a Git repository is named by its remote
+# from a Git repository is named by its remote, at the new commit
 renv_update_binaries_install <- function(old, new) {
 
   remotes <- map_chr(names(new), function(package) {
     source <- renv_record_source(old[[package]], normalize = TRUE)
     if (source %in% c("git", "github", "gitlab", "bitbucket"))
-      return(renv_record_format_remote(new[[package]]))
+      return(renv_update_binaries_remote(old[[package]], new[[package]]$RemoteSha))
     prefix <- if (source == "bioconductor") "bioc::" else ""
     paste0(prefix, package, "@", new[[package]]$Version)
   })
 
   sprintf("renv::install(%s)", stringify(unname(remotes)))
+
+}
+
+# the remote that installs the given commit of a package from the Git
+# repository it was installed from. the installed record is used, as the
+# record of a GitHub update has no 'RemoteType' to say which host it is on
+renv_update_binaries_remote <- function(record, sha) {
+
+  # a recorded pkgref needn't name a commit
+  record$RemotePkgRef <- NULL
+  record$RemoteSha <- sha
+
+  source <- renv_record_source(record, normalize = TRUE)
+  if (source != "git")
+    return(renv_record_format_remote(record))
+
+  # renv_record_format_remote() gives a Git remote as its URL alone
+  subdir <- record$RemoteSubdir %||% ""
+  if (nzchar(subdir))
+    subdir <- paste0(":", subdir)
+
+  paste0("git::", record$RemoteUrl, subdir, "@", sha)
 
 }
 
