@@ -121,7 +121,9 @@ the$sysreqs <- NULL
 #'   These should match the distribution names used by the R system requirements
 #'   database, though the `ID` used in a system's `/etc/os-release` file (for
 #'   example, "rocky" or "sles") is accepted as well. A version suffix can be
-#'   included; for example, "ubuntu:24.04".
+#'   included; for example, "ubuntu:24.04". Without one, only the rules that
+#'   apply to every version of the distribution are used, so system packages
+#'   needed only on some versions are not reported.
 #'
 #' @examples
 #'
@@ -568,9 +570,17 @@ renv_sysreqs_satisfies <- function(constraint) {
 
   if (constraint$os == the$os) {
     if (constraint$distribution == the$distro) {
+
+      # a constraint without versions holds for every version, so also when
+      # the version isn't known: 'sysreqs(distro = "ubuntu")', or a system
+      # whose /etc/os-release has no VERSION_ID (#2197). one that lists
+      # versions is often a special case for older releases (e.g. adding a
+      # PPA), so it holds only for a known version; pkgdepends does the same
+      if (is.null(constraint$versions))
+        return(TRUE)
+
       if (!is.null(the$platform$VERSION_ID)) {
-        versions <- constraint$versions %||% the$platform$VERSION_ID
-        for (version in versions) {
+        for (version in constraint$versions) {
           if (startsWith(the$platform$VERSION_ID, version)) {
             return(TRUE)
           }
