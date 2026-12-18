@@ -196,9 +196,8 @@ sysreqs <- function(packages = NULL,
   # resolve check
   check <- check %||% is.null(distro)
 
-  # resolve distro; mapped before the comparison, so that the os-release ID of
-  # the running system, given without a version, takes the system's version
-  distro <- renv_platform_distro(distro %||% the$distro)
+  # resolve distro
+  distro <- distro %||% the$distro
   if (!identical(distro, the$distro)) {
     parts   <- strsplit(distro, ":", fixed = TRUE)[[1L]]
     distro  <- renv_platform_distro(parts[[1L]])

@@ -140,23 +140,6 @@ test_that("distributions are matched by their os-release ID", {
     "sudo dnf install -y abseil-cpp-devel"
   ))
 
-  # the ID of the running system, without a version, uses the system's version
-  renv_scope_binding(the, "os", "linux")
-  renv_scope_binding(the, "distro", "rockylinux")
-  renv_scope_binding(the, "platform", list(ID = "rocky", VERSION_ID = "9.5"))
-
-  output <- capture.output(
-    sysreqs(
-      "morning",
-      source    = "lockfile",
-      recursive = FALSE,
-      distro    = "rocky",
-      project   = project
-    )
-  )
-
-  expect_equal(output, "sudo dnf install -y libxml2-devel")
-
 })
 
 test_that("sysreqs() resolves packages from the project lockfile", {
