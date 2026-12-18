@@ -424,6 +424,18 @@
   file is now downloaded again on its own, and rejected.
   ([\#2662](https://github.com/rstudio/renv/issues/2662))
 
+- Fixed an issue where
+  [`renv::install()`](https://rstudio.github.io/renv/dev/reference/install.md)
+  and
+  [`renv::restore()`](https://rstudio.github.io/renv/dev/reference/restore.md)
+  could install a package from an incomplete download, such as when the
+  server closed the connection early, and keep the incomplete archive in
+  renv’s download cache. Such a package is now downloaded again on its
+  own. When renv uses the `curl` program to download packages, this
+  requires curl 7.75.0 or later. With the `libcurl` download method, a
+  failed download also no longer stops the other downloads in progress.
+  ([\#2701](https://github.com/rstudio/renv/issues/2701))
+
 - On Windows, renv no longer sets the `TAR` environment variable to
   `internal` for the whole R session. Doing so kept
   [`install.packages()`](https://rdrr.io/r/utils/install.packages.html)
