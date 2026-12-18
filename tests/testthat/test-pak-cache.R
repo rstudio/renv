@@ -99,7 +99,7 @@ test_that("restore() rejects incompatible lockfile versions before installing ca
   )
   expect_equal(renv_package_version("phone"), "1.0.0")
 
-  # cleanup also sees packages installed by pak initialization
+  # cleanup keeps the pak that initialization installed (#2693)
   local({
     local_mocked_bindings(renv_pak_init = function(...) {
       path <- file.path(library, "pak")
@@ -109,7 +109,7 @@ test_that("restore() rejects incompatible lockfile versions before installing ca
     })
     for (i in 1:2) {
       quietly(restore(clean = TRUE, prompt = FALSE))
-      expect_setequal(list.files(library), c("kevin", "phone"))
+      expect_setequal(list.files(library), c("kevin", "phone", "pak"))
     }
   })
 

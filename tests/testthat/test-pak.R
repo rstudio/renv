@@ -2511,6 +2511,31 @@ test_that("clean() keeps the pak recorded in the lockfile (#2625)", {
 
 })
 
+test_that("restore(clean = TRUE) with pak keeps a pak the lockfile doesn't record (#2693)", {
+
+  skip_on_cran()
+  skip_if_not_installed("pak")
+  renv_namespace_load("pak")
+
+  renv_tests_scope("bread")
+  init()
+  install("oatmeal")
+
+  renv_tests_pak_stub()
+  renv_scope_options(renv.config.pak.enabled = TRUE)
+  local_mocked_bindings(renv_pak_init = function(...) invisible(NULL))
+  local_mocked_bindings(
+    .package = "pak",
+    pkg_install = function(pkg, ...) stop("pak called for ", paste(pkg, collapse = ", "))
+  )
+
+  quietly(restore(clean = TRUE, prompt = FALSE))
+  expect_true(renv_package_installed("pak"))
+  expect_true(renv_package_installed("bread"))
+  expect_false(renv_package_installed("oatmeal"))
+
+})
+
 test_that("looking for a pak record doesn't report a lockfile that cannot be read (#2625)", {
 
   project <- renv_tests_scope("bread")

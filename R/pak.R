@@ -1054,8 +1054,9 @@ renv_pak_restore_clean <- function(lockfile,
   removable <- renv_restore_removable(names(removes), libpaths, library)
   removes <- removes[names(removes) %in% removable]
 
-  # don't remove ignored packages
-  ignored <- renv_project_ignored_packages(project = project)
+  # don't remove ignored packages, or the pak doing this restore, which
+  # clean() and status() also expect to stay installed while pak is enabled
+  ignored <- c(renv_project_ignored_packages(project = project), "pak")
   removes <- removes[renv_vector_diff(names(removes), ignored)]
 
   # restrict to user-requested packages. unlike the main restore() path we
