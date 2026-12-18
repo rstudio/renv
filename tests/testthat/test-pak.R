@@ -1984,7 +1984,7 @@ test_that("a transactional restore() puts back packages replaced from the cache 
 
 })
 
-test_that("a transactional restore() keeps packages from the cache once pak has installed a package (#2695)", {
+test_that("a transactional restore() keeps the packages from the cache that packages pak installed depend on (#2695)", {
 
   skip_on_cran()
   skip_on_windows()
@@ -2005,10 +2005,18 @@ test_that("a transactional restore() keeps packages from the cache once pak has 
   ensure_directory(installed)
   renv_file_copy(file.path(library, "kevin"), file.path(installed, "kevin"))
 
-  # the lockfile's 'phone' is in the cache, and its 'kevin' and 'bread' are
-  # not; the library has 'phone' 0.1.0 and an older 'kevin'
+  # the lockfile's 'phone' and 'bread' are in the cache, and its 'kevin' is
+  # not; the library has older versions of all three
   renv_tests_pak_install_old_phone(library)
-  unlink(renv_cache_list(packages = c("kevin", "bread")), recursive = TRUE)
+  unlink(renv_cache_list(packages = "kevin"), recursive = TRUE)
+  local({
+    renv_scope_options(
+      renv.config.pak.enabled    = FALSE,
+      renv.config.cache.enabled  = FALSE,
+      renv.config.auto.snapshot  = FALSE
+    )
+    quietly(install("bread@0.1.0"))
+  })
 
   target <- file.path(library, "kevin")
   renv_file_copy(file.path(installed, "kevin"), target)
@@ -2018,7 +2026,7 @@ test_that("a transactional restore() keeps packages from the cache once pak has 
   expect_equal(renv_package_version("kevin"), "0.0.1")
 
   # pak installs each package as soon as it is ready: 'kevin' is upgraded
-  # before 'bread' fails to build
+  # before another package fails to build
   renv_scope_options(renv.config.pak.enabled = TRUE)
   local_mocked_bindings(
     .package = "pak",
@@ -2038,9 +2046,12 @@ test_that("a transactional restore() keeps packages from the cache once pak has 
   )
 
   # 'kevin' needs the 'phone' that was installed from the cache
-  expect_match(output, "installed from the cache were kept", fixed = TRUE, all = FALSE)
+  expect_match(output, "from the cache, which were kept: phone", fixed = TRUE, all = FALSE)
   expect_equal(renv_package_version("kevin"), "1.0.0")
   expect_equal(renv_package_version("phone"), "1.0.0")
+
+  # nothing pak installed needs 'bread', so it's put back
+  expect_equal(renv_package_version("bread"), "0.1.0")
   expect_length(list.files(library, "^[.]renv-backup-", all.files = TRUE), 0L)
 
 })
