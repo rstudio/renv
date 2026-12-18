@@ -568,6 +568,103 @@ test_that("the 'binary' filter waits for binaries in repositories activated by r
 
 })
 
+# https://github.com/rstudio/renv/issues/2697
+test_that("the 'binary' filter only waits for binaries of packages that a repository builds", {
+
+  skip_on_cran()
+  renv_tests_scope(isolated = TRUE)
+  renv_scope_options(renv.index.enabled = FALSE)
+  init(bare = TRUE)
+
+  settings$update.filter("binary")
+
+  # a repository that has binaries, but only of its own packages, as
+  # Bioconductor's repositories do
+  type <- setdiff(renv_pkgtype_cran(), .Platform$pkgType)[[1L]]
+  renv_tests_scope_repos_custom(list(
+    "Package: fennel\nVersion: 1.0.0\nNeedsCompilation: yes",
+    "Package: fennel\nVersion: 2.0.0\nNeedsCompilation: yes"
+  ))
+  renv_tests_update_binary_index(type, "Package: fennel\nVersion: 1.0.0")
+  binaries <- getOption("repos")[["CRAN"]]
+
+  # a repository that only has sources
+  renv_tests_scope_repos_custom(list(
+    "Package: anise\nVersion: 1.0.0\nNeedsCompilation: yes",
+    "Package: anise\nVersion: 2.0.0\nNeedsCompilation: yes"
+  ))
+  sources <- getOption("repos")[["CRAN"]]
+
+  renv_scope_options(repos = c(CRAN = sources, BioCsoft = binaries))
+  install(c("anise@1.0.0", "fennel@1.0.0"))
+
+  # no binary of anise is coming, so its update has nothing to wait for;
+  # fennel still waits for the binary of its new version
+  updates <- update(check = TRUE)
+  expect_named(updates$new, "anise")
+
+  update(prompt = FALSE)
+  expect_equal(renv_package_version("anise"), "2.0.0")
+  expect_equal(renv_package_version("fennel"), "1.0.0")
+
+})
+
+# https://github.com/rstudio/renv/issues/2697
+test_that("binaries that a repository activated by resolution doesn't build are not waited for", {
+
+  skip_on_cran()
+  skip_if(!nzchar(Sys.which("git")), "git is not installed")
+  renv_tests_scope(isolated = TRUE)
+  renv_scope_options(renv.index.enabled = FALSE)
+  init(bare = TRUE)
+
+  settings$bioconductor.enabled(TRUE)
+  settings$update.filter("binary")
+
+  # a stand-in for Bioconductor, with binaries of its own packages alone
+  type <- setdiff(renv_pkgtype_cran(), .Platform$pkgType)[[1L]]
+  renv_tests_scope_repos_custom(list("Package: fennel\nVersion: 1.0.0"))
+  renv_tests_update_binary_index(type, "Package: fennel\nVersion: 1.0.0")
+  bioc <- getOption("repos")
+  local_mocked_bindings(renv_bioconductor_repos = function(...) {
+    c(BioCsoft = bioc[["CRAN"]])
+  })
+
+  renv_tests_scope_repos_custom(list(
+    "Package: anise\nVersion: 1.0.0\nNeedsCompilation: yes",
+    "Package: anise\nVersion: 2.0.0\nNeedsCompilation: yes"
+  ))
+
+  repo <- renv_tests_git_init()
+  url <- paste0("file://", renv_path_normalize(repo))
+  renv_tests_git_scope_spec("baker/bread", list(url = url, repo = "bread"))
+
+  # anise is upgraded as a dependency of bread, and then as an update that
+  # update() found itself, before Bioconductor was active
+  for (packages in list("bread", NULL)) {
+
+    renv_tests_git_commit(repo, "1.0.0", depends = "anise")
+    install(c("baker/bread", "anise@1.0.0"))
+    expect_equal(renv_package_version("bread"), "1.0.0")
+    expect_equal(renv_package_version("anise"), "1.0.0")
+
+    # The new commit needs Bioconductor, which update() can't know until
+    # resolution reads its DESCRIPTION.
+    renv_tests_git_commit(repo, "2.0.0", depends = "anise (>= 2.0.0)")
+    local({
+      renv_scope_wd(repo)
+      cat("biocViews: Software\n", file = "DESCRIPTION", append = TRUE)
+      renv_system_exec("git", c("commit", "--quiet", "-am", "bioc"), action = "git commit")
+    })
+
+    update(packages, prompt = FALSE)
+    expect_equal(renv_package_version("bread"), "2.0.0")
+    expect_equal(renv_package_version("anise"), "2.0.0")
+
+  }
+
+})
+
 test_that("the 'binary' filter keeps waiting for binaries of an unreachable repository", {
 
   skip_on_cran()
@@ -702,7 +799,7 @@ test_that("update.filter checks the download repository even on fallback", {
       list(spice = list(repourl = contrib.url(compiled, "win.binary")))
     })
     expect_error(
-      renv_update_binaries_check(desc, NULL, list(), type),
+      renv_update_binaries_check(desc, NULL, list(), list(always = type)),
       "update.filter",
       fixed = TRUE
     )
@@ -912,7 +1009,7 @@ test_that("the 'binary' filter keeps a type whose repository cannot be reached",
   )
 
   # the request timed out, so the repository may yet have these binaries
-  expect_true(renv_update_binaries_exists("win.binary"))
+  expect_identical(renv_update_binaries_exists("win.binary"), NA)
 
   # the repository answered that it has no such index
   status <- 22L

@@ -443,15 +443,19 @@ renv_settings_impl <- function(name, default, scalar, validate, coerce, update) 
 #' project's package repositories have a binary of its new version for Windows
 #' and for macOS, whichever platform [update()] is run on, Linux included.
 #' The binaries checked are those that CRAN builds for the version of \R in
-#' use; those which none of the project's package repositories provide are
-#' not waited for.
+#' use. A package only waits for a binary when one of the project's package
+#' repositories has that binary for some version of the package. So a package
+#' from a repository without binaries is not held back, even when the
+#' project's other repositories (Bioconductor's, for example) have binaries
+#' of their own packages.
 #'
 #' To wait for other binaries, use binary package types in place of
 #' `"binary"`. For example, with `c("win.binary", "mac.binary.big-sur-arm64")`,
 #' a package is only updated once binaries of its new version are available
-#' for Windows, and for macOS on Apple silicon. Use `.Platform$pkgType` to find
-#' the type used by a build of \R; note that it can change between releases of
-#' \R.
+#' for Windows, and for macOS on Apple silicon. Unlike with `"binary"`, a
+#' package waits for these even when no repository has a binary of any
+#' version of it. Use `.Platform$pkgType` to find the type used by a build of
+#' \R; note that it can change between releases of \R.
 #'
 #' A package is not held back when its new version has no compiled code, as it
 #' can then be installed from source anywhere, or for a type whose operating

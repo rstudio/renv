@@ -560,16 +560,19 @@ renv_update_binaries_validate <- function(descriptions,
                                           checked,
                                           project)
 {
-  types <- union(checked, renv_update_binaries_types(project))
+  found <- renv_update_binaries_types(project)
+  always <- union(checked$always, found$always)
+  built <- setdiff(union(checked$built, found$built), always)
+  types <- list(always = always, built = built)
 
   for (package in names(descriptions)) {
 
     desc <- descriptions[[package]]
     pending <- types
     if (identical(desc$Version, updates[[package]]$Version))
-      pending <- setdiff(types, checked)
+      pending <- lapply(types, setdiff, unlist(checked))
 
-    if (length(pending)) {
+    if (length(unlist(pending))) {
       reqs <- requirements[[package]]
       descriptions[[package]] <- renv_update_binaries_check(desc, reqs, installed, pending)
     }
@@ -637,7 +640,7 @@ renv_update_binaries_check <- function(desc, reqs, installed, types) {
 # each such update is waiting for; 'installed' holds the installed packages
 renv_update_binaries_held <- function(updates, installed, types) {
 
-  if (empty(types) || empty(updates))
+  if (empty(unlist(types)) || empty(updates))
     return(list())
 
   # installing an update also updates the packages it requires, when the
@@ -708,7 +711,8 @@ renv_update_binaries_entry <- function(record) {
 
 }
 
-# the binary types, of those given, that this update is not available as
+# the binary types, of those given, that this update is not available as.
+# 'types' is as returned by renv_update_binaries_types()
 renv_update_binaries_missing <- function(record, types) {
 
   # without the sources of this version, assume a binary is needed
@@ -718,6 +722,14 @@ renv_update_binaries_missing <- function(record, types) {
   # a package without compiled code can be installed from source anywhere
   if (identical(entry[["NeedsCompilation"]], "no"))
     return(character())
+
+  # a repository only has binaries of its own packages: Bioconductor's have
+  # none of the packages in a project's other repositories. so when no
+  # repository has a binary of any version of this package, the repository
+  # it comes from doesn't build that type, and no binary is coming
+  # https://github.com/rstudio/renv/issues/2697
+  built <- filter(types$built, renv_update_binaries_built, package = record$Package)
+  types <- c(types$always, built)
 
   # no binary is coming for an operating system the package doesn't support
   ostype <- entry[["OS_type"]] %||% record[["OS_type"]] %||% NA_character_
@@ -767,7 +779,10 @@ renv_update_binaries_blocked <- function(record, old, held) {
 
 }
 
-# the binary types named by the 'update.filter' project setting
+# the binary types named by the 'update.filter' project setting: the types
+# that every update waits for ('always'), and those that an update only
+# waits for when a repository has binaries of its package ('built'); see
+# renv_update_binaries_missing()
 renv_update_binaries_types <- function(project) {
 
   types <- settings$update.filter(project = project)
@@ -777,18 +792,25 @@ renv_update_binaries_types <- function(project) {
     renv_update_binaries_index(type, quiet = FALSE)
 
   if (!"binary" %in% types)
-    return(explicit)
+    return(list(always = explicit, built = character()))
 
   # "binary" stands for the types CRAN builds for this version of R. those
   # are only a guess for other repositories, and CRAN itself has no macOS
   # binaries for R-devel, so a type that no repository has is not waited for
-  guessed <- filter(renv_pkgtype_cran(), renv_update_binaries_exists)
-  union(explicit, guessed)
+  guessed <- setdiff(renv_pkgtype_cran(), explicit)
+  exists <- map_lgl(guessed, renv_update_binaries_exists)
+
+  # a repository that could not be reached may have any binary, so every
+  # update waits for the types its index would list
+  list(
+    always = c(explicit, guessed[is.na(exists)]),
+    built  = guessed[exists %in% TRUE]
+  )
 
 }
 
-# does any repository have binaries of this type? a repository that could
-# not be reached may have them, so the type is then waited for all the same
+# does any repository have binaries of this type? NA when a repository
+# could not be reached, as it may have them
 renv_update_binaries_exists <- function(type) {
 
   unreachable <- FALSE
@@ -800,7 +822,10 @@ renv_update_binaries_exists <- function(type) {
     }
   )
 
-  unreachable || any(map_int(dbs, NROW) > 0L)
+  if (unreachable)
+    return(NA)
+
+  any(map_int(dbs, NROW) > 0L)
 
 }
 
@@ -816,6 +841,19 @@ renv_update_binaries_index <- function(type, quiet = TRUE) {
   # an index for this type is not a failure worth reporting
   renv_scope_caution(FALSE)
   available_packages(type = type, repos = repos, quiet = quiet)
+
+}
+
+# does any repository have a binary of this type, of any version of 'package'?
+renv_update_binaries_built <- function(type, package) {
+
+  dbs <- renv_update_binaries_index(type)
+  for (db in dbs) {
+    if (package %in% db$Package)
+      return(TRUE)
+  }
+
+  FALSE
 
 }
 
