@@ -111,6 +111,32 @@ test_that("reports version differences", {
 
 })
 
+test_that("status compares package versions numerically", {
+
+  record <- function(package, version) {
+    list(Package = package, Version = version, Source = "Repository", Repository = "CRAN")
+  }
+
+  lockfile <- list(
+    apple = record("apple", "1.10-1"),
+    berry = record("berry", "1.9-1"),
+    cherry = record("cherry", "1.0")
+  )
+  library <- lockfile
+  library$apple$Version <- "1.9-1"
+  library$berry$Version <- "1.10-1"
+  library$cherry$Version <- "1.0.0"
+
+  renv_scope_options(renv.caution.verbose = TRUE)
+  output <- capture.output(renv_status_check_synchronized(lockfile, library))
+  expect_identical(grep("^- ", output, value = TRUE), c(
+    "- apple    downgrade [1.10-1 != 1.9-1]",
+    "- berry    upgrade   [1.9-1 != 1.10-1]",
+    "- cherry   other     [1.0 != 1.0.0]"
+  ))
+
+})
+
 test_that("status() notifies user if R version does not match", {
 
   skip_on_cran()
