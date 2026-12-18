@@ -89,8 +89,10 @@
   it now follows the requirements of that version. This avoids installing
   or updating packages needed only by a newer version. Both functions now
   also stop when an installed dependency they keep does not satisfy a version
-  requirement. Previously, they reported the unmet requirement and went on
-  to install the other packages. (#2658)
+  requirement of another package, as that package would fail to load.
+  Previously, they reported the unmet requirement and went on to install the
+  other packages. An unmet requirement in the project's own `DESCRIPTION` is
+  still only reported. (#2658, #2700)
 
 * On Linux, a binary package load failure now suggests installing the system
   library that provides the missing shared object. (#1834)

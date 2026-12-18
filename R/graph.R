@@ -1400,17 +1400,24 @@ renv_graph_requirements_check <- function(descriptions, requirements) {
 
     reqs <- requirements[[package]]
 
-    version <- descriptions[[package]]$Version
+    desc <- descriptions[[package]]
+    version <- desc$Version
     if (is.null(version))
       next
 
+    # a copy kept from the library isn't installed again
+    selected <- if (isTRUE(attr(desc, "installed", exact = TRUE)))
+      sprintf("version %s is installed", version)
+    else
+      sprintf("'%s %s' will be installed", package, version)
+
     # find which requirements are unsatisfied
     for (i in which(renv_graph_unsatisfied(version, reqs))) {
-      fmt <- "'%s' requires '%s %s %s', but '%s %s' will be installed"
+      fmt <- "'%s' requires '%s %s %s', but %s"
       msg <- sprintf(fmt,
         reqs$RequiredBy[[i]],
         package, reqs$Require[[i]], reqs$Version[[i]],
-        package, version
+        selected
       )
       messages <- c(messages, msg)
     }
@@ -1507,9 +1514,14 @@ renv_graph_roots <- function(records, fields) {
 renv_graph_needs_update <- function(pkg, record, requirements) {
 
   # When no suitable replacement was found, the installed copy still
-  # matches itself. Do not accept it on that basis alone.
+  # matches itself. Do not accept it on that basis alone when a package
+  # requires a newer version, as R would then fail to load that package.
+  # R never checks the project's own requirements, so those are only
+  # reported by renv_graph_requirements_check() (#2700).
   if (isTRUE(attr(record, "installed", exact = TRUE))) {
     reqs <- renv_graph_requirements_active(requirements[[pkg]], record)
+    if (!is.null(reqs))
+      reqs <- reqs[!reqs$Project, ]
     failed <- which(renv_graph_unsatisfied(record$Version, reqs))
     if (length(failed)) {
       req <- reqs[failed[[1L]], ]
