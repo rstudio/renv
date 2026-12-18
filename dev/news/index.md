@@ -947,6 +947,15 @@ configuration option).
   system packages were reported for them.
   ([\#2714](https://github.com/rstudio/renv/issues/2714))
 
+- [`renv::sysreqs()`](https://rstudio.github.io/renv/dev/reference/sysreqs.md)
+  now reports system packages for a `distro` given without a version,
+  such as `distro = "ubuntu"`, using the rules that apply to every
+  version of that distribution. Previously, it reported nothing unless a
+  version was given, as in `distro = "ubuntu:24.04"`. Likewise, the
+  check for missing system packages now works on systems whose
+  `/etc/os-release` gives no `VERSION_ID`, such as Debian testing.
+  ([\#2740](https://github.com/rstudio/renv/issues/2740))
+
 - Fixed issues where R failed to start with “evaluation nested too
   deeply” when the renv autoloader was disabled: for a project in the
   user’s home directory, and when `R_PROFILE_USER` named a profile that
