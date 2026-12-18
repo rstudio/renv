@@ -63,6 +63,75 @@ test_that("version constraints are respected", {
 
 })
 
+# https://github.com/rstudio/renv/issues/2740
+test_that("without a version, only rules for every version are used", {
+
+  skip_on_cran()
+
+  project <- renv_tests_scope()
+
+  local({
+    renv_scope_binding(the, "os", "linux")
+    renv_scope_binding(the, "distro", "ubuntu")
+    renv_scope_binding(the, "platform", list())
+
+    sysdep <- renv_sysreqs_resolve("zlib")
+    expect_equal(sysdep$packages, list("zlib1g-dev"))
+
+    # the first rule for gdal is for Ubuntu 14.04 and 16.04, and adds a PPA
+    sysdep <- renv_sysreqs_resolve("gdal")
+    expect_equal(sysdep$packages, list("libgdal-dev", "gdal-bin"))
+    expect_null(sysdep$pre_install)
+
+    # libgit2 has rules for Ubuntu only for the versions they name
+    expect_null(renv_sysreqs_resolve("libgit2"))
+  })
+
+  renv_scope_binding(
+    envir       = asNamespace("renv"),
+    symbol      = "renv_sysreqs_root",
+    replacement = function() FALSE
+  )
+
+  lockfile <- list(
+    R = list(Version = "4.5.0", Repositories = list(CRAN = "https://cloud.r-project.org")),
+    Packages = list(
+      morning = list(
+        Package = "morning",
+        Version = "1.0.0",
+        Source = "Repository",
+        Repository = "CRAN",
+        SystemRequirements = "libxml2"
+      )
+    )
+  )
+
+  renv_json_write(lockfile, file = "renv.lock")
+
+  expected <- c(
+    "debian" = "sudo apt install -y libxml2-dev",
+    "redhat" = "sudo dnf install -y libxml2-devel",
+    "rocky"  = "sudo dnf install -y libxml2-devel",
+    "ubuntu" = "sudo apt install -y libxml2-dev"
+  )
+
+  actual <- map_chr(names(expected), function(distro) {
+    output <- capture.output(
+      sysreqs(
+        "morning",
+        source    = "lockfile",
+        recursive = FALSE,
+        distro    = distro,
+        project   = project
+      )
+    )
+    paste(output, collapse = "\n")
+  })
+
+  expect_equal(actual, expected)
+
+})
+
 # https://github.com/rstudio/renv/issues/2714
 test_that("distributions are matched by their os-release ID", {
 
