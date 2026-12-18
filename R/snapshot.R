@@ -1132,9 +1132,14 @@ renv_snapshot_report_actions <- function(actions, old, new) {
 
   oldr <- old$R$Version
   newr <- new$R$Version
-  rdiff <- renv_version_compare(oldr %||% "0", newr %||% "0")
+  # the R version recorded need not be a version number; such versions can
+  # only be told apart, not compared (#2696)
+  changed <- if (renv_version_valid(oldr) && renv_version_valid(newr))
+    renv_version_ne(oldr, newr)
+  else
+    !identical(oldr, newr)
 
-  if (rdiff != 0L) {
+  if (changed) {
     n <- max(nchar(names(actions)), 0)
     fmt <- paste("-", format("R", width = n), " ", "[%s -> %s]")
     placeholder <- renv_record_placeholder()
