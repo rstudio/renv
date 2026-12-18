@@ -2563,6 +2563,7 @@ test_that("restore(clean = TRUE) with pak leaves a library that isn't the projec
     capture.output(restore(clean = TRUE, prompt = FALSE))
   })
   expect_match(output, "not the project library", fixed = TRUE, all = FALSE)
+  expect_false(any(grepl("already synchronized", output, fixed = TRUE)))
   expect_true(renv_package_installed("oatmeal", lib.loc = library))
 
   quietly(restore(library = library, clean = TRUE, prompt = FALSE))

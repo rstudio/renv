@@ -93,17 +93,49 @@ test_that("restore(clean = TRUE) leaves a library that isn't the project's alone
   renv_scope_options(renv.verbose = TRUE)
   output <- capture.output(restore(clean = TRUE))
   expect_match(output, "not the project library", fixed = TRUE, all = FALSE)
+  expect_match(output, "load the project first with `renv::load()`", fixed = TRUE, all = FALSE)
   expect_false(any(grepl("Removing", output, fixed = TRUE)))
   expect_true(renv_package_installed("bread", lib.loc = library))
+  expect_true(renv_package_installed("oatmeal", lib.loc = library))
+
+  # with only the skipped removal left, the library isn't reported as
+  # synchronized with the lockfile
+  output <- capture.output(restore(clean = TRUE))
+  expect_match(output, "not the project library", fixed = TRUE, all = FALSE)
+  expect_false(any(grepl("already synchronized", output, fixed = TRUE)))
   expect_true(renv_package_installed("oatmeal", lib.loc = library))
 
   # nothing is said when there is nothing to remove, or without 'clean'
   output <- capture.output(restore())
   expect_false(any(grepl("not the project library", output, fixed = TRUE)))
+  expect_match(output, "already synchronized", fixed = TRUE, all = FALSE)
 
   quietly(restore(library = library, clean = TRUE))
   expect_false(renv_package_installed("oatmeal", lib.loc = library))
   expect_true(renv_package_installed("bread", lib.loc = library))
+
+})
+
+test_that("restore(clean = TRUE) removes packages once the project is loaded (#2698)", {
+
+  # the project is not loaded, and the first of the session's library paths
+  # and the project library hold the same packages
+  project <- renv_tests_scope("bread")
+  session <- renv_libpaths_active()
+  install("bread")
+  snapshot()
+  install("oatmeal")
+
+  library <- renv_paths_library()
+  ensure_directory(library)
+  install(c("bread", "oatmeal"), library = library)
+
+  # as advised when the removals are skipped
+  load(project)
+  restore(clean = TRUE)
+  expect_false(renv_package_installed("oatmeal", lib.loc = library))
+  expect_true(renv_package_installed("bread", lib.loc = library))
+  expect_true(renv_package_installed("oatmeal", lib.loc = session))
 
 })
 

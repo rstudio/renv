@@ -275,12 +275,20 @@ restore <- function(project = NULL,
   diff <- diff[intersect(names(diff), packages)]
 
   # leave packages in a library that is not this project's to clean
-  diff <- renv_restore_clean_filter(diff, library, named, project)
+  cleanable <- renv_restore_clean_filter(diff, library, named, project)
+  skipped <- length(cleanable) < length(diff)
+  diff <- cleanable
 
   if (!length(diff)) {
-    name <- if (!missing(library)) "library" else "project"
-    writef("- The %s is already synchronized with the lockfile.", name)
+
+    # the library still has the packages whose removal was just skipped
+    if (!skipped) {
+      name <- if (!missing(library)) "library" else "project"
+      writef("- The %s is already synchronized with the lockfile.", name)
+    }
+
     return(renv_restore_successful(diff, prompt, project))
+
   }
 
   # transform binary repository URLs into source repository URLs
@@ -739,7 +747,7 @@ renv_restore_clean_filter <- function(actions, library, named, project) {
 
   fmt <- "- Not removing %s from %s, as it is not the project library."
   writef(fmt, nplural("package", sum(removes)), renv_path_pretty(library))
-  writef("- Use `renv::restore(library = <path>, clean = TRUE)` to remove packages from another library.")
+  writef("- To remove packages, load the project first with `renv::load()`, or name the library to clean with the `library` argument.")
 
   actions[!removes]
 
