@@ -762,6 +762,37 @@ test_that("snapshot always reports on R version changes", {
   })
 })
 
+test_that("snapshot() reports an R version that is not a version number", {
+
+  # https://github.com/rstudio/renv/issues/2696
+  skip_on_cran()
+  project <- renv_tests_scope("bread")
+  init()
+
+  renv_scope_options(renv.verbose = TRUE)
+  current <- format(getRversion())
+
+  # the first snapshot after the setting changes records the new value
+  settings$r.version("devel")
+  output <- capture.output(snapshot())
+  expect_true(any(grepl(sprintf("[%s -> devel]", current), output, fixed = TRUE)))
+  expect_identical(renv_lockfile_load(project)$R$Version, "devel")
+
+  # later snapshots change a lockfile that records it
+  writeLines("library(egg)", con = "deps.R")
+  install("egg")
+  output <- capture.output(snapshot())
+  expect_false(any(grepl("version of R recorded", output, fixed = TRUE)))
+  expect_false(is.null(renv_lockfile_load(project)$Packages$egg))
+
+  # and so does the snapshot that goes back to a version number
+  settings$r.version(NULL)
+  output <- capture.output(snapshot())
+  expect_true(any(grepl(sprintf("[devel -> %s]", current), output, fixed = TRUE)))
+  expect_identical(renv_lockfile_load(project)$R$Version, current)
+
+})
+
 test_that("user can choose to install missing packages", {
 
   skip_on_cran()
