@@ -550,6 +550,11 @@ configuration option).
   wherever renv's compiled extensions are unavailable. Previously, the time
   taken grew with the square of the number of arguments in the call. (#2626)
 
+* `renv::dependencies()` no longer fails on deeply nested expressions, such
+  as a formula with thousands of terms, on Windows, and wherever renv's
+  compiled extensions are unavailable. Previously, the file was reported as
+  a problem, and the packages used only in that file were left out. (#2702)
+
 * Setting `renv.config.dependencies.limit` (or
   `RENV_CONFIG_DEPENDENCIES_LIMIT`) to `Inf` now works as documented.
   (#1657)

@@ -1609,6 +1609,52 @@ test_that("the R recursion scans a call in time linear in its arguments", {
 
 })
 
+test_that("the R recursion visits calls depth-first, in source order", {
+
+  visited <- list()
+  callback <- function(node) {
+    visited[[length(visited) + 1L]] <<- node
+  }
+
+  code <- quote(f(g(a(), b()), NULL, function(x = d()) e(), h()))
+  renv_dependencies_recurse_impl(code, callback)
+
+  expected <- list(
+    code,
+    quote(g(a(), b())),
+    quote(a()),
+    quote(b()),
+    code[[4L]],
+    quote(d()),
+    quote(e()),
+    quote(h())
+  )
+
+  expect_identical(visited, expected)
+
+})
+
+test_that("the R recursion scans deeply nested expressions", {
+
+  # a long formula, such as 'y ~ x1 + x2 + ... + xn', nests n calls deep.
+  # it's built in an expression, as a parsed file is, since wrapping it in one
+  # afterwards would copy it, and fail on the depth
+  n <- 50000L
+  code <- expression(x)
+  for (i in seq_len(n))
+    code[[1L]] <- call("+", code[[1L]], quote(x))
+
+  count <- 0L
+  callback <- function(node) {
+    count <<- count + 1L
+  }
+
+  time <- system.time(renv_dependencies_recurse_impl(code, callback))
+  expect_equal(count, n)
+  expect_lt(time[["elapsed"]], 5)
+
+})
+
 test_that("bslib is only implied by an html_document theme", {
 
   skip_if_not_installed("yaml")
