@@ -2388,11 +2388,7 @@ test_that("install() doesn't retrieve another repository's package when its down
 # https://github.com/rstudio/renv/issues/2694
 test_that("a failed download is retried from the repository the package was described from", {
 
-  renv_tests_scope()
-  renv_scope_envvars(RENV_PATHS_CACHE = renv_scope_tempfile("renv-cache-"))
-  init(bare = TRUE)
-
-  # both repositories list the same package, with the same dependencies
+  # every repository lists the same package, with the same dependencies
   pkgs <- list(
     heredoc("
       Package: saffron
@@ -2402,29 +2398,59 @@ test_that("a failed download is retried from the repository the package was desc
 
   firstpath <- renv_tests_scope_repos_custom(pkgs)
   first <- getOption("repos")[["CRAN"]]
-  renv_tests_scope_repos_custom(pkgs)
+  secondpath <- renv_tests_scope_repos_custom(pkgs)
   second <- getOption("repos")[["CRAN"]]
-  renv_scope_options(repos = c(FIRST = first, SECOND = second))
+  renv_tests_scope_repos_custom(pkgs)
+  third <- getOption("repos")[["CRAN"]]
+  repos <- c(FIRST = first, SECOND = second, THIRD = third)
 
   # the first repository's index lists a tarball that it can't supply
-  unlink(file.path(firstpath, "src/contrib/saffron_1.0.0.tar.gz"))
+  tarball <- "src/contrib/saffron_1.0.0.tar.gz"
+  unlink(file.path(firstpath, tarball))
 
   # the package is described from the second repository, and its download
-  # is planned from the first one, which is listed first
-  lockfile <- renv_lockfile_init(project = getwd())
-  lockfile$Packages$saffron <- list(
-    Package    = "saffron",
-    Version    = "1.0.0",
-    Source     = "Repository",
-    Repository = "SECOND"
-  )
+  # is planned from the first one, which is listed first. each request gets
+  # a library, cache and download tree of its own
+  for (request in c("restore", "install")) local({
 
-  restore(lockfile = lockfile, retry = FALSE, prompt = FALSE)
-  expect_equal(renv_package_version("saffron"), "1.0.0")
+    renv_tests_scope(isolated = TRUE)
+    init(bare = TRUE)
+    renv_scope_options(repos = repos)
 
-  remove("saffron")
-  install("SECOND::saffron")
-  expect_equal(renv_package_version("saffron"), "1.0.0")
+    if (request == "restore") {
+
+      lockfile <- renv_lockfile_init(project = getwd())
+      lockfile$Packages$saffron <- list(
+        Package    = "saffron",
+        Version    = "1.0.0",
+        Source     = "Repository",
+        Repository = "SECOND"
+      )
+
+      restore(lockfile = lockfile, retry = FALSE, prompt = FALSE)
+
+    } else {
+      install("SECOND::saffron")
+    }
+
+    expect_equal(renv_package_version("saffron"), "1.0.0", info = request)
+
+  })
+
+  # when the second repository can't supply the package either, it isn't
+  # taken from a repository it was neither planned nor described from
+  unlink(file.path(secondpath, tarball))
+
+  local({
+
+    renv_tests_scope(isolated = TRUE)
+    init(bare = TRUE)
+    renv_scope_options(repos = repos)
+
+    expect_error(install("SECOND::saffron"))
+    expect_false(renv_package_installed("saffron"))
+
+  })
 
 })
 
