@@ -2804,24 +2804,46 @@ renv_dependencies_recurse <- function(object, callback) {
 # replace when loaded, so that tests can reach this on every platform
 renv_dependencies_recurse_impl <- function(object, callback) {
 
-  if (is.call(object)) {
-    result <- callback(object)
-    if (is.call(result))
-      object <- result
+  # the nodes still to be visited, as a linked list of 'list(node, rest)':
+  # recursing instead uses R's stack once per level of nesting, and fails on
+  # a long formula. don't keep them in one list with 'pending[[n]] <- node'
+  # either: that first scans the node for a reference to 'pending', which
+  # takes time quadratic in the nesting depth
+  pending <- list(object, NULL)
+
+  while (!is.null(pending)) {
+
+    object <- pending[[1L]]
+    pending <- pending[[2L]]
+
+    if (is.call(object)) {
+      result <- callback(object)
+      if (is.call(result))
+        object <- result
+    }
+
+    if (!is.recursive(object))
+      next
+
+    # `[[` on a call walks its arguments from the first, so indexing the call
+    # itself takes time quadratic in the number of arguments. 'for (child in
+    # object)' is not an option either: it fails on an empty argument
+    # ('x[1, ]'). an expression is indexed directly: as.list() would copy it
+    # whole, which fails on a deeply nested one
+    children <- if (is.expression(object)) object else as.list(object)
+
+    # pushed last to first, so that they're visited first to last. pairlists
+    # hold function formals, whose defaults can use packages
+    i <- length(children)
+    while (i > 0L) {
+      if (is.call(children[[i]]) || is.pairlist(children[[i]]))
+        pending <- list(children[[i]], pending)
+      i <- i - 1L
+    }
+
   }
 
-  if (!is.recursive(object))
-    return(invisible(NULL))
-
-  # `[[` on a call walks its arguments from the first, so indexing the call
-  # itself takes time quadratic in the number of arguments. 'for (child in
-  # object)' is not an option either: it fails on an empty argument ('x[1, ]')
-  children <- as.list(object)
-
-  # pairlists hold function formals, whose defaults can use packages
-  for (i in seq_along(children))
-    if (is.call(children[[i]]) || is.pairlist(children[[i]]))
-      renv_dependencies_recurse_impl(children[[i]], callback)
+  invisible(NULL)
 
 }
 
