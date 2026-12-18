@@ -498,6 +498,23 @@ test_that("renv_download_parallel reports failure for bad URLs", {
 })
 
 # https://github.com/rstudio/renv/issues/2662
+test_that("a file named as an archive is unconfirmed until its start shows one", {
+
+  renv_scope_tempdir()
+  dir.create("good")
+  writeLines(c("Package: good", "Version: 1.0.0"), con = "good/DESCRIPTION")
+  tar("good_1.0.0.tar.gz", files = "good", compression = "gzip", tar = "internal")
+  writeLines("<html><body>Service Unavailable</body></html>", con = "bad_1.0.0.tar.gz")
+  writeLines("Package: good", con = "PACKAGES")
+
+  expect_false(renv_download_archive_unconfirmed("good_1.0.0.tar.gz"))
+  expect_true(renv_download_archive_unconfirmed("bad_1.0.0.tar.gz"))
+
+  # files not named as archives are taken as they are
+  expect_false(renv_download_archive_unconfirmed("PACKAGES"))
+
+})
+
 test_that("parallel downloads fail for a file named as an archive that isn't one", {
   skip_on_cran()
   skip_if_not_installed("webfakes")

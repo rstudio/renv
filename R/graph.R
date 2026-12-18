@@ -2387,15 +2387,21 @@ renv_graph_install <- function(descriptions) {
         desc <- descriptions[[pkg]]
         pkgver <- paste(desc$Package, desc$Version)
 
-        if (exitcode == "0") {
+        # a file that doesn't start like the archive it's named as, such as
+        # an error page, is checked once all downloads are done, and the
+        # package is reported below. curl < 7.76 calls back before it has
+        # closed the file, so a small archive can land here as well
+        # https://github.com/rstudio/renv/issues/2706
+        if (exitcode != "0") {
+          writef("%s %s", boo(), format(pkgver, width = the$install_step_width))
+          streamed <<- c(streamed, pkg)
+        } else if (!renv_download_archive_unconfirmed(destfile)) {
           elapsed <- as.difftime(time, units = "secs")
           status <- sprintf("%s in %s", renv_pretty_bytes(size), renv_difftime_format_short(elapsed))
           writef("%s %s [%s]", yay(), format(pkgver, width = the$install_step_width), status)
-        } else {
-          writef("%s %s", boo(), format(pkgver, width = the$install_step_width))
+          streamed <<- c(streamed, pkg)
         }
 
-        streamed <<- c(streamed, pkg)
         awaiting <<- setdiff(awaiting, pkg)
 
         if (showprogress && length(awaiting) > 0L)
