@@ -1086,7 +1086,7 @@ test_that("dependencies() infers dbplyr from dplyr used with a DBI backend", {
 
 })
 
-test_that("dependencies() infers dbplyr from calls to dplyr's tbl() and copy_to()", {
+test_that("dependencies() infers dbplyr from calls to tbl(), copy_to() and their wrappers", {
 
   check <- function(document) {
     file <- renv_scope_tempfile("renv-test-", fileext = ".R")
@@ -1098,6 +1098,13 @@ test_that("dependencies() infers dbplyr from calls to dplyr's tbl() and copy_to(
   expect_true(check('dplyr::tbl(con, "cars")'))
   expect_true(check('copy_to(con, cars)'))
   expect_true(check('con %>% tbl("cars")'))
+
+  # these call dplyr::tbl() on a database connection themselves
+  # https://github.com/rstudio/renv/issues/2704
+  expect_true(check('duckdb::tbl_file(con, "cars.parquet") %>% filter(a == 1)'))
+  expect_true(check('duckdb::tbl_function(con, "read_csv(\'cars.csv\')")'))
+  expect_true(check('duckdb::tbl_query(con, "SELECT * FROM cars")'))
+  expect_true(check('arrow::to_duckdb(dataset)'))
 
   expect_false(check('other::tbl(con, "cars")'))
   expect_false(check('con$tbl("cars")'))
@@ -1127,6 +1134,48 @@ test_that("using dplyr on the result of a SQL query does not imply dbplyr", {
 
   deps <- dependencies(file, quiet = TRUE)
   expect_setequal(deps$Package, c("DBI", "RSQLite", "dplyr"))
+
+})
+
+test_that("renv.dependencies.database entries replace or remove renv's rules", {
+
+  # https://github.com/rstudio/renv/issues/2704
+  renv_scope_options(renv.config.filebacked.cache = TRUE)
+
+  file <- renv_scope_tempfile("renv-test-", fileext = ".R")
+  writeLines('dplyr::tbl(con, "cars")', con = file)
+
+  deps <- dependencies(file, quiet = TRUE)
+  expect_setequal(deps$Package, c("dplyr", "dbplyr"))
+
+  # the option takes effect for a file that was already scanned
+  renv_scope_options(renv.dependencies.database = list(
+    dplyr = list(tbl = "other")
+  ))
+
+  deps <- dependencies(file, quiet = TRUE)
+  expect_setequal(deps$Package, c("dplyr", "other"))
+
+  renv_scope_options(renv.dependencies.database = list(
+    dplyr = list(tbl = NULL)
+  ))
+
+  deps <- dependencies(file, quiet = TRUE)
+  expect_setequal(deps$Package, "dplyr")
+
+  # renv's other rules for dplyr are kept
+  other <- renv_scope_tempfile("renv-test-", fileext = ".R")
+  writeLines('dplyr::copy_to(con, cars)', con = other)
+  deps <- dependencies(other, quiet = TRUE)
+  expect_setequal(deps$Package, c("dplyr", "dbplyr"))
+
+  # also when the package's entries are given as a named vector
+  renv_scope_options(renv.dependencies.database = list(
+    dplyr = c(tbl = "other")
+  ))
+
+  deps <- dependencies(other, quiet = TRUE)
+  expect_setequal(deps$Package, c("dplyr", "dbplyr"))
 
 })
 
@@ -1476,8 +1525,9 @@ test_that("a call with a missing member name doesn't stop discovery", {
 
 test_that("the dependencies database can be customized", {
 
-  db <- list(foo = list(bar = "baz"))
-  renv_scope_binding(the, "dependencies_database", db)
+  renv_scope_options(renv.dependencies.database = list(
+    foo = list(bar = "baz")
+  ))
 
   file <- renv_scope_tempfile("renv-test-", fileext = ".R")
   writeLines(c("bar()", "foo::bar()"), con = file)
@@ -1488,8 +1538,9 @@ test_that("the dependencies database can be customized", {
 
 test_that("unnamed rules in a customized database are ignored", {
 
-  db <- list(foo = list("unused", bar = "baz"))
-  renv_scope_binding(the, "dependencies_database", db)
+  renv_scope_options(renv.dependencies.database = list(
+    foo = list("unused", bar = "baz")
+  ))
 
   file <- renv_scope_tempfile("renv-test-", fileext = ".R")
   writeLines(c("bar()", "library(qux)"), con = file)

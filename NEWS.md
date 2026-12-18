@@ -477,12 +477,17 @@ configuration option).
 ## Dependency discovery
 
 * `renv::dependencies()` now infers dbplyr from a call to dplyr's `tbl()` or
-  `copy_to()`, rather than from a project using dplyr together with a DBI
-  backend. A project that only uses dplyr on data frames returned by SQL
+  `copy_to()`, or to a function that calls `tbl()` for you
+  (`duckdb::tbl_file()`, `duckdb::tbl_function()`, `duckdb::tbl_query()` and
+  `arrow::to_duckdb()`), rather than from a project using dplyr together with
+  a DBI backend. A project that only uses dplyr on data frames returned by SQL
   queries is no longer reported as using dbplyr. The
-  `renv.dependencies.implied` R option has no rules by default; a package
-  inferred from a rule that is only met by development dependencies is now
-  itself a development dependency. (#2677)
+  `renv.dependencies.implied` R option has no rules by default, so setting it
+  to an empty list no longer turns this inference off; instead, remove the
+  rules with the `renv.dependencies.database` R option, whose entries now
+  replace renv's own (see `?renv::dependencies`). A package inferred from a
+  `renv.dependencies.implied` rule that is only met by development
+  dependencies is now itself a development dependency. (#2677, #2704)
 
 * `renv::dependencies()` is now substantially faster: about four times
   faster on a project containing the sources of several large packages.
