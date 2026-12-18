@@ -119,7 +119,9 @@ the$sysreqs <- NULL
 #' @param distro The name of the Linux distribution for which system requirements
 #'   should be checked -- typical values are "ubuntu", "debian", and "redhat".
 #'   These should match the distribution names used by the R system requirements
-#'   database. A version suffix can be included; for example, "ubuntu:24.04".
+#'   database, though the `ID` used in a system's `/etc/os-release` file (for
+#'   example, "rocky" or "sles") is accepted as well. A version suffix can be
+#'   included; for example, "ubuntu:24.04".
 #'
 #' @examples
 #'
@@ -198,10 +200,10 @@ sysreqs <- function(packages = NULL,
   distro <- distro %||% the$distro
   if (!identical(distro, the$distro)) {
     parts   <- strsplit(distro, ":", fixed = TRUE)[[1L]]
-    distro  <- parts[[1L]]
+    distro  <- renv_platform_distro(parts[[1L]])
     version <- if (length(parts) >= 2L) parts[[2L]]
     renv_scope_binding(the, "os", "linux")
-    renv_scope_binding(the, "distro", parts[[1L]])
+    renv_scope_binding(the, "distro", distro)
     renv_scope_binding(the, "platform", list(VERSION_ID = version))
   }
 

@@ -63,6 +63,85 @@ test_that("version constraints are respected", {
 
 })
 
+# https://github.com/rstudio/renv/issues/2714
+test_that("distributions are matched by their os-release ID", {
+
+  skip_on_cran()
+
+  project <- renv_tests_scope()
+
+  renv_scope_binding(
+    envir       = asNamespace("renv"),
+    symbol      = "renv_sysreqs_root",
+    replacement = function() FALSE
+  )
+
+  lockfile <- list(
+    R = list(Version = "4.5.0", Repositories = list(CRAN = "https://cloud.r-project.org")),
+    Packages = list(
+      morning = list(
+        Package = "morning",
+        Version = "1.0.0",
+        Source = "Repository",
+        Repository = "CRAN",
+        SystemRequirements = "libxml2"
+      ),
+      evening = list(
+        Package = "evening",
+        Version = "1.0.0",
+        Source = "Repository",
+        Repository = "CRAN",
+        SystemRequirements = "Abseil"
+      )
+    )
+  )
+
+  renv_json_write(lockfile, file = "renv.lock")
+
+  # the ID and VERSION_ID fields of each system's /etc/os-release
+  expected <- c(
+    "almalinux:9.5"                = "sudo dnf install -y libxml2-devel",
+    "opensuse-leap:15.6"           = "sudo zypper install -y libxml2-devel",
+    "opensuse-tumbleweed:20241210" = "sudo zypper install -y libxml2-devel",
+    "rhel:9.5"                     = "sudo dnf install -y libxml2-devel",
+    "rocky:9.5"                    = "sudo dnf install -y libxml2-devel",
+    "sles:15.6"                    = "sudo zypper install -y libxml2-devel"
+  )
+
+  actual <- map_chr(names(expected), function(distro) {
+    output <- capture.output(
+      sysreqs(
+        "morning",
+        source    = "lockfile",
+        recursive = FALSE,
+        distro    = distro,
+        project   = project
+      )
+    )
+    paste(output, collapse = "\n")
+  })
+
+  expect_equal(actual, expected)
+
+  # AlmaLinux uses the rules for Rocky Linux, which enable EPEL from the
+  # distribution's own repositories, rather than those for RHEL
+  output <- capture.output(
+    sysreqs(
+      "evening",
+      source    = "lockfile",
+      recursive = FALSE,
+      distro    = "almalinux:9.5",
+      project   = project
+    )
+  )
+
+  expect_equal(output, c(
+    "sudo dnf install -y epel-release",
+    "sudo dnf install -y abseil-cpp-devel"
+  ))
+
+})
+
 test_that("sysreqs() resolves packages from the project lockfile", {
 
   skip_on_cran()
