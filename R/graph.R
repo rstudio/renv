@@ -2458,6 +2458,14 @@ renv_graph_install <- function(descriptions) {
       if (is.character(path) && is.character(parallel) && renv_path_same(path, parallel))
         restore$records[[pkg]]$Path <- NULL
 
+      # a retry of restore() installs other versions of the packages that
+      # failed, with the restore state of the pass before it. forget what
+      # that pass retrieved for this package: retrieval would otherwise be
+      # skipped, and the archive of the version that failed installed
+      # https://github.com/rstudio/renv/issues/2692
+      restore$retrieved[[pkg]] <- NULL
+      restore$install$remove(pkg)
+
       status <- catch({
         renv_scope_options(renv.verbose = FALSE)
         renv_retrieve_impl_one(pkg)

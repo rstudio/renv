@@ -1282,6 +1282,65 @@ test_that("restore(retry = TRUE) gives up on a package that fails at its latest 
   expect_false(renv_package_installed("toast"))
 })
 
+# https://github.com/rstudio/renv/issues/2692
+test_that("restore(retry = TRUE) retrieves a retried package at its latest version", {
+  skip_on_cran()
+
+  renv_tests_scope()
+  renv_scope_envvars(RENV_PATHS_CACHE = renv_scope_tempfile("renv-cache-"))
+
+  descriptions <- list(
+    heredoc("
+      Package: leftovers
+      Version: 1.0.0
+    "),
+    heredoc("
+      Package: leftovers
+      Version: 2.0.0
+    ")
+  )
+
+  renv_tests_scope_repos_custom(descriptions)
+  init()
+  record("leftovers@1.0.0", enrich = FALSE)
+
+  # make every parallel download fail, so that each version of leftovers is
+  # retrieved on its own afterwards
+  renv_scope_binding(
+    envir       = asNamespace("renv"),
+    symbol      = "renv_download_parallel",
+    replacement = function(urls, destfiles, ...) {
+      ok <- rep(FALSE, length(urls))
+      names(ok) <- names(urls)
+      ok
+    }
+  )
+
+  # make the recorded version fail to install, so that the retry installs
+  # the latest one
+  install <- get("renv_graph_install", envir = asNamespace("renv"))
+  renv_scope_binding(
+    envir       = asNamespace("renv"),
+    symbol      = "renv_graph_install",
+    replacement = function(descriptions) {
+      if (identical(descriptions$leftovers$Version, "1.0.0"))
+        renv_scope_options(install.opts = list(leftovers = "--libs-only"))
+      install(descriptions)
+    }
+  )
+
+  # the retry has to retrieve leftovers 2.0.0, rather than install the
+  # archive that the first pass retrieved for leftovers 1.0.0
+  restore(retry = TRUE)
+  expect_equal(renv_package_version("leftovers"), "2.0.0")
+
+  # and so the cache holds leftovers 2.0.0 under that version
+  cached <- renv_cache_list(packages = "leftovers")
+  expect_length(cached, 1L)
+  expect_equal(basename(dirname(dirname(cached))), "2.0.0")
+  expect_equal(renv_description_read(cached)$Version, "2.0.0")
+})
+
 test_that("restore installs lockfile versions despite project DESCRIPTION constraints", {
 
   renv_tests_scope("bread")
