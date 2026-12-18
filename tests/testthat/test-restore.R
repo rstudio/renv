@@ -232,6 +232,31 @@ test_that("restore(clean = TRUE) uses the project library once the user activate
 
 })
 
+test_that("restore() installs packages from the system library once the user activates the project", {
+
+  renv_tests_scope("toast")
+  init()
+
+  # a second project, which is not loaded
+  project <- renv_scope_tempfile("renv-project-")
+  ensure_directory(project)
+  file.copy("renv.lock", project)
+
+  # a system library with a package that the project's sandbox will hide
+  system <- renv_scope_tempfile("renv-system-")
+  ensure_directory(system)
+  install("bread", library = system)
+  renv_scope_binding(.BaseNamespaceEnv, ".Library", system)
+
+  local_mocked_bindings(renv_activate_prompt = function(...) TRUE)
+  restore(project = project)
+
+  library <- renv_paths_library(project = project)
+  expect_true(renv_package_installed("bread", lib.loc = library))
+  expect_true(renv_package_installed("toast", lib.loc = library))
+
+})
+
 test_that("restore(clean = TRUE) leaves recommended packages in the system library", {
 
   renv_tests_scope()
