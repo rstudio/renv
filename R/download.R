@@ -560,29 +560,32 @@ renv_download_parallel_curl <- function(urls, destfiles, types, callback = NULL)
     nullfile()
   )
 
-  exitcodes <- if (getRversion() >= "4.0") {
+  results <- if (getRversion() >= "4.0") {
     renv_download_parallel_curl_socket(command, callback)
   } else {
     renv_download_parallel_curl_pipe(command, callback)
   }
 
-  # curl older than 7.75.0 reports no exit code; nor does a transfer that
-  # wasn't reported at all. only the file can tell for those
-  exitcodes <- exitcodes[destfiles]
-  failed <- !is.na(exitcodes) & nzchar(exitcodes) & exitcodes != "0"
+  # curl creates the file once data arrives, so a transfer that failed before
+  # then left alone what was there, such as an earlier download. only the file
+  # can tell for those, as for a transfer with no exit code: one curl didn't
+  # report, or any with curl older than 7.75.0
+  failed <- vapply(results[destfiles], function(result) {
+    !is.null(result) && nzchar(result$exitcode) && result$exitcode != "0" && result$size > 0
+  }, logical(1L))
 
   renv_download_parallel_status(urls, destfiles, failed)
 
 }
 
 # run the curl command, passing each transfer to 'callback' as it completes.
-# returns the exit code that curl reported for each transfer, by file
+# returns the exit code and size that curl reported for each transfer, by file
 renv_download_parallel_curl_pipe <- function(command, callback) {
 
   conn <- renv_pipe_create(command)
   defer(close(conn))
 
-  exitcodes <- character()
+  results <- list()
 
   while (TRUE) {
 
@@ -596,7 +599,10 @@ renv_download_parallel_curl_pipe <- function(command, callback) {
       next
 
     parts <- strsplit(line, "\t", fixed = TRUE)[[1L]]
-    exitcodes[[parts[[2L]]]] <- parts[[6L]]
+    results[[parts[[2L]]]] <- list(
+      exitcode = parts[[6L]],
+      size     = as.numeric(parts[[4L]])
+    )
 
     # invoke callback on our output
     if (!is.null(callback)) {
@@ -612,7 +618,7 @@ renv_download_parallel_curl_pipe <- function(command, callback) {
 
   }
 
-  exitcodes
+  results
 
 }
 
@@ -714,7 +720,7 @@ renv_download_parallel_curl_socket <- function(command, callback) {
   if (is.null(hello) || !renv_socket_welcome(conn, server))
     return(renv_download_parallel_curl_pipe(command, callback))
 
-  exitcodes <- character()
+  results <- list()
 
   # receive results until the child sends "done" or the connection closes
   repeat {
@@ -728,7 +734,10 @@ renv_download_parallel_curl_socket <- function(command, callback) {
     if (is.null(data) || identical(data$type, "done"))
       break
 
-    exitcodes[[data$destfile]] <- data$exitcode
+    results[[data$destfile]] <- list(
+      exitcode = data$exitcode,
+      size     = data$size
+    )
 
     if (!is.null(callback)) {
       callback(
@@ -743,7 +752,7 @@ renv_download_parallel_curl_socket <- function(command, callback) {
 
   }
 
-  exitcodes
+  results
 
 }
 
@@ -802,7 +811,8 @@ renv_download_parallel_libcurl <- function(urls, destfiles, types) {
 
     # R signals an error when every transfer failed. otherwise, the
     # 'retvals' attribute marks the transfers that failed; it's set only
-    # when there was more than one
+    # when there was more than one. R empties each file as its transfer
+    # starts, so a failed transfer leaves nothing from before in its file
     failed[group] <- if (inherits(status, "error"))
       TRUE
     else

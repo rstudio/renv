@@ -594,25 +594,77 @@ test_that("parallel downloads fail for a transfer that was cut short", {
   )
   types <- rep("repository", 2L)
 
+  # curl reports the exit code of each transfer since 7.75.0
   backends <- list()
-  if (!is.null(renv_download_parallel_supported_curl()))
+  version <- catch(renv_curl_version())
+  if (!inherits(version, "error") && version >= "7.75.0")
     backends$curl <- renv_download_parallel_curl
   if (!is.null(renv_download_parallel_supported_libcurl()) && capabilities("libcurl"))
     backends$libcurl <- renv_download_parallel_libcurl
 
   skip_if(length(backends) == 0L, "no parallel download backend available")
 
-  for (backend in backends) {
+  for (helper in c(TRUE, FALSE)) {
 
-    destdir <- renv_scope_tempfile("renv-parallel-cut-")
-    destfiles <- file.path(destdir, names(urls), basename(urls))
-    ok <- backend(urls, destfiles, types)
+    # as when something other than curl's helper process answers the port,
+    # so that curl is run in this session
+    if (!helper) {
+      backends$libcurl <- NULL
+      renv_scope_binding(
+        envir       = asNamespace("renv"),
+        symbol      = "renv_socket_hello",
+        replacement = function(...) NULL
+      )
+    }
 
-    # the part of the archive that arrived is removed, for the package to be
-    # retrieved again. the failure doesn't stop the other transfer
-    expect_equal(ok, c(good = TRUE, cut = FALSE))
-    expect_equal(file.size(destfiles), c(file.size("pkg_1.0.0.tar.gz"), NA))
+    for (backend in backends) {
+
+      destdir <- renv_scope_tempfile("renv-parallel-cut-")
+      destfiles <- file.path(destdir, names(urls), basename(urls))
+      ok <- backend(urls, destfiles, types)
+
+      # the part of the archive that arrived is removed, for the package to
+      # be retrieved again. the failure doesn't stop the other transfer
+      expect_equal(ok, c(good = TRUE, cut = FALSE))
+      expect_equal(file.size(destfiles), c(file.size("pkg_1.0.0.tar.gz"), NA))
+
+      # likewise when it's the only transfer
+      ok <- backend(urls["cut"], destfiles[2L], types[2L])
+      expect_equal(ok, c(cut = FALSE))
+      expect_false(file.exists(destfiles[[2L]]))
+
+    }
 
   }
+
+})
+
+test_that("a parallel transfer that fails before data arrives leaves an earlier download", {
+  skip_on_cran()
+  skip_if_not_installed("webfakes")
+
+  version <- catch(renv_curl_version())
+  skip_if(inherits(version, "error") || version < "7.75.0",
+          "curl >= 7.75.0 required for per-transfer exit codes")
+
+  renv_scope_tempdir()
+  dir.create("pkg")
+  writeLines(c("Package: pkg", "Version: 1.0.0"), con = "pkg/DESCRIPTION")
+  tar("pkg_1.0.0.tar.gz", files = "pkg", compression = "gzip", tar = "internal")
+
+  # nothing answers at this address once the server has stopped
+  server <- webfakes::new_app_process(webfakes::new_app())
+  url <- server$url("/pkg_1.0.0.tar.gz")
+  server$stop()
+
+  destfile <- file.path(renv_scope_tempfile("renv-parallel-earlier-"), "pkg_1.0.0.tar.gz")
+  ensure_parent_directory(destfile)
+  file.copy("pkg_1.0.0.tar.gz", destfile)
+
+  # curl creates its file only once data arrives, so the earlier download is
+  # still whole, and is judged as before
+  ok <- renv_download_parallel_curl(c(pkg = url), destfile, "repository")
+  expect_equal(ok, c(pkg = TRUE))
+  expect_equal(file.size(destfile), file.size("pkg_1.0.0.tar.gz"))
 
 })
