@@ -61,6 +61,11 @@
   Linux) the installed versions of the system packages required by the
   packages in the lockfile. (#2418)
 
+* The new `renv::cache_list()` function lists the packages in the renv
+  cache, with their versions. By default, it lists the packages cached for
+  the running version of R and platform; use `all = TRUE` to include those
+  cached for other versions of R and other platforms. (#2163)
+
 * On Linux, renv now installs binary packages from
   [r-universe](https://r-universe.dev/) repositories where they are
   available. As with Posit Package Manager, a repository such as
@@ -82,7 +87,10 @@
 
 * When `renv::install()` or `renv::update()` keeps an installed dependency,
   it now follows the requirements of that version. This avoids installing
-  or updating packages needed only by a newer version. (#2658)
+  or updating packages needed only by a newer version. Both functions now
+  also stop when an installed dependency they keep does not satisfy a version
+  requirement. Previously, they reported the unmet requirement and went on
+  to install the other packages. (#2658)
 
 * On Linux, a binary package load failure now suggests installing the system
   library that provides the missing shared object. (#1834)
@@ -360,9 +368,6 @@
 
 ## pak integration
 
-* `renv::restore()` with pak reports incompatible locked dependency versions
-  for cached packages before installing them. (#2660)
-
 These changes apply when pak integration is enabled (the `pak.enabled`
 configuration option).
 
@@ -568,9 +573,6 @@ configuration option).
 * On Unix-like systems, renv now drops broken links to removed system packages
   from the default library sandbox when loading a project. (#1800)
 
-* Bootstrap now uses the `.zip` archive extension for Windows ARM64 binaries
-  when the repository index omits the filename. (#2663)
-
 * `renv::status()` now says how to install the packages a project uses but
   does not have installed: with `renv::restore()` for packages recorded in
   the lockfile, and with `renv::install()` followed by `renv::snapshot()`
@@ -621,10 +623,10 @@ configuration option).
 * `renv::sysreqs()` now reports the commands to run before installing system
   packages even when no system packages are required. Previously, it printed
   nothing for a set of packages whose only system requirement was Rust, which
-  is installed by such a command. (#2645)
+  is installed by such a command. (#2632)
 
 * `renv::sysreqs()` now reports `yum install` as the install command for
-  CentOS, rather than the placeholder `<install>`. (#2645)
+  CentOS, rather than the placeholder `<install>`. (#2632)
 
 * Fixed issues where R failed to start with "evaluation nested too deeply"
   when the renv autoloader was disabled: for a project in the user's home
@@ -650,8 +652,8 @@ configuration option).
 * Fixed a memory leak that slowed garbage collection in long-running R
   sessions.
 
-* `?renv::config` no longer says that the `cache.symlinks` and
-  `synchronized.check` options default to `NULL`. (#2630)
+* `?renv::config` no longer says that the `cache.symlinks` option defaults
+  to `NULL`. (#2630)
 
 * Setting a configuration option to `NULL` through its environment variable
   (for example, `RENV_CONFIG_DEPENDENCIES_LIMIT=NULL`) now leaves the option
