@@ -289,9 +289,10 @@
 * Fixed an issue where `renv::install()` and `renv::restore()` could install
   a package from an incomplete download, such as when the server closed the
   connection early, and keep the incomplete archive in renv's download cache.
-  Such a package is now downloaded again on its own. With the `libcurl`
-  download method, a failed download also no longer stops the other
-  downloads in progress. (#2701)
+  Such a package is now downloaded again on its own. When renv uses the
+  `curl` program to download packages, this requires curl 7.75.0 or later.
+  With the `libcurl` download method, a failed download also no longer
+  stops the other downloads in progress. (#2701)
 
 * On Windows, renv no longer sets the `TAR` environment variable to
   `internal` for the whole R session. Doing so kept `install.packages()`
