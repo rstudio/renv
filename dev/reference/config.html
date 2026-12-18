@@ -213,7 +213,7 @@ Defaults to <code>TRUE</code>.</p>
 </div>
 <div class="section">
 <h3 id="renv-config-install-transactional">renv.config.install.transactional<a class="anchor" aria-label="anchor" href="#renv-config-install-transactional"></a></h3>
-<p>Perform a transactional install of packages during install and restore? When enabled, renv will first install packages into a temporary library, and later copy or move those packages back into the project library only if all packages were successfully downloaded and installed. This can be useful if you'd like to avoid mutating your project library if installation of one or more packages fails.
+<p>Perform a transactional install of packages during install and restore? When enabled, renv will first install packages into a temporary library, and later copy or move those packages back into the project library only if all packages were successfully downloaded and installed. This can be useful if you'd like to avoid mutating your project library if installation of one or more packages fails. When pak is used to install packages (the <code>pak.enabled</code> option), this holds only until pak begins installing packages: pak installs each package into the library as soon as it is ready, so the packages installed before a failure are kept.
 Defaults to <code>TRUE</code>.</p>
 </div>
 <div class="section">

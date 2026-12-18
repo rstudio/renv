@@ -257,7 +257,11 @@ When enabled, renv will first install packages into a temporary library,
 and later copy or move those packages back into the project library only
 if all packages were successfully downloaded and installed. This can be
 useful if you'd like to avoid mutating your project library if
-installation of one or more packages fails. Defaults to `TRUE`.
+installation of one or more packages fails. When pak is used to install
+packages (the `pak.enabled` option), this holds only until pak begins
+installing packages: pak installs each package into the library as soon
+as it is ready, so the packages installed before a failure are kept.
+Defaults to `TRUE`.
 
 ### renv.config.install.jobs
 

@@ -145,6 +145,13 @@ did not. `renv::restore(transactional = FALSE)` can be useful if you're
 attempting to restore packages from a lockfile, but would like to update
 or change certain packages piece-meal if they fail to install.
 
+When pak is used to install packages (the `pak.enabled` configuration
+option), a restore is transactional only until pak begins installing
+packages. pak installs each package into the project library as soon as
+it is ready, so if a later package fails to install, the packages
+already installed, and those renv installed from the package cache, are
+kept.
+
 The term 'transactional' here borrows from the parlance of a 'database
 transaction', where the failure of any intermediate step implies that
 the whole transaction will be rolled back, so that the state of the

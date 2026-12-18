@@ -212,6 +212,13 @@
   [\#2578](https://github.com/rstudio/renv/issues/2578),
   [\#2682](https://github.com/rstudio/renv/issues/2682))
 
+- Fixed an issue where a retried restore could install a package from
+  the archive of the version that had just failed to install, and add it
+  to the cache under the newer version. This happened when the newer
+  version’s download failed alongside the other packages, and the
+  package was then downloaded on its own.
+  ([\#2692](https://github.com/rstudio/renv/issues/2692))
+
 - Fixed an issue where
   [`renv::install()`](https://rstudio.github.io/renv/dev/reference/install.md)
   did not install required dependencies (`Depends`, `Imports` and
