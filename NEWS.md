@@ -335,11 +335,11 @@
   the project library, or from the library given with `library`.
   `renv::restore()` also now restores into the project library when you
   choose, at its prompt, to activate a project that is not loaded; it used
-  to keep using the library paths of the session. Packages that R's system
-  library has, but that the project's sandbox will hide, are installed there
-  too. When the library restored into is R's system library, the
-  recommended packages installed there are not removed. (#2636, #2698,
-  #2711)
+  to keep using the library paths of the session. What is already installed
+  is checked in the libraries the project will use once loaded, so packages
+  in R's system library that the project's sandbox hides are installed too.
+  When the library restored into is R's system library, the recommended
+  packages installed there are not removed. (#2636, #2698, #2711)
 
 * Fixed an issue where `renv::load()`, `renv::status()` and `renv::snapshot()`
   failed with "invalid version specification" when the R version recorded in

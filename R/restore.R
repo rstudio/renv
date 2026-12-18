@@ -125,13 +125,13 @@ restore <- function(project = NULL,
   renv_scope_options(renv.config.install.transactional = transactional)
 
   # check and ask user if they need to activate first. an activated project
-  # is loaded only once the session restarts, so neither the library the user
-  # chose by activating it nor the sandbox that hides most of R's system
-  # library from it is in place yet. set up both here, as init() does
+  # is loaded only once the session restarts, so neither the library paths
+  # the user chose by activating it nor the sandbox that hides most of R's
+  # system library from it are in place yet. set up both here, as init() does
   # https://github.com/rstudio/renv/issues/2711
   if (renv_activate_prompt("restore", library, prompt, project)) {
     renv_sandbox_activate(project = project)
-    libpaths <- renv_libpaths_resolve(renv_paths_library(project = project))
+    libpaths <- renv_libpaths_resolve(renv_init_libpaths(project))
   }
 
   # activate the requested library (place at front of library paths)
