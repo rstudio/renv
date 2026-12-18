@@ -87,11 +87,14 @@ test_that("restore(clean = TRUE) leaves a library that isn't the project's alone
   install("bread")
   snapshot()
   install("oatmeal")
+  remove.packages("bread", lib = library)
 
+  # the recorded package is still restored
   renv_scope_options(renv.verbose = TRUE)
   output <- capture.output(restore(clean = TRUE))
   expect_match(output, "not the project library", fixed = TRUE, all = FALSE)
   expect_false(any(grepl("Removing", output, fixed = TRUE)))
+  expect_true(renv_package_installed("bread", lib.loc = library))
   expect_true(renv_package_installed("oatmeal", lib.loc = library))
 
   # nothing is said when there is nothing to remove, or without 'clean'
