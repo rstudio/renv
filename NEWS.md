@@ -62,9 +62,10 @@
   packages in the lockfile. (#2418)
 
 * The new `renv::cache_list()` function lists the packages in the renv
-  cache, with their versions. By default, it lists the packages cached for
-  the running version of R and platform; use `all = TRUE` to include those
-  cached for other versions of R and other platforms. (#2163)
+  cache, with their versions and the version of R and platform each was
+  cached for. By default, it lists the packages cached for the running
+  version of R and platform; use `all = TRUE` to include those cached for
+  other versions of R and other platforms. (#2163)
 
 * On Linux, renv now installs binary packages from
   [r-universe](https://r-universe.dev/) repositories where they are
