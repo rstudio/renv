@@ -554,3 +554,117 @@ test_that("parallel downloads fail for a file named as an archive that isn't one
   }
 
 })
+
+# https://github.com/rstudio/renv/issues/2701
+test_that("parallel downloads fail for a transfer that was cut short", {
+  skip_on_cran()
+  skip_if_not_installed("webfakes")
+
+  # the archive must be large enough that its first half starts like a
+  # complete archive
+  renv_scope_tempdir()
+  dir.create("pkg")
+  writeLines(c("Package: pkg", "Version: 1.0.0"), con = "pkg/DESCRIPTION")
+  writeBin(as.raw(sample.int(256L, 20000L, replace = TRUE) - 1L), con = "pkg/data")
+  tar("pkg_1.0.0.tar.gz", files = "pkg", compression = "gzip", tar = "internal")
+
+  # this server sends half of the archive, then closes the connection
+  app <- webfakes::new_app()
+  app$locals$archive <- renv_path_normalize("pkg_1.0.0.tar.gz")
+  app$get("/pkg_1.0.0.tar.gz", function(req, res) {
+    archive <- req$app$locals$archive
+    bytes <- readBin(archive, what = "raw", n = file.size(archive))
+    res$set_header("Content-Length", length(bytes))
+    res$send(bytes[seq_len(length(bytes) %/% 2L)])
+  })
+  cut <- webfakes::new_app_process(app)
+
+  # and this one sends all of it, but only once the other transfer has failed
+  app <- webfakes::new_app()
+  app$use(function(req, res) {
+    Sys.sleep(1)
+    "next"
+  })
+  app$use(webfakes::mw_static(root = getwd()))
+  slow <- webfakes::new_app_process(app)
+
+  urls <- c(
+    good = slow$url("/pkg_1.0.0.tar.gz"),
+    cut  = cut$url("/pkg_1.0.0.tar.gz")
+  )
+  types <- rep("repository", 2L)
+
+  # curl reports the exit code of each transfer since 7.75.0
+  backends <- list()
+  version <- catch(renv_curl_version())
+  if (!inherits(version, "error") && version >= "7.75.0")
+    backends$curl <- renv_download_parallel_curl
+  if (!is.null(renv_download_parallel_supported_libcurl()) && capabilities("libcurl"))
+    backends$libcurl <- renv_download_parallel_libcurl
+
+  skip_if(length(backends) == 0L, "no parallel download backend available")
+
+  for (helper in c(TRUE, FALSE)) {
+
+    # as when something other than curl's helper process answers the port,
+    # so that curl is run in this session
+    if (!helper) {
+      backends$libcurl <- NULL
+      renv_scope_binding(
+        envir       = asNamespace("renv"),
+        symbol      = "renv_socket_hello",
+        replacement = function(...) NULL
+      )
+    }
+
+    for (backend in backends) {
+
+      destdir <- renv_scope_tempfile("renv-parallel-cut-")
+      destfiles <- file.path(destdir, names(urls), basename(urls))
+      ok <- backend(urls, destfiles, types)
+
+      # the part of the archive that arrived is removed, for the package to
+      # be retrieved again. the failure doesn't stop the other transfer
+      expect_equal(ok, c(good = TRUE, cut = FALSE))
+      expect_equal(file.size(destfiles), c(file.size("pkg_1.0.0.tar.gz"), NA))
+
+      # likewise when it's the only transfer
+      ok <- backend(urls["cut"], destfiles[2L], types[2L])
+      expect_equal(ok, c(cut = FALSE))
+      expect_false(file.exists(destfiles[[2L]]))
+
+    }
+
+  }
+
+})
+
+test_that("a parallel transfer that fails before data arrives leaves an earlier download", {
+  skip_on_cran()
+  skip_if_not_installed("webfakes")
+
+  version <- catch(renv_curl_version())
+  skip_if(inherits(version, "error") || version < "7.75.0",
+          "curl >= 7.75.0 required for per-transfer exit codes")
+
+  renv_scope_tempdir()
+  dir.create("pkg")
+  writeLines(c("Package: pkg", "Version: 1.0.0"), con = "pkg/DESCRIPTION")
+  tar("pkg_1.0.0.tar.gz", files = "pkg", compression = "gzip", tar = "internal")
+
+  # nothing answers at this address once the server has stopped
+  server <- webfakes::new_app_process(webfakes::new_app())
+  url <- server$url("/pkg_1.0.0.tar.gz")
+  server$stop()
+
+  destfile <- file.path(renv_scope_tempfile("renv-parallel-earlier-"), "pkg_1.0.0.tar.gz")
+  ensure_parent_directory(destfile)
+  file.copy("pkg_1.0.0.tar.gz", destfile)
+
+  # curl creates its file only once data arrives, so the earlier download is
+  # still whole, and is judged as before
+  ok <- renv_download_parallel_curl(c(pkg = url), destfile, "repository")
+  expect_equal(ok, c(pkg = TRUE))
+  expect_equal(file.size(destfile), file.size("pkg_1.0.0.tar.gz"))
+
+})
