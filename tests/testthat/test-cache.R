@@ -38,14 +38,15 @@ test_that("cache_list reports distinct package versions from the configured cach
   current <- cache_list()
   expect_identical(current$Package, rep("bread", 3L))
   expect_setequal(current$Version, c("2.0", "2.1", "2.2"))
+  version <- renv_bootstrap_platform_prefix_default()
   expect_identical(
     unique(current$Platform),
-    paste("test-prefix/R-current", R.version$platform, sep = "/")
+    paste("test-prefix", version, R.version$platform, sep = "/")
   )
 
   # An explicit prefix doesn't hide the entries cached without it.
   expected <- c(
-    paste("bread", c("2.0", "2.1", "2.2"), "test-prefix/R-current"),
+    paste("bread", c("2.0", "2.1", "2.2"), paste0("test-prefix/", version)),
     "bread 1.0 test-prefix/R-older",
     "bread 0.9 R-older"
   )
@@ -70,7 +71,7 @@ test_that("cache_list reports distinct package versions from the configured cach
   expected <- data_frame(
     Package  = "toast",
     Version  = "1.0",
-    Platform = paste("other-prefix/R-current", R.version$platform, sep = "/")
+    Platform = paste("other-prefix", version, R.version$platform, sep = "/")
   )
   expect_identical(cache_list(), expected)
   inventory <- cache_list(all = TRUE)
@@ -104,7 +105,12 @@ test_that("cache_list includes unprefixed entries when the prefix is automatic",
   expected <- data_frame(
     Package  = "bread",
     Version  = "2.0",
-    Platform = paste("test-os/R-current", R.version$platform, sep = "/")
+    Platform = paste(
+      "test-os",
+      renv_bootstrap_platform_prefix_default(),
+      R.version$platform,
+      sep = "/"
+    )
   )
   expect_identical(cache_list(), expected)
   inventory <- cache_list(all = TRUE)
@@ -123,41 +129,70 @@ test_that("cache_list(all = TRUE) lists every layout whatever the prefix mode", 
     RENV_PATHS_VERSION = NULL
   )
 
-  layouts <- c(
-    "1.0" = "test-os/R-4.6/test-platform",
-    "0.9" = "test-os/R-4.5/test-platform",
-    "0.8" = "R-4.3/test-platform",
-    "0.7" = "linux-ubuntu-noble/R-4.6/x86_64-pc-linux-gnu"
+  # platform, version and hash of each entry
+  entries <- c(
+    "test-os/R-4.6/test-platform 1.0 hash1",
+    "test-os/R-4.6/test-platform 1.0 hash2",
+    "test-os/R-4.5/test-platform 0.9 hash3",
+    "R-4.3/test-platform 0.8 hash4",
+    "R-4.3/test-platform 1.0 hash5",
+    "linux-ubuntu-noble/R-4.6/x86_64-pc-linux-gnu 0.7 hash6",
+    "team/linux/R-4.5/test-platform 0.6 hash7"
   )
 
-  for (version in names(layouts)) {
-    entry <- file.path(
+  for (entry in strsplit(entries, " ", fixed = TRUE)) {
+    path <- file.path(
       root,
       renv_cache_version(),
-      layouts[[version]],
+      entry[[1L]],
       "bread",
-      version,
-      "hash",
+      entry[[2L]],
+      entry[[3L]],
       "bread"
     )
-    ensure_directory(entry)
+    ensure_directory(path)
     writeLines(
-      c("Package: bread", paste("Version:", version)),
-      file.path(entry, "DESCRIPTION")
+      c("Package: bread", paste("Version:", entry[[2L]])),
+      file.path(path, "DESCRIPTION")
     )
   }
 
-  expected <- paste("bread", names(layouts), layouts)
-  for (auto in c("TRUE", "FALSE")) {
-    renv_scope_envvars(RENV_PATHS_PREFIX_AUTO = auto)
+  expected <- sort(c(
+    "bread 1.0 test-os/R-4.6/test-platform",
+    "bread 0.9 test-os/R-4.5/test-platform",
+    "bread 0.8 R-4.3/test-platform",
+    "bread 1.0 R-4.3/test-platform",
+    "bread 0.7 linux-ubuntu-noble/R-4.6/x86_64-pc-linux-gnu",
+    "bread 0.6 team/linux/R-4.5/test-platform"
+  ))
+
+  modes <- list(
+    list(RENV_PATHS_PREFIX_AUTO = "TRUE"),
+    list(RENV_PATHS_PREFIX_AUTO = "FALSE"),
+    list(RENV_PATHS_PREFIX = "test-os"),
+    list(RENV_PATHS_PREFIX = "team/linux")
+  )
+
+  for (mode in modes) {
+    renv_scope_envvars(list = mode)
     inventory <- cache_list(all = TRUE)
     expect_named(inventory, c("Package", "Version", "Platform"))
-    expect_setequal(do.call(paste, inventory), expected)
+    expect_identical(sort(do.call(paste, inventory)), expected)
   }
 
-  renv_scope_envvars(RENV_PATHS_PREFIX = "test-os")
+  # The running session's platform is listed once, however its prefix is
+  # spelled.
+  renv_scope_envvars(RENV_PATHS_PREFIX = ".")
+  path <- file.path(
+    root,
+    renv_cache_version(),
+    renv_bootstrap_platform_prefix(),
+    "toast/1.0/hash8/toast"
+  )
+  ensure_directory(path)
+  writeLines("Package: toast", file.path(path, "DESCRIPTION"))
   inventory <- cache_list(all = TRUE)
-  expect_setequal(do.call(paste, inventory), expected)
+  expect_identical(sum(inventory$Package == "toast"), 1L)
 })
 
 test_that("issues within the cache are reported", {

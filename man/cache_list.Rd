@@ -27,9 +27,9 @@ The cache holds a directory for each version of R and platform, such as
 \code{RENV_PATHS_PREFIX} is set or automatic prefixing is in use (see
 \code{\link[=paths]{paths()}}). With \code{all = TRUE}, every such directory is listed, with or
 without a prefix, whatever the prefix settings of the running session.
-Entries under a prefix of more than one directory are found only when it
-is the running session's own prefix, and entries made by versions of renv
-using an older cache layout are not listed.
+Below a prefix of more than two directories, only the running version of R
+and platform are listed. Entries made by versions of renv using an older
+cache layout are not listed.
 }
 \seealso{
 \code{\link[=paths]{paths()}} for the cache locations.
