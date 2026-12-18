@@ -251,7 +251,7 @@ renv_sysreqs_report <- function(sysdeps, distro, collapse) {
   # generate installation commands
   installer <- renv_sysreqs_installer(distro)
   body <- if (collapse) paste(allpkgs, collapse = " ") else allpkgs
-  message <- renv_sysreqs_sudo(paste(installer, "-y", body))
+  message <- renv_sysreqs_sudo(paste(installer, body))
 
   if (interactive()) {
     preamble <- "The requisite system packages can be installed with:"
@@ -753,16 +753,17 @@ renv_sysreqs_installer <- function(distro) {
   if (!is.null(installer))
     return(installer)
 
+  # apk doesn't prompt, and rejects '-y'
   case(
     distro == "alpine"     ~ "apk add",
-    distro == "centos"     ~ "yum install",
-    distro == "debian"     ~ "apt install",
-    distro == "fedora"     ~ "dnf install",
-    distro == "opensuse"   ~ "zypper install",
-    distro == "redhat"     ~ "dnf install",
-    distro == "rockylinux" ~ "dnf install",
-    distro == "sle"        ~ "zypper install",
-    distro == "ubuntu"     ~ "apt install",
+    distro == "centos"     ~ "yum install -y",
+    distro == "debian"     ~ "apt install -y",
+    distro == "fedora"     ~ "dnf install -y",
+    distro == "opensuse"   ~ "zypper install -y",
+    distro == "redhat"     ~ "dnf install -y",
+    distro == "rockylinux" ~ "dnf install -y",
+    distro == "sle"        ~ "zypper install -y",
+    distro == "ubuntu"     ~ "apt install -y",
     ~ "<install>"
   )
 }
