@@ -275,42 +275,51 @@ renv_cache_callbacks <- function(cache) {
 #' List cached packages
 #'
 #' List the package versions stored in the configured renv cache. Multiple
-#' cache entries for the same package and version are reported once.
+#' cache entries for the same package, version and platform are reported
+#' once.
 #'
 #' @param all Boolean. Include entries for other R versions and platforms
 #'   under the configured cache roots? By default, only entries for the
 #'   running version of R and platform are included.
 #'
 #' @details
-#' The inventory uses the current renv cache layout. With `all = TRUE`, an
-#' explicit `RENV_PATHS_PREFIX` limits the search to that prefix. With
-#' automatic prefixing, the search includes both the automatic prefix and
-#' unprefixed entries from earlier R installations.
+#' The cache holds a directory for each version of R and platform, such as
+#' `R-4.6/aarch64-apple-darwin20`, placed below a prefix directory when
+#' `RENV_PATHS_PREFIX` is set or automatic prefixing is in use (see
+#' [paths()]). With `all = TRUE`, every such directory is listed, with or
+#' without a prefix, whatever the prefix settings of the running session.
+#' Entries under a prefix of more than one directory are found only when it
+#' is the running session's own prefix, and entries made by versions of renv
+#' using an older cache layout are not listed.
 #'
-#' @return A data frame with character columns `Package` and `Version`.
+#' @return A data frame with character columns `Package`, `Version` and
+#'   `Platform`. `Platform` names the directory holding the entry within the
+#'   cache, such as `macos/R-4.6/aarch64-apple-darwin20`.
 #' @seealso [paths()] for the cache locations.
 #' @export
 cache_list <- function(all = FALSE) {
 
-  # Read the prefix afresh for both lookups. renv_paths_cache() remembers
-  # the platform prefix from the first lookup in the session.
+  # Read the prefix afresh: renv_paths_cache() remembers the platform prefix
+  # from the first lookup in the session.
   roots <- renv_paths_common("cache", renv_cache_version())
-  caches <- file.path(roots, renv_bootstrap_platform_prefix())
+  platform <- renv_bootstrap_platform_prefix()
+  caches <- file.path(roots, platform)
+  names(caches) <- rep.int(platform, length(caches))
   if (all) {
-    configured <- renv_paths_override("prefix")
-    prefix <- configured %||% renv_bootstrap_platform_prefix_impl()
-    if (nzchar(prefix)) {
-      prefixed <- file.path(roots, prefix)
-      roots <- if (is.null(configured)) c(prefixed, roots) else prefixed
-    }
-
-    versions <- setdiff(list.dirs(roots, recursive = FALSE), roots)
-    caches <- unique(c(caches, list.dirs(versions, recursive = FALSE)))
+    found <- map(roots, renv_cache_list_platforms)
+    caches <- c(caches, unlist(found, use.names = TRUE))
+    caches <- caches[!duplicated(caches)]
   }
 
-  paths <- renv_cache_list(cache = caches) %||% character()
-  paths <- paths[file.exists(file.path(paths, "DESCRIPTION"))]
+  paths <- map(caches, renv_cache_list_impl, packages = NULL)
+  platforms <- rep.int(names(caches), lengths(paths))
+  paths <- unlist(paths, use.names = FALSE) %||% character()
+
+  ok <- file.exists(file.path(paths, "DESCRIPTION"))
+  paths <- paths[ok]
+  platforms <- platforms[ok]
   entries <- renv_cache_path_components(paths)
+  entries$Platform <- platforms
 
   # Check each slot before deduplication so a corrupt copy cannot hide a
   # valid one. Some DESCRIPTION files only supply the package name.
@@ -324,9 +333,32 @@ cache_list <- function(all = FALSE) {
       (is.null(version) || identical(version, entries$Version[[i]]))
   })
 
-  inventory <- unique(entries[valid, c("Package", "Version")])
+  inventory <- unique(entries[valid, c("Package", "Version", "Platform")])
   rownames(inventory) <- NULL
   inventory
+
+}
+
+# Find the directories holding cache entries below a cache root, as
+# '[<prefix>/]<R version>/<platform>'. The result is named by each directory's
+# path relative to the root.
+renv_cache_list_platforms <- function(root) {
+
+  candidates <- list.dirs(list.dirs(root, recursive = FALSE), recursive = FALSE)
+
+  # A directory two levels down holds entries when it has no prefix; otherwise,
+  # it's '<prefix>/<R version>', and the directories it holds are the ones we
+  # want. Don't look further below directories that hold entries, so that the
+  # contents of cached packages aren't taken for cache entries.
+  holds <- map_lgl(candidates, function(candidate) {
+    paths <- renv_cache_list_impl(candidate, packages = NULL)
+    any(file.exists(file.path(paths, "DESCRIPTION")))
+  })
+
+  prefixed <- list.dirs(candidates[!holds], recursive = FALSE)
+  platforms <- c(candidates[holds], prefixed)
+  names(platforms) <- substring(platforms, nchar(root) + 2L)
+  platforms
 
 }
 

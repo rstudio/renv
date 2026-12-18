@@ -8,7 +8,11 @@ test_that("cache_list reports distinct package versions from the configured cach
     RENV_PATHS_VERSION = "R-current"
   )
 
-  empty <- data_frame(Package = character(), Version = character())
+  empty <- data_frame(
+    Package  = character(),
+    Version  = character(),
+    Platform = character()
+  )
   expect_identical(cache_list(), empty)
   expect_identical(cache_list(all = TRUE), empty)
 
@@ -34,9 +38,22 @@ test_that("cache_list reports distinct package versions from the configured cach
   current <- cache_list()
   expect_identical(current$Package, rep("bread", 3L))
   expect_setequal(current$Version, c("2.0", "2.1", "2.2"))
+  expect_identical(
+    unique(current$Platform),
+    paste("test-prefix/R-current", R.version$platform, sep = "/")
+  )
+
+  # An explicit prefix doesn't hide the entries cached without it.
+  expected <- c(
+    paste("bread", c("2.0", "2.1", "2.2"), "test-prefix/R-current"),
+    "bread 1.0 test-prefix/R-older",
+    "bread 0.9 R-older"
+  )
   inventory <- cache_list(all = TRUE)
-  expect_identical(inventory$Package, rep("bread", 4L))
-  expect_setequal(inventory$Version, c("1.0", "2.0", "2.1", "2.2"))
+  expect_setequal(
+    do.call(paste, inventory),
+    paste(expected, R.version$platform, sep = "/")
+  )
 
   # A prefix already used in this session should not leak into a new one.
   renv_scope_envvars(RENV_PATHS_PREFIX = "other-prefix")
@@ -50,9 +67,15 @@ test_that("cache_list reports distinct package versions from the configured cach
   )
   ensure_directory(entry)
   writeLines("Package: toast", file.path(entry, "DESCRIPTION"))
-  expected <- data_frame(Package = "toast", Version = "1.0")
+  expected <- data_frame(
+    Package  = "toast",
+    Version  = "1.0",
+    Platform = paste("other-prefix/R-current", R.version$platform, sep = "/")
+  )
   expect_identical(cache_list(), expected)
-  expect_identical(cache_list(all = TRUE), expected)
+  inventory <- cache_list(all = TRUE)
+  expect_identical(nrow(inventory), 6L)
+  expect_identical(inventory[inventory$Package == "toast", ], expected)
 })
 
 test_that("cache_list includes unprefixed entries when the prefix is automatic", {
@@ -78,12 +101,63 @@ test_that("cache_list includes unprefixed entries when the prefix is automatic",
     writeLines(paste("Package:", basename(entry)), file.path(entry, "DESCRIPTION"))
   }
 
-  expect_identical(cache_list(), data_frame(Package = "bread", Version = "2.0"))
+  expected <- data_frame(
+    Package  = "bread",
+    Version  = "2.0",
+    Platform = paste("test-os/R-current", R.version$platform, sep = "/")
+  )
+  expect_identical(cache_list(), expected)
   inventory <- cache_list(all = TRUE)
   expect_setequal(
     paste(inventory$Package, inventory$Version),
     c("bread 1.0", "bread 2.0", "toast 2.0")
   )
+})
+
+test_that("cache_list(all = TRUE) lists every layout whatever the prefix mode", {
+  root <- renv_scope_tempfile()
+  renv_scope_binding(the, "prefix", NULL)
+  renv_scope_envvars(
+    RENV_PATHS_CACHE = root,
+    RENV_PATHS_PREFIX = NULL,
+    RENV_PATHS_VERSION = NULL
+  )
+
+  layouts <- c(
+    "1.0" = "test-os/R-4.6/test-platform",
+    "0.9" = "test-os/R-4.5/test-platform",
+    "0.8" = "R-4.3/test-platform",
+    "0.7" = "linux-ubuntu-noble/R-4.6/x86_64-pc-linux-gnu"
+  )
+
+  for (version in names(layouts)) {
+    entry <- file.path(
+      root,
+      renv_cache_version(),
+      layouts[[version]],
+      "bread",
+      version,
+      "hash",
+      "bread"
+    )
+    ensure_directory(entry)
+    writeLines(
+      c("Package: bread", paste("Version:", version)),
+      file.path(entry, "DESCRIPTION")
+    )
+  }
+
+  expected <- paste("bread", names(layouts), layouts)
+  for (auto in c("TRUE", "FALSE")) {
+    renv_scope_envvars(RENV_PATHS_PREFIX_AUTO = auto)
+    inventory <- cache_list(all = TRUE)
+    expect_named(inventory, c("Package", "Version", "Platform"))
+    expect_setequal(do.call(paste, inventory), expected)
+  }
+
+  renv_scope_envvars(RENV_PATHS_PREFIX = "test-os")
+  inventory <- cache_list(all = TRUE)
+  expect_setequal(do.call(paste, inventory), expected)
 })
 
 test_that("issues within the cache are reported", {
