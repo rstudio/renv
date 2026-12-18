@@ -318,11 +318,12 @@
   library restored into is R's system library, the recommended packages
   installed there are not removed. (#2636)
 
-* Fixed an issue where `renv::load()` and `renv::status()` failed with
-  "invalid version specification" when the R version recorded in the
-  lockfile was not a version number; for example, after setting the
-  `r.version` project setting to `"devel"`. The R version check is now
-  skipped for such lockfiles. (#2629)
+* Fixed an issue where `renv::load()`, `renv::status()` and `renv::snapshot()`
+  failed with "invalid version specification" when the R version recorded in
+  the lockfile was not a version number; for example, after setting the
+  `r.version` project setting to `"devel"`. `renv::load()` and
+  `renv::status()` now skip the R version check for such lockfiles.
+  (#2629, #2696)
 
 * Fixed an issue where `renv::install()` and `renv::restore()` did not send
   the headers from the `renv.download.headers` option for packages retrieved
