@@ -2047,8 +2047,6 @@ test_that("install() installs a package that a repository lists only as a binary
   init(bare = TRUE)
   project <- getwd()
 
-  # 'basil' keeps the repository's source index from being empty, as
-  # write_PACKAGES() leaves an index alone when it finds no packages
   descriptions <- list(
     heredoc("
       Package: basil
@@ -2058,21 +2056,28 @@ test_that("install() installs a package that a repository lists only as a binary
 
   repopath <- renv_tests_scope_repos_custom(descriptions)
 
-  # the repository has crepe 2.0.0 only as a binary
+  # the repository has crepe 2.0.0 only as a binary; it needs basil
   bincontrib <- paste0(repopath, contrib.url("", type = "binary"))
   ensure_directory(bincontrib)
 
   local({
+    library <- renv_scope_tempfile("renv-library-")
+    ensure_directory(library)
+    renv_scope_envvars(R_LIBS = library)
+
+    basil <- file.path(repopath, "src/contrib/basil_1.0.0.tar.gz")
+    args <- c("CMD", "INSTALL", "-l", renv_shell_path(library), renv_shell_path(basil))
+    renv_system_exec(R(), args)
+
     renv_scope_wd(bincontrib)
     ensure_directory("crepe")
     description <- heredoc("
       Package: crepe
       Version: 2.0.0
+      Imports: basil
     ")
     writeLines(description, con = "crepe/DESCRIPTION")
 
-    library <- renv_scope_tempfile("renv-library-")
-    ensure_directory(library)
     args <- c("CMD", "INSTALL", "--build", "-l", renv_shell_path(library), "crepe")
     renv_system_exec(R(), args)
     unlink("crepe", recursive = TRUE)
@@ -2096,14 +2101,16 @@ test_that("install() installs a package that a repository lists only as a binary
     unlink("crepe", recursive = TRUE)
   })
 
+  # it is described from the repository's index, with what it depends on
   renv_scope_options(pkgType = "both")
   install("crepe", project = project)
   expect_equal(renv_package_version("crepe"), "2.0.0")
+  expect_true(renv_package_installed("basil"))
 
 })
 
 # https://github.com/rstudio/renv/issues/2716
-test_that("install() doesn't retrieve a package requested without a version that can't be described", {
+test_that("install() retrieves a package requested without a version that can't be described on its own", {
 
   renv_tests_scope()
   renv_scope_envvars(RENV_PATHS_CACHE = renv_scope_tempfile("renv-cache-"))
@@ -2119,21 +2126,16 @@ test_that("install() doesn't retrieve a package requested without a version that
 
   renv_tests_scope_repos_custom(descriptions)
 
-  # a version of it can still be found, but not what it depends on
-  retrieved <- character()
+  # a version of it can still be found. no download of it is planned, as
+  # there is no version to plan one for, and it is retrieved on its own
   local_mocked_bindings(
     renv_graph_description_repository = function(...) {
       stop("crepe can't be described")
-    },
-    renv_retrieve_impl_one = function(package, ...) {
-      retrieved <<- c(retrieved, package)
-      stop("retrieved")
     }
   )
 
-  expect_error(install("crepe", project = project), "crepe can't be described")
-  expect_false(renv_package_installed("crepe"))
-  expect_length(retrieved, 0L)
+  install("crepe", project = project)
+  expect_equal(renv_package_version("crepe"), "1.0.0")
 
 })
 
@@ -2190,6 +2192,48 @@ test_that("install() takes the newest version of a package in any repository", {
 })
 
 # https://github.com/rstudio/renv/issues/2718
+test_that("install() takes the newest version when the repository named in the request doesn't have the package", {
+
+  renv_tests_scope()
+  renv_scope_envvars(RENV_PATHS_CACHE = renv_scope_tempfile("renv-cache-"))
+  init(bare = TRUE)
+  project <- getwd()
+
+  firstpkgs <- list(
+    heredoc("
+      Package: basil
+      Version: 1.0.0
+    ")
+  )
+
+  secondpkgs <- list(
+    heredoc("
+      Package: pinon
+      Version: 1.0.0
+    ")
+  )
+
+  thirdpkgs <- list(
+    heredoc("
+      Package: pinon
+      Version: 2.0.0
+    ")
+  )
+
+  renv_tests_scope_repos_custom(firstpkgs)
+  first <- getOption("repos")[["CRAN"]]
+  renv_tests_scope_repos_custom(secondpkgs)
+  second <- getOption("repos")[["CRAN"]]
+  renv_tests_scope_repos_custom(thirdpkgs)
+  third <- getOption("repos")[["CRAN"]]
+  renv_scope_options(repos = c(FIRST = first, SECOND = second, THIRD = third))
+
+  install("FIRST::pinon", project = project)
+  expect_equal(renv_package_version("pinon"), "2.0.0")
+
+})
+
+# https://github.com/rstudio/renv/issues/2718
 test_that("install() installs the version of the repository named in the request", {
 
   skip_on_cran()
@@ -2204,6 +2248,10 @@ test_that("install() installs the version of the repository named in the request
     heredoc("
       Package: pesto
       Version: 1.0.0
+    "),
+    heredoc("
+      Package: pecan
+      Version: 1.0.0
     ")
   )
 
@@ -2215,6 +2263,10 @@ test_that("install() installs the version of the repository named in the request
     heredoc("
       Package: pistou
       Version: 1.0.0
+    "),
+    heredoc("
+      Package: pecan
+      Version: 3.0.0
     ")
   )
 
@@ -2224,12 +2276,16 @@ test_that("install() installs the version of the repository named in the request
   second <- getOption("repos")[["CRAN"]]
   renv_scope_options(repos = c(FIRST = first, SECOND = second))
 
-  # the second repository has pesto 2.0.0 as a binary as well, and the first
-  # one has pistou 2.0.0 only as a binary
+  # the second repository has pesto 2.0.0 as a binary as well. the first one
+  # has pistou 2.0.0 only as a binary, and pecan 2.0.0 as a binary
   binaries <- list(
     list(repopath = secondpath, description = newer[[1L]]),
     list(repopath = firstpath, description = heredoc("
       Package: pistou
+      Version: 2.0.0
+    ")),
+    list(repopath = firstpath, description = heredoc("
+      Package: pecan
       Version: 2.0.0
     "))
   )
@@ -2263,10 +2319,16 @@ test_that("install() installs the version of the repository named in the request
   desc <- renv_description_read(renv_package_find("pesto"))
   expect_equal(desc$RemoteReposName, "FIRST")
 
-  # ... and so is the version it has only as a binary
+  # ... and so is the version it has only as a binary ...
   install("FIRST::pistou", project = project)
   expect_equal(renv_package_version("pistou"), "2.0.0")
   desc <- renv_description_read(renv_package_find("pistou"))
+  expect_equal(desc$RemoteReposName, "FIRST")
+
+  # ... and the version selected from its source and binary packages
+  install("FIRST::pecan", project = project)
+  expect_equal(renv_package_version("pecan"), "2.0.0")
+  desc <- renv_description_read(renv_package_find("pecan"))
   expect_equal(desc$RemoteReposName, "FIRST")
 
 })

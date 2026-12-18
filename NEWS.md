@@ -387,15 +387,14 @@
 * Fixed an issue where `renv::install()` could not install a package that a
   repository listed only as a binary, as some internal repositories do. It
   failed with the error `zero-length 'path' argument`, or installed an older
-  version of the package from the cellar. When no version of a package
-  requested without a version can be found to describe it, the package is
-  now reported as not installed, with the reason, rather than downloaded.
-  (#2716)
+  version of the package from the cellar. (#2716)
 
 * Fixed an issue where `renv::install("<repository>::<package>")` installed
   another repository's newer binary when the repository named had the
   package only as source. The version that the repository named supplies is
-  now installed, and downloaded from that repository. (#2718)
+  now installed, and downloaded from that repository. When that repository
+  doesn't have the package, the newest version in any repository is
+  installed. (#2718)
 
 ## pak integration
 
