@@ -84,6 +84,14 @@
   installed versions of the system packages required by the packages in
   the lockfile. ([\#2418](https://github.com/rstudio/renv/issues/2418))
 
+- The new
+  [`renv::cache_list()`](https://rstudio.github.io/renv/dev/reference/cache_list.md)
+  function lists the packages in the renv cache, with their versions. By
+  default, it lists the packages cached for the running version of R and
+  platform; use `all = TRUE` to include those cached for other versions
+  of R and other platforms.
+  ([\#2163](https://github.com/rstudio/renv/issues/2163))
+
 - On Linux, renv now installs binary packages from
   [r-universe](https://r-universe.dev/) repositories where they are
   available. As with Posit Package Manager, a repository such as
@@ -114,7 +122,11 @@
   [`renv::update()`](https://rstudio.github.io/renv/dev/reference/update.md)
   keeps an installed dependency, it now follows the requirements of that
   version. This avoids installing or updating packages needed only by a
-  newer version. ([\#2658](https://github.com/rstudio/renv/issues/2658))
+  newer version. Both functions now also stop when an installed
+  dependency they keep does not satisfy a version requirement.
+  Previously, they reported the unmet requirement and went on to install
+  the other packages.
+  ([\#2658](https://github.com/rstudio/renv/issues/2658))
 
 - On Linux, a binary package load failure now suggests installing the
   system library that provides the missing shared object.
@@ -525,11 +537,6 @@
 
 ### pak integration
 
-- [`renv::restore()`](https://rstudio.github.io/renv/dev/reference/restore.md)
-  with pak reports incompatible locked dependency versions for cached
-  packages before installing them.
-  ([\#2660](https://github.com/rstudio/renv/issues/2660))
-
 These changes apply when pak integration is enabled (the `pak.enabled`
 configuration option).
 
@@ -813,10 +820,6 @@ configuration option).
   packages from the default library sandbox when loading a project.
   ([\#1800](https://github.com/rstudio/renv/issues/1800))
 
-- Bootstrap now uses the `.zip` archive extension for Windows ARM64
-  binaries when the repository index omits the filename.
-  ([\#2663](https://github.com/rstudio/renv/issues/2663))
-
 - [`renv::status()`](https://rstudio.github.io/renv/dev/reference/status.md)
   now says how to install the packages a project uses but does not have
   installed: with
@@ -886,12 +889,12 @@ configuration option).
   when no system packages are required. Previously, it printed nothing
   for a set of packages whose only system requirement was Rust, which is
   installed by such a command.
-  ([\#2645](https://github.com/rstudio/renv/issues/2645))
+  ([\#2632](https://github.com/rstudio/renv/issues/2632))
 
 - [`renv::sysreqs()`](https://rstudio.github.io/renv/dev/reference/sysreqs.md)
   now reports `yum install` as the install command for CentOS, rather
   than the placeholder `<install>`.
-  ([\#2645](https://github.com/rstudio/renv/issues/2645))
+  ([\#2632](https://github.com/rstudio/renv/issues/2632))
 
 - Fixed issues where R failed to start with “evaluation nested too
   deeply” when the renv autoloader was disabled: for a project in the
@@ -923,8 +926,7 @@ configuration option).
   sessions.
 
 - [`?renv::config`](https://rstudio.github.io/renv/dev/reference/config.md)
-  no longer says that the `cache.symlinks` and `synchronized.check`
-  options default to `NULL`.
+  no longer says that the `cache.symlinks` option defaults to `NULL`.
   ([\#2630](https://github.com/rstudio/renv/issues/2630))
 
 - Setting a configuration option to `NULL` through its environment
