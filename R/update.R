@@ -357,7 +357,8 @@ update <- function(packages = NULL,
 
   # if users have requested the use of pak, delegate there. checking for
   # updates installs nothing, so that is left to the code below
-  if (config$pak.enabled() && !recursing() && !check) {
+  pak <- config$pak.enabled() && !recursing()
+  if (pak && !check) {
 
     renv_pak_init(project = project)
     result <- renv_pak_install(
@@ -452,7 +453,10 @@ update <- function(packages = NULL,
     for (type in renv_package_pkgtypes())
       available_packages(type = type)
 
-    binaries <- renv_update_binaries_types(project)
+    # the updates that pak installs aren't held back, so checking for them
+    # holds nothing back either
+    if (!pak)
+      binaries <- renv_update_binaries_types(project)
 
   }
 
