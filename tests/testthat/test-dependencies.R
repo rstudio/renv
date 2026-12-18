@@ -1104,7 +1104,7 @@ test_that("dependencies() infers dbplyr from calls to tbl(), copy_to() and their
   expect_true(check('duckdb::tbl_file(con, "cars.parquet") %>% filter(a == 1)'))
   expect_true(check('duckdb::tbl_function(con, "read_csv(\'cars.csv\')")'))
   expect_true(check('duckdb::tbl_query(con, "SELECT * FROM cars")'))
-  expect_true(check('dataset |> arrow::to_duckdb()'))
+  expect_true(check('arrow::to_duckdb(dataset)'))
 
   expect_false(check('other::tbl(con, "cars")'))
   expect_false(check('con$tbl("cars")'))
@@ -1162,6 +1162,12 @@ test_that("renv.dependencies.database entries replace or remove renv's rules", {
 
   deps <- dependencies(file, quiet = TRUE)
   expect_setequal(deps$Package, "dplyr")
+
+  # renv's other rules for dplyr are kept
+  other <- renv_scope_tempfile("renv-test-", fileext = ".R")
+  writeLines('dplyr::copy_to(con, cars)', con = other)
+  deps <- dependencies(other, quiet = TRUE)
+  expect_setequal(deps$Package, c("dplyr", "dbplyr"))
 
 })
 
