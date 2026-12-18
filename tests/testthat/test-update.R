@@ -598,8 +598,13 @@ test_that("the 'binary' filter only waits for binaries of packages that a reposi
   renv_scope_options(repos = c(CRAN = sources, BioCsoft = binaries))
   install(c("anise@1.0.0", "fennel@1.0.0"))
 
+  # a type that the project names is waited for by every package
+  settings$update.filter(type)
+  expect_true(update(check = TRUE))
+
   # no binary of anise is coming, so its update has nothing to wait for;
   # fennel still waits for the binary of its new version
+  settings$update.filter("binary")
   updates <- update(check = TRUE)
   expect_named(updates$new, "anise")
 
@@ -662,6 +667,61 @@ test_that("binaries that a repository activated by resolution doesn't build are 
     expect_equal(renv_package_version("anise"), "2.0.0")
 
   }
+
+})
+
+test_that("updates are checked for the binaries of a repository activated by resolution", {
+
+  skip_on_cran()
+  skip_if(!nzchar(Sys.which("git")), "git is not installed")
+  renv_tests_scope(isolated = TRUE)
+  renv_scope_options(renv.index.enabled = FALSE)
+  init(bare = TRUE)
+
+  settings$bioconductor.enabled(TRUE)
+  settings$update.filter("binary")
+
+  # a stand-in for Bioconductor, the only repository with binaries of anise
+  type <- setdiff(renv_pkgtype_cran(), .Platform$pkgType)[[1L]]
+  renv_tests_scope_repos_custom(list("Package: fennel\nVersion: 1.0.0"))
+  renv_tests_update_binary_index(type, "Package: anise\nVersion: 1.0.0")
+  bioc <- getOption("repos")
+  local_mocked_bindings(renv_bioconductor_repos = function(...) {
+    c(BioCsoft = bioc[["CRAN"]])
+  })
+
+  # the project's repository has binaries of the same type, but none of anise
+  renv_tests_scope_repos_custom(list(
+    "Package: anise\nVersion: 1.0.0\nNeedsCompilation: yes",
+    "Package: anise\nVersion: 2.0.0\nNeedsCompilation: yes",
+    "Package: cumin\nVersion: 1.0.0\nNeedsCompilation: yes"
+  ))
+  renv_tests_update_binary_index(type, "Package: cumin\nVersion: 1.0.0")
+
+  repo <- renv_tests_git_init()
+  url <- paste0("file://", renv_path_normalize(repo))
+  renv_tests_git_scope_spec("baker/bread", list(url = url, repo = "bread"))
+  renv_tests_git_commit(repo, "1.0.0", depends = "anise")
+  install(c("baker/bread", "anise@1.0.0"))
+
+  renv_tests_git_commit(repo, "2.0.0", depends = "anise (>= 2.0.0)")
+  local({
+    renv_scope_wd(repo)
+    cat("biocViews: Software\n", file = "DESCRIPTION", append = TRUE)
+    renv_system_exec("git", c("commit", "--quiet", "-am", "bioc"), action = "git commit")
+  })
+
+  # update() finds the update of anise while no repository has a binary of
+  # it. The binary it has to wait for is only seen once the update of
+  # bread has activated Bioconductor.
+  expected <- sprintf(
+    "'bread' requires 'anise >= 2.0.0', but 'update.filter' is holding back 'anise 2.0.0' (waiting for %s)",
+    type
+  )
+
+  expect_error(update(prompt = FALSE), expected, fixed = TRUE)
+  expect_equal(renv_package_version("bread"), "1.0.0")
+  expect_equal(renv_package_version("anise"), "1.0.0")
 
 })
 

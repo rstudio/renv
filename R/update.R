@@ -527,7 +527,6 @@ update <- function(packages = NULL,
     renv_update_binaries_validate(
       descriptions = descriptions,
       requirements = requirements,
-      updates      = updates,
       installed    = records,
       checked      = binaries,
       project      = project
@@ -548,14 +547,14 @@ update <- function(packages = NULL,
 
 # Resolution can activate repositories, such as Bioconductor's for a Git
 # update that declares biocViews, so the binaries to wait for are only
-# known now (#2687). The updates found above were checked against the
-# types known then ('checked'), and only need checking for the others.
+# known now (#2687). That goes for the updates found above as well: they
+# were checked against the types known then ('checked'), and a repository
+# activated since can have binaries of them (#2697).
 # The types known then are kept: a type kept because its repository was
 # unreachable isn't seen as unreachable again, as the failed index query
 # is memoized for the rest of this call.
 renv_update_binaries_validate <- function(descriptions,
                                           requirements,
-                                          updates,
                                           installed,
                                           checked,
                                           project)
@@ -565,18 +564,13 @@ renv_update_binaries_validate <- function(descriptions,
   built <- setdiff(union(checked$built, found$built), always)
   types <- list(always = always, built = built)
 
+  if (empty(unlist(types)))
+    return(descriptions)
+
   for (package in names(descriptions)) {
-
     desc <- descriptions[[package]]
-    pending <- types
-    if (identical(desc$Version, updates[[package]]$Version))
-      pending <- lapply(types, setdiff, unlist(checked))
-
-    if (length(unlist(pending))) {
-      reqs <- requirements[[package]]
-      descriptions[[package]] <- renv_update_binaries_check(desc, reqs, installed, pending)
-    }
-
+    reqs <- requirements[[package]]
+    descriptions[[package]] <- renv_update_binaries_check(desc, reqs, installed, types)
   }
 
   descriptions
