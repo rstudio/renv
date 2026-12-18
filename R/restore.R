@@ -709,9 +709,9 @@ renv_restore_removable <- function(packages, libpaths, library) {
   # copy can be the one running the restore (#2698)
   packages <- setdiff(packages, "renv")
 
-  # in a project that isn't loaded, the library being restored into can be
-  # R's system library. lockfiles rarely record the recommended packages
-  # installed there, so removing them would leave R without them (#2636)
+  # the library named for the restore can be R's system library. lockfiles
+  # rarely record the recommended packages installed there, so removing
+  # them would leave R without them (#2636)
   if (!renv_file_same(library, renv_libpaths_system()))
     return(packages)
 

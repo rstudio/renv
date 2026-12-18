@@ -50,3 +50,31 @@ test_that("bare usages of actions work as expected", {
   expect_true(all(acts$Action == "install"))
 
 })
+
+test_that("the actions of a clean restore don't remove renv (#2698)", {
+
+  renv_tests_scope("bread")
+  init()
+
+  # a copy of renv in the project library, which the lockfile doesn't record
+  library <- renv_paths_library()
+  ensure_directory(file.path(library, "renv"))
+  contents <- heredoc('
+    Package: renv
+    Version: 99.99.99
+    Repository: CRAN
+  ')
+  writeLines(contents, con = file.path(library, "renv/DESCRIPTION"))
+
+  # snapshots taken while renv's tests run leave renv out, so actions()
+  # would not find it; filter the removals it would have listed instead
+  actions <- data.frame(
+    Package = c("bread", "renv"),
+    Action  = "remove",
+    stringsAsFactors = FALSE
+  )
+
+  filtered <- renv_actions_restore_clean(actions, clean = TRUE, project = getwd())
+  expect_equal(filtered$Package, "bread")
+
+})
