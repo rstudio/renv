@@ -1984,7 +1984,7 @@ test_that("a transactional restore() puts back packages replaced from the cache 
 
 })
 
-test_that("a transactional restore() keeps the packages from the cache that packages pak installed depend on (#2695)", {
+test_that("a transactional restore() keeps the packages from the cache once pak has changed the library (#2695)", {
 
   skip_on_cran()
   skip_on_windows()
@@ -2045,13 +2045,12 @@ test_that("a transactional restore() keeps the packages from the cache that pack
     )
   )
 
-  # 'kevin' needs the 'phone' that was installed from the cache
-  expect_match(output, "from the cache, which were kept: phone", fixed = TRUE, all = FALSE)
+  # 'kevin' needs the 'phone' that was installed from the cache, so the
+  # packages from the cache all stay
+  expect_match(output, "installed from the cache were kept", fixed = TRUE, all = FALSE)
   expect_equal(renv_package_version("kevin"), "1.0.0")
   expect_equal(renv_package_version("phone"), "1.0.0")
-
-  # nothing pak installed needs 'bread', so it's put back
-  expect_equal(renv_package_version("bread"), "0.1.0")
+  expect_equal(renv_package_version("bread"), "1.0.0")
   expect_length(list.files(library, "^[.]renv-backup-", all.files = TRUE), 0L)
 
 })

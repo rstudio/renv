@@ -675,8 +675,7 @@ renv_pak_restore <- function(lockfile,
 
   # install what we can from the cache, and leave the rest to pak. if pak then
   # fails, or its prompt is declined, a transactional restore puts back the
-  # packages replaced from the cache, other than those that packages pak
-  # installed depend on; see renv_pak_restore_abort()
+  # packages replaced from the cache; see renv_pak_restore_abort()
   # https://github.com/rstudio/renv/issues/1846
   # https://github.com/rstudio/renv/issues/2659
   library <- renv_libpaths_active()
@@ -938,10 +937,9 @@ renv_pak_restore_cache <- function(records, plan, prompt, project, backups) {
 
 }
 
-# drop the packages renv_pak_restore_cache() replaced. with 'rollback', put
-# them back in place of the cache entries instead, other than the packages
-# in 'keep'
-renv_pak_restore_finish <- function(backups, rollback, keep = character()) {
+# drop the packages renv_pak_restore_cache() replaced, or put them back in
+# place of the cache entries with 'rollback'
+renv_pak_restore_finish <- function(backups, rollback) {
 
   # cleared first, so that an interrupt can't then roll back a package whose
   # backup is already gone
@@ -950,53 +948,36 @@ renv_pak_restore_finish <- function(backups, rollback, keep = character()) {
 
   # the callback deletes a backup if its replacement is still there
   for (backup in data) {
-    restore <- rollback && !basename(backup$target) %in% keep
-    if (restore && unlink(backup$target, recursive = TRUE) != 0L)
+    if (rollback && unlink(backup$target, recursive = TRUE) != 0L)
       next
     backup$callback()
   }
 
 }
 
-# end a transactional restore that pak didn't finish, putting back the
-# packages replaced from the cache. pak installs each package as soon as it
-# is ready, and a package it installed can need one of those from the cache;
-# that one stays. 'state' is what renv_pak_library_state() gave when pak was
-# called (NULL if it wasn't)
+# end a transactional restore that pak didn't finish. pak installs each
+# package as soon as it is ready, and a package it installed can need one of
+# those from the cache. so the packages replaced from the cache are only put
+# back if pak left the library in the 'state' it was in when pak was called
+# (NULL if pak wasn't called)
 # https://github.com/rstudio/renv/issues/2695
 renv_pak_restore_abort <- function(backups, library, state) {
 
   if (backups$empty())
     return(invisible(NULL))
 
-  # the packages pak installed, with all they depend on
-  keep <- character()
-  if (!is.null(state)) {
-    current <- renv_pak_library_state(library)
-    known <- paste(names(current), current) %in% paste(names(state), state)
-    installed <- names(current)[!known]
-    keep <- names(renv_package_dependencies(installed, libpaths = library))
-  }
+  rollback <- is.null(state) || identical(state, renv_pak_library_state(library))
+  if (!rollback)
+    caution("- pak changed the library before it stopped; the packages installed from the cache were kept.")
 
-  targets <- map_chr(backups$data(), function(backup) backup$target)
-  kept <- intersect(basename(targets), keep)
-  if (length(kept)) {
-    fmt <- "- Packages that pak installed depend on these packages from the cache, which were kept: %s"
-    caution(fmt, paste(kept, collapse = ", "))
-  }
-
-  renv_pak_restore_finish(backups, rollback = TRUE, keep = kept)
+  renv_pak_restore_finish(backups, rollback = rollback)
 
 }
 
-# the packages installed in 'library', each with a checksum of its
-# DESCRIPTION, to tell which ones pak installed
+# what is installed in 'library', to tell whether pak changed it
 renv_pak_library_state <- function(library) {
   paths <- file.path(list.files(library, full.names = TRUE), "DESCRIPTION")
-  paths <- paths[file.exists(paths)]
-  checksums <- md5sum(paths)
-  names(checksums) <- basename(dirname(paths))
-  checksums
+  md5sum(paths[file.exists(paths)])
 }
 
 # the packages pak installed from an archive renv found for it, in the cellar
