@@ -2022,8 +2022,8 @@ test_that("a transactional restore() keeps the packages from the cache that pack
   renv_file_copy(file.path(installed, "kevin"), target)
   descpath <- file.path(target, "DESCRIPTION")
   contents <- readLines(descpath)
-  writeLines(sub("^Version: .*", "Version: 0.0.1", contents), descpath)
-  expect_equal(renv_package_version("kevin"), "0.0.1")
+  writeLines(sub("^Version: .*", "Version: 0.1", contents), descpath)
+  expect_equal(renv_package_version("kevin"), "0.1")
 
   # pak installs each package as soon as it is ready: 'kevin' is upgraded
   # before another package fails to build
