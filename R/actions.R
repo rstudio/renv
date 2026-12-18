@@ -111,11 +111,13 @@ renv_actions_restore_clean <- function(actions, clean, project) {
     return(filtered)
   }
 
-  # otherwise, only process removals in the project library
+  # otherwise, only process removals in the project library; as in
+  # renv_restore_removable(), renv itself is never removed
   projlib <- renv_paths_library(project = project)
   locations <- renv_package_find(actions$Package)
 
-  keep <- actions$Action != "remove" | dirname(locations) == projlib
+  removable <- dirname(locations) == projlib & actions$Package != "renv"
+  keep <- actions$Action != "remove" | removable
   actions[keep, ]
 
 }

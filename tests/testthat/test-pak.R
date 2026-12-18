@@ -2607,6 +2607,42 @@ test_that("restore(clean = TRUE) with pak keeps a pak the lockfile doesn't recor
 
 })
 
+test_that("restore(clean = TRUE) with pak leaves a library that isn't the project's alone unless it is given (#2698)", {
+
+  skip_on_cran()
+  skip_if_not_installed("pak")
+  renv_namespace_load("pak")
+
+  # the project is not loaded, so packages are restored into the first of
+  # the session's library paths
+  renv_tests_scope("bread")
+  library <- renv_libpaths_active()
+
+  install("bread")
+  snapshot()
+  install("oatmeal")
+
+  renv_scope_options(renv.config.pak.enabled = TRUE)
+  local_mocked_bindings(renv_pak_init = function(...) invisible(NULL))
+  local_mocked_bindings(
+    .package = "pak",
+    pkg_install = function(pkg, ...) stop("pak called for ", paste(pkg, collapse = ", "))
+  )
+
+  output <- local({
+    renv_scope_options(renv.verbose = TRUE)
+    capture.output(restore(clean = TRUE, prompt = FALSE))
+  })
+  expect_match(output, "not the project library", fixed = TRUE, all = FALSE)
+  expect_false(any(grepl("already synchronized", output, fixed = TRUE)))
+  expect_true(renv_package_installed("oatmeal", lib.loc = library))
+
+  quietly(restore(library = library, clean = TRUE, prompt = FALSE))
+  expect_false(renv_package_installed("oatmeal", lib.loc = library))
+  expect_true(renv_package_installed("bread", lib.loc = library))
+
+})
+
 test_that("looking for a pak record doesn't report a lockfile that cannot be read (#2625)", {
 
   project <- renv_tests_scope("bread")

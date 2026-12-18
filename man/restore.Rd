@@ -102,6 +102,12 @@ the packages installed in the project library. Where there are differences
 it resolves them by installing the lockfile-recorded package into the
 project library. If \code{clean = TRUE}, \code{restore()} will additionally delete any
 packages in the project library that don't appear in the lockfile.
+
+With the \code{library} argument, packages are installed into that library
+instead and, if \code{clean = TRUE}, deleted from it. Without it, in a project
+that has not been loaded, packages are installed into the current library
+paths, and \code{clean = TRUE} deletes nothing: the other packages installed
+there were not installed for this project. renv itself is never deleted.
 }
 \section{Transactional Restore}{
 

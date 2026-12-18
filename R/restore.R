@@ -13,6 +13,12 @@ the$restore_state <- NULL
 #' project library. If `clean = TRUE`, `restore()` will additionally delete any
 #' packages in the project library that don't appear in the lockfile.
 #'
+#' With the `library` argument, packages are installed into that library
+#' instead and, if `clean = TRUE`, deleted from it. Without it, in a project
+#' that has not been loaded, packages are installed into the current library
+#' paths, and `clean = TRUE` deletes nothing: the other packages installed
+#' there were not installed for this project. renv itself is never deleted.
+#'
 #' @section Transactional Restore:
 #'
 #' By default, `renv::restore()` will perform a 'transactional' restore, wherein the
@@ -105,7 +111,9 @@ restore <- function(project = NULL,
   renv_project_lock(project = project)
   renv_scope_verbose_if(prompt)
 
-  # resolve library, lockfile arguments
+  # resolve library, lockfile arguments. 'clean' removes packages from a
+  # library named here, and otherwise only from the project library
+  named <- !is.null(library)
   libpaths <- renv_libpaths_resolve(library)
   lockfile <- lockfile %||% renv_lockfile_load(project = project, strict = TRUE)
 
@@ -173,7 +181,16 @@ restore <- function(project = NULL,
     # pak doesn't handle package removals. run cleanup after validating
     # cached packages, with the original package selection
     cleanup <- if (clean) function() {
-      renv_pak_restore_clean(lockfile, libpaths, library, project, packages, exclude, prompt)
+      renv_pak_restore_clean(
+        lockfile = lockfile,
+        libpaths = libpaths,
+        library  = library,
+        named    = named,
+        project  = project,
+        packages = packages,
+        exclude  = exclude,
+        prompt   = prompt
+      )
     }
 
     records <- renv_pak_restore(
@@ -263,10 +280,21 @@ restore <- function(project = NULL,
   }
   diff <- diff[intersect(names(diff), packages)]
 
+  # leave packages in a library that is not this project's to clean
+  cleanable <- renv_restore_clean_filter(diff, library, named, project)
+  skipped <- length(cleanable) < length(diff)
+  diff <- cleanable
+
   if (!length(diff)) {
-    name <- if (!missing(library)) "library" else "project"
-    writef("- The %s is already synchronized with the lockfile.", name)
+
+    # the library still has the packages whose removal was just skipped
+    if (!skipped) {
+      name <- if (!missing(library)) "library" else "project"
+      writef("- The %s is already synchronized with the lockfile.", name)
+    }
+
     return(renv_restore_successful(diff, prompt, project))
+
   }
 
   # transform binary repository URLs into source repository URLs
@@ -691,14 +719,57 @@ renv_restore_removable <- function(packages, libpaths, library) {
   })
   packages <- packages[installed]
 
-  # in a project that isn't loaded, the library being restored into can be
-  # R's system library. lockfiles rarely record the recommended packages
-  # installed there, so removing them would leave R without them (#2636)
+  # a project needs renv whether or not its lockfile records it, and this
+  # copy can be the one running the restore (#2698)
+  packages <- setdiff(packages, "renv")
+
+  # the library named for the restore can be R's system library. lockfiles
+  # rarely record the recommended packages installed there, so removing
+  # them would leave R without them (#2636)
   if (!renv_file_same(library, renv_libpaths_system()))
     return(packages)
 
   db <- installed_packages(lib.loc = library, priority = "NA")
   intersect(packages, db$Package)
+
+}
+
+# 'actions' without its removals, unless 'library', the library being
+# restored into, is one that restore(clean = TRUE) cleans: the project
+# library, or a library the caller named. in a project that isn't loaded,
+# packages are restored into the first of the session's library paths. that
+# is a user or site library, or the library of another project, and the
+# packages there that the lockfile doesn't record were not installed for
+# this project
+# https://github.com/rstudio/renv/issues/2698
+renv_restore_clean_filter <- function(actions, library, named, project) {
+
+  removes <- actions == "remove"
+  if (named || !any(removes))
+    return(actions)
+
+  if (renv_file_same(library, renv_paths_library(project = project)))
+    return(actions)
+
+  fmt <- "- Not removing %s from %s, as it is not the project library."
+  writef(fmt, nplural("package", sum(removes)), renv_path_pretty(library))
+  fmt <- "- To remove packages, load the project first with `%s`, or name the library to clean with the `library` argument."
+  writef(fmt, renv_restore_clean_advice(project))
+
+  actions[!removes]
+
+}
+
+# the call that loads 'project', as advised when its removals are skipped.
+# load() without a project looks for one from the working directory, so the
+# project is named when that would find another project, or none
+renv_restore_clean_advice <- function(project) {
+
+  found <- catch(renv_project_find())
+  if (!inherits(found, "error") && renv_file_same(found, project))
+    return("renv::load()")
+
+  sprintf("renv::load(%s)", renv_path_pretty(project))
 
 }
 

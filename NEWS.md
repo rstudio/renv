@@ -322,15 +322,22 @@
   example, with the `pkgType` option set to `"binary"`, or on Windows without
   Rtools. (#2608)
 
+* `renv::restore(clean = TRUE)` no longer removes renv itself when the
+  lockfile doesn't record it. (#2698)
+
 * Fixed an issue where `renv::restore(clean = TRUE)`, when restoring into a
   library other than the project library (with the `library` argument, or in
   a project that is not loaded), left the packages it reported removing in
   that library, and removed packages of the same name from the project
-  library instead. `renv::restore()` also now restores into the project
-  library when you choose, at its prompt, to activate a project that is not
-  loaded; it used to keep using the library paths of the session. When the
-  library restored into is R's system library, the recommended packages
-  installed there are not removed. (#2636)
+  library instead. With the `library` argument, packages are now removed
+  from that library. In a project that is not loaded, no packages are
+  removed, and `renv::restore()` says so: packages are only removed from
+  the project library, or from the library given with `library`.
+  `renv::restore()` also now restores into the project library when you
+  choose, at its prompt, to activate a project that is not loaded; it used
+  to keep using the library paths of the session. When the library restored
+  into is R's system library, the recommended packages installed there are
+  not removed. (#2636, #2698)
 
 * Fixed an issue where `renv::load()`, `renv::status()` and `renv::snapshot()`
   failed with "invalid version specification" when the R version recorded in
