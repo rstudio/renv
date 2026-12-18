@@ -677,6 +677,10 @@ configuration option).
   at its default, as setting the R option to `NULL` does. Previously, renv
   used an empty value and warned that it was invalid. (#2628)
 
+* `renv::snapshot()` now shows the new R version when the lockfile records
+  its R version as an empty array. Previously, it reported that the R version
+  would be updated without saying to what. (#2730)
+
 # renv 1.3.1
 
 * `renv::hydrate()` no longer reports packages that are already installed in

@@ -757,8 +757,13 @@ test_that("snapshot always reports on R version changes", {
 
   R4.1 <- list(R = list(Version = 4.1))
   R4.2 <- list(R = list(Version = 4.2))
+
+  # a lockfile can record its R version as an empty array (#2730)
+  Rempty <- list(R = list(Version = list()))
+
   expect_snapshot({
     renv_snapshot_report_actions(list(), R4.1, R4.2)
+    renv_snapshot_report_actions(list(), Rempty, R4.2)
   })
 })
 
