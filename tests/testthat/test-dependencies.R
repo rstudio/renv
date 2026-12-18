@@ -1963,6 +1963,7 @@ test_that("the user profile isn't followed, nor are the files it reads", {
   writeLines("library(C)", con = "script.R")
 
   # the profile's packages are dependencies only as config$user.profile() says
+  renv_scope_options(renv.config.user.profile = FALSE)
   deps <- dependencies(follow = TRUE, dev = TRUE)
   expect_setequal(deps$Package, "C")
 
