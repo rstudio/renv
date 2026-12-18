@@ -645,6 +645,13 @@ configuration option).
 * `renv::sysreqs()` now reports `yum install` as the install command for
   CentOS, rather than the placeholder `<install>`. (#2632)
 
+* `renv::sysreqs()`, and the check for missing system packages that
+  `renv::install()` and `renv::restore()` run on Linux, now work on Rocky
+  Linux, AlmaLinux, openSUSE and SUSE Linux Enterprise. Previously, these
+  systems' `/etc/os-release` IDs didn't match the names used by the system
+  requirements database, so no system packages were reported for them.
+  (#2714)
+
 * Fixed issues where R failed to start with "evaluation nested too deeply"
   when the renv autoloader was disabled: for a project in the user's home
   directory, and when `R_PROFILE_USER` named a profile that itself sources

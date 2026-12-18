@@ -72,7 +72,9 @@ used to install all of the requisite package dependencies?}
 \item{distro}{The name of the Linux distribution for which system requirements
 should be checked -- typical values are "ubuntu", "debian", and "redhat".
 These should match the distribution names used by the R system requirements
-database. A version suffix can be included; for example, "ubuntu:24.04".}
+database, though the \code{ID} used in a system's \verb{/etc/os-release} file (for
+example, "rocky" or "sles") is accepted as well. A version suffix can be
+included; for example, "ubuntu:24.04".}
 
 \item{collapse}{Boolean; when reporting which packages need to be installed,
 should the report be collapsed into a single installation command? When
