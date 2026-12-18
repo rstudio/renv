@@ -2564,8 +2564,16 @@ renv_dependencies_database <- function() {
 
   db$testthat$JunitReporter <- "xml2"
 
-  # the user's entries replace renv's, and an entry set to NULL removes one
-  db <- overlay(db, option)
+  # the user's entries replace renv's, and an entry set to NULL removes one;
+  # a package's entries can be a named vector, as in c(tbl = "other")
+  rules <- lapply(option, function(entries) {
+    if (is.character(entries))
+      as.list(entries)
+    else
+      entries
+  })
+
+  db <- overlay(db, rules)
 
   the$dependencies_database <- list(option = option, db = db)
   db

@@ -1169,6 +1169,14 @@ test_that("renv.dependencies.database entries replace or remove renv's rules", {
   deps <- dependencies(other, quiet = TRUE)
   expect_setequal(deps$Package, c("dplyr", "dbplyr"))
 
+  # also when the package's entries are given as a named vector
+  renv_scope_options(renv.dependencies.database = list(
+    dplyr = c(tbl = "other")
+  ))
+
+  deps <- dependencies(other, quiet = TRUE)
+  expect_setequal(deps$Package, c("dplyr", "dbplyr"))
+
 })
 
 test_that("dependencies() does not infer dbplyr from dplyr alone", {
