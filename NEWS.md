@@ -88,9 +88,9 @@
 * When `renv::install()` or `renv::update()` keeps an installed dependency,
   it now follows the requirements of that version. This avoids installing
   or updating packages needed only by a newer version. Both functions now
-  also stop when an installed package does not satisfy a version requirement
-  and no repository has a version that does. Previously, they reported the
-  unmet requirement and went on to install the other packages. (#2658)
+  also stop when an installed dependency they keep does not satisfy a version
+  requirement. Previously, they reported the unmet requirement and went on
+  to install the other packages. (#2658)
 
 * On Linux, a binary package load failure now suggests installing the system
   library that provides the missing shared object. (#1834)
