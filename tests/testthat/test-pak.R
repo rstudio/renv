@@ -2006,17 +2006,24 @@ test_that("a transactional restore() keeps packages from the cache once pak has 
   renv_file_copy(file.path(library, "kevin"), file.path(installed, "kevin"))
 
   # the lockfile's 'phone' is in the cache, and its 'kevin' and 'bread' are
-  # not; the library has only 'phone' 0.1.0
+  # not; the library has 'phone' 0.1.0 and an older 'kevin'
   renv_tests_pak_install_old_phone(library)
   unlink(renv_cache_list(packages = c("kevin", "bread")), recursive = TRUE)
 
-  # pak installs each package as soon as it is ready: 'kevin' is installed
+  target <- file.path(library, "kevin")
+  renv_file_copy(file.path(installed, "kevin"), target)
+  descpath <- file.path(target, "DESCRIPTION")
+  contents <- readLines(descpath)
+  writeLines(sub("^Version: .*", "Version: 0.0.1", contents), descpath)
+  expect_equal(renv_package_version("kevin"), "0.0.1")
+
+  # pak installs each package as soon as it is ready: 'kevin' is upgraded
   # before 'bread' fails to build
   renv_scope_options(renv.config.pak.enabled = TRUE)
   local_mocked_bindings(
     .package = "pak",
     pkg_install = function(...) {
-      renv_file_copy(file.path(installed, "kevin"), file.path(library, "kevin"))
+      renv_file_copy(file.path(installed, "kevin"), target, overwrite = TRUE)
       stop("simulated build failure", call. = FALSE)
     }
   )
