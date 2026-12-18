@@ -85,6 +85,13 @@ test_that("distributions are matched by their os-release ID", {
         Source = "Repository",
         Repository = "CRAN",
         SystemRequirements = "libxml2"
+      ),
+      evening = list(
+        Package = "evening",
+        Version = "1.0.0",
+        Source = "Repository",
+        Repository = "CRAN",
+        SystemRequirements = "Abseil"
       )
     )
   )
@@ -115,6 +122,40 @@ test_that("distributions are matched by their os-release ID", {
   })
 
   expect_equal(actual, expected)
+
+  # AlmaLinux uses the rules for Rocky Linux, which enable EPEL from the
+  # distribution's own repositories, rather than those for RHEL
+  output <- capture.output(
+    sysreqs(
+      "evening",
+      source    = "lockfile",
+      recursive = FALSE,
+      distro    = "almalinux:9.5",
+      project   = project
+    )
+  )
+
+  expect_equal(output, c(
+    "sudo dnf install -y epel-release",
+    "sudo dnf install -y abseil-cpp-devel"
+  ))
+
+  # the ID of the running system, without a version, uses the system's version
+  renv_scope_binding(the, "os", "linux")
+  renv_scope_binding(the, "distro", "rockylinux")
+  renv_scope_binding(the, "platform", list(ID = "rocky", VERSION_ID = "9.5"))
+
+  output <- capture.output(
+    sysreqs(
+      "morning",
+      source    = "lockfile",
+      recursive = FALSE,
+      distro    = "rocky",
+      project   = project
+    )
+  )
+
+  expect_equal(output, "sudo dnf install -y libxml2-devel")
 
 })
 
