@@ -434,15 +434,26 @@ renv_graph_description_repository <- function(record, cache = FALSE) {
   repos <- renv_restore_strict_repository(record)
   prefer <- if (is.null(repos)) record[["Repository"]]
 
-  entry <- catch(
-    renv_available_packages_entry(
-      package = package,
-      type    = type,
-      filter  = version,
-      repos   = repos,
-      prefer  = prefer
+  # a repository may list a package only as a binary. when binaries may be
+  # installed, look for one before asking the cellar
+  # https://github.com/rstudio/renv/issues/2716
+  lookups <- type
+  if (is.null(the$install_pkg_type))
+    lookups <- union(type, renv_graph_url_repository_types())
+
+  for (lookup in lookups) {
+    entry <- catch(
+      renv_available_packages_entry(
+        package = package,
+        type    = lookup,
+        filter  = version,
+        repos   = repos,
+        prefer  = prefer
+      )
     )
-  )
+    if (!inherits(entry, "error"))
+      break
+  }
 
   if (!inherits(entry, "error")) {
 
@@ -548,7 +559,9 @@ renv_graph_description_repository <- function(record, cache = FALSE) {
 #   https://github.com/rstudio/renv/issues/2608
 #
 # 'prefer' is the repository named in the request, if any ("REPO::package").
-# the version it has is kept while it can be downloaded as the type selected
+# the version it has is kept when it is the one selected from that
+# repository's packages alone
+# https://github.com/rstudio/renv/issues/2718
 renv_graph_description_repository_latest <- function(entry, repos, prefer) {
 
   package <- entry$Package
@@ -571,16 +584,15 @@ renv_graph_description_repository_latest <- function(entry, repos, prefer) {
 
   if (!is.null(prefer)) {
 
-    described <- catch(
-      renv_available_packages_entry(
+    named <- catch(
+      renv_available_packages_latest_repos(
         package = package,
-        type    = type,
-        repos   = repos,
-        filter  = entry$Version
+        type    = the$install_pkg_type,
+        repos   = renv_graph_provenance(entry$Repository, entry$Name)
       )
     )
 
-    if (!inherits(described, "error"))
+    if (!inherits(named, "error") && identical(named$Version, entry$Version))
       return(entry)
 
   }
@@ -594,8 +606,6 @@ renv_graph_description_repository_latest <- function(entry, repos, prefer) {
     )
   )
 
-  # the package selected can be one that only the cellar has, which no
-  # repository lists. 'entry' is kept then, and is what gets installed
   if (inherits(selected, "error"))
     return(entry)
 
@@ -1693,6 +1703,10 @@ renv_graph_urls <- function(descriptions) {
     package <- desc$Package
     source <- renv_record_source(desc, normalize = TRUE)
 
+    # renv_graph_install() reports why it couldn't be described
+    if (renv_graph_undescribed(desc))
+      next
+
     # resolve download URL; on error the package falls through
     # to sequential retrieval which handles its own error reporting
     result[[package]] <- tryCatch(
@@ -1713,6 +1727,16 @@ renv_graph_urls <- function(descriptions) {
 
   result
 
+}
+
+# whether this is a repository package requested without a version that
+# could not be described. a version found for it now may not be one that a
+# repository lists with its dependencies, so it isn't downloaded
+# https://github.com/rstudio/renv/issues/2716
+renv_graph_undescribed <- function(desc) {
+  is.null(desc$Version) &&
+    isTRUE(attr(desc, "resolution_failed", exact = TRUE)) &&
+    renv_record_source(desc, normalize = TRUE) %in% c("repository", "bioconductor")
 }
 
 renv_graph_url_bioconductor <- function(desc) {
@@ -1801,6 +1825,16 @@ renv_graph_url_repository <- function(desc) {
   # if the latest version matches, use it directly
   if (is.null(version) || identical(record$Version, version))
     return(renv_graph_url_repository_record(desc, record))
+
+  # an older version is downloaded from the repository it was described
+  # from, when that repository still lists it
+  # https://github.com/rstudio/renv/issues/2705
+  if (!is.null(provenance)) {
+    types <- renv_graph_url_repository_types()
+    described <- renv_graph_url_repository_provenance(desc, provenance, types)
+    if (!is.null(described))
+      return(renv_graph_url_repository_record(desc, described))
+  }
 
   # the latest version doesn't match; try a version-filtered lookup.
   #
@@ -1939,6 +1973,15 @@ renv_graph_url_repository_described <- function(desc, record, provenance) {
     return(record)
 
   types <- unique(c(type, desc$Type %||% "source"))
+  renv_graph_url_repository_provenance(desc, provenance, types)
+
+}
+
+# the package of the version described in the repository it was described
+# from, of the first of 'types' that may be installed and that declares the
+# dependencies described; NULL when that repository doesn't list one
+renv_graph_url_repository_provenance <- function(desc, provenance, types) {
+
   for (type in intersect(types, renv_graph_url_repository_types())) {
 
     entry <- catch(renv_available_packages_entry(
@@ -2445,6 +2488,11 @@ renv_graph_install <- function(descriptions) {
     # https://github.com/rstudio/renv/issues/2340
     downloaderrors <- list()
     for (pkg in fallbacks) {
+
+      if (renv_graph_undescribed(descriptions[[pkg]])) {
+        downloaderrors[[pkg]] <- attr(descriptions[[pkg]], "resolution_error", exact = TRUE)
+        next
+      }
 
       # sequential retrieval publishes the archive itself
       destinations[[pkg]] <- NULL

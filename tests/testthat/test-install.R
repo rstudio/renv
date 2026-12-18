@@ -2036,6 +2036,82 @@ test_that("a binary older than the repository's source is installed as its own v
 
 })
 
+# https://github.com/rstudio/renv/issues/2716
+test_that("install() installs a package that a repository lists only as a binary", {
+
+  skip_on_cran()
+  skip_if(identical(.Platform$pkgType, "source"))
+
+  renv_tests_scope()
+  renv_scope_envvars(RENV_PATHS_CACHE = renv_scope_tempfile("renv-cache-"))
+  init(bare = TRUE)
+  project <- getwd()
+
+  # 'basil' keeps the repository's source index from being empty, as
+  # write_PACKAGES() leaves an index alone when it finds no packages
+  descriptions <- list(
+    heredoc("
+      Package: basil
+      Version: 1.0.0
+    ")
+  )
+
+  repopath <- renv_tests_scope_repos_custom(descriptions)
+
+  # the repository has crepe 2.0.0 only as a binary
+  bincontrib <- paste0(repopath, contrib.url("", type = "binary"))
+  ensure_directory(bincontrib)
+
+  local({
+    renv_scope_wd(bincontrib)
+    ensure_directory("crepe")
+    description <- heredoc("
+      Package: crepe
+      Version: 2.0.0
+    ")
+    writeLines(description, con = "crepe/DESCRIPTION")
+
+    library <- renv_scope_tempfile("renv-library-")
+    ensure_directory(library)
+    args <- c("CMD", "INSTALL", "--build", "-l", renv_shell_path(library), "crepe")
+    renv_system_exec(R(), args)
+    unlink("crepe", recursive = TRUE)
+  })
+
+  type <- if (renv_platform_windows()) "win.binary" else "mac.binary"
+  tools::write_PACKAGES(bincontrib, type = type)
+
+  # the cellar has an older source archive of it, which is no reason to
+  # install that one: a repository has the package
+  cellar <- renv_paths_renv("cellar", project = project)
+  ensure_directory(file.path(cellar, "crepe"))
+  local({
+    renv_scope_wd(cellar)
+    description <- heredoc("
+      Package: crepe
+      Version: 1.0.0
+    ")
+    writeLines(description, con = "crepe/DESCRIPTION")
+    tar("crepe_1.0.0.tar.gz", "crepe", compression = "gzip")
+    unlink("crepe", recursive = TRUE)
+  })
+
+  renv_scope_options(pkgType = "both")
+  install("crepe", project = project)
+  expect_equal(renv_package_version("crepe"), "2.0.0")
+
+  # a package that can't be described isn't downloaded, as its dependencies
+  # are unknown, even when a version of it can be found; the reason it
+  # couldn't be described is reported
+  remove("crepe", project = project)
+  local_mocked_bindings(
+    renv_graph_description_repository = function(...) stop("crepe can't be described")
+  )
+  expect_error(install("crepe", project = project), "crepe can't be described")
+  expect_false(renv_package_installed("crepe"))
+
+})
+
 # https://github.com/rstudio/renv/issues/2614
 test_that("install() takes the newest version of a package in any repository", {
 
@@ -2085,6 +2161,66 @@ test_that("install() takes the newest version of a package in any repository", {
 
   # the version found is the one update() looks for
   expect_true(update(check = TRUE))
+
+})
+
+# https://github.com/rstudio/renv/issues/2718
+test_that("install() keeps the version of the repository named in the request when it has the package only as source", {
+
+  skip_on_cran()
+  skip_if(identical(.Platform$pkgType, "source"))
+
+  renv_tests_scope()
+  renv_scope_envvars(RENV_PATHS_CACHE = renv_scope_tempfile("renv-cache-"))
+  init(bare = TRUE)
+  project <- getwd()
+
+  older <- list(
+    heredoc("
+      Package: pesto
+      Version: 1.0.0
+    ")
+  )
+
+  newer <- list(
+    heredoc("
+      Package: pesto
+      Version: 2.0.0
+    ")
+  )
+
+  renv_tests_scope_repos_custom(older)
+  first <- getOption("repos")[["CRAN"]]
+  secondpath <- renv_tests_scope_repos_custom(newer)
+  second <- getOption("repos")[["CRAN"]]
+  renv_scope_options(repos = c(FIRST = first, SECOND = second))
+
+  # the second repository has pesto 2.0.0 as a binary as well
+  bincontrib <- paste0(secondpath, contrib.url("", type = "binary"))
+  ensure_directory(bincontrib)
+
+  local({
+    renv_scope_wd(bincontrib)
+    ensure_directory("pesto")
+    writeLines(newer[[1L]], con = "pesto/DESCRIPTION")
+
+    library <- renv_scope_tempfile("renv-library-")
+    ensure_directory(library)
+    args <- c("CMD", "INSTALL", "--build", "-l", renv_shell_path(library), "pesto")
+    renv_system_exec(R(), args)
+    unlink("pesto", recursive = TRUE)
+  })
+
+  type <- if (renv_platform_windows()) "win.binary" else "mac.binary"
+  tools::write_PACKAGES(bincontrib, type = type)
+
+  renv_scope_options(pkgType = "both")
+  install("FIRST::pesto", project = project)
+  expect_equal(renv_package_version("pesto"), "1.0.0")
+
+  # and it is downloaded from that repository
+  desc <- renv_description_read(renv_package_find("pesto"))
+  expect_equal(desc$RemoteReposName, "FIRST")
 
 })
 
