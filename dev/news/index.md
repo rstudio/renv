@@ -531,8 +531,13 @@
   the repository it was resolved from, unless the repository listed
   first has a package of that version with the same dependencies (as a
   P3M binary of a CRAN package does). If that download fails, the
-  package is retrieved again only from those repositories, their
-  archives included, and its installation fails if it isn’t found there.
+  package is retrieved again only from those repositories, each in turn
+  and their archives included, and its installation fails if none of
+  them has it. Dependencies are compared only when the version resolved
+  is the newest one the repositories have: an older version, as
+  requested by a lockfile or with
+  `renv::install("<package>@<version>")`, can still be downloaded from
+  another repository’s package of that version.
   ([\#2684](https://github.com/rstudio/renv/issues/2684))
 
 ### pak integration
