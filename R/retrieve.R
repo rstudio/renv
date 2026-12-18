@@ -1512,7 +1512,8 @@ renv_retrieve_repos_impl <- function(record,
                                      type = NULL,
                                      name = NULL,
                                      repo = NULL,
-                                     defer = FALSE)
+                                     defer = FALSE,
+                                     strict = renv_restore_strict_repository(record))
 {
   package <- record$Package
   version <- record$Version
@@ -1521,11 +1522,19 @@ renv_retrieve_repos_impl <- function(record,
   name <- name %||% renv_retrieve_repos_archive_name(record, type)
   repo <- repo %||% attr(record, "url", exact = TRUE)
 
+  # a record can be restricted to more than one repository: the one its
+  # download was planned from, then the one it was described from. each is
+  # asked in turn, as the first one that lists the version can be the one
+  # whose download has just failed
+  # https://github.com/rstudio/renv/issues/2694
+  if (is.null(repo) && length(strict) > 1L)
+    return(renv_retrieve_repos_impl_strict(record, type, name, defer, strict))
+
   # if we weren't provided a repository for this package, try to find it
   if (is.null(repo)) {
 
     # a strict record is only looked for in the repository it names
-    repos <- renv_restore_strict_repository(record)
+    repos <- strict
 
     entry <- catch(
       renv_available_packages_entry(
@@ -1562,6 +1571,42 @@ renv_retrieve_repos_impl <- function(record,
   path <- renv_retrieve_path(record, type, name = name)
 
   renv_retrieve_package(record, url, path, defer = defer)
+
+}
+
+# retrieve 'record' from the first of the 'strict' repositories that can
+# supply it. the outcome of the last repository tried is the one reported
+renv_retrieve_repos_impl_strict <- function(record, type, name, defer, strict) {
+
+  status <- FALSE
+
+  for (i in seq_along(strict)) {
+
+    status <- catch(
+      renv_retrieve_repos_impl(record, type, name, defer = defer, strict = strict[i])
+    )
+
+    if (identical(status, TRUE))
+      return(TRUE)
+
+    # report errors via condition handler, unless they were already
+    # signaled during retrieval, so that each repository's failure is known
+    signal <-
+      inherits(status, "error") &&
+      !identical(attr(status, "signaled", exact = TRUE), TRUE)
+
+    if (signal) {
+      attr(status, "record") <- record
+      attr(status, "signaled") <- TRUE
+      renv_condition_signal("renv.retrieve.error", status)
+    }
+
+  }
+
+  if (inherits(status, "error"))
+    stop(status)
+
+  status
 
 }
 
