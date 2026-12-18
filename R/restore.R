@@ -699,6 +699,10 @@ renv_restore_removable <- function(packages, libpaths, library) {
   })
   packages <- packages[installed]
 
+  # a project needs renv whether or not its lockfile records it, and this
+  # copy can be the one running the restore (#2698)
+  packages <- setdiff(packages, "renv")
+
   # in a project that isn't loaded, the library being restored into can be
   # R's system library. lockfiles rarely record the recommended packages
   # installed there, so removing them would leave R without them (#2636)

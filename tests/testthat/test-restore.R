@@ -104,6 +104,28 @@ test_that("restore(clean = TRUE) leaves a library that isn't the project's alone
 
 })
 
+test_that("restore(clean = TRUE) doesn't remove renv (#2698)", {
+
+  renv_tests_scope("oatmeal")
+  install("oatmeal")
+
+  # a copy of renv in the library being restored into
+  library <- renv_libpaths_active()
+  ensure_directory(file.path(library, "renv"))
+  contents <- heredoc('
+    Package: renv
+    Version: 99.99.99
+    Repository: CRAN
+  ')
+  writeLines(contents, con = file.path(library, "renv/DESCRIPTION"))
+
+  # snapshots taken while renv's tests run leave renv out, so restore()
+  # would not find it; ask for the packages it may remove instead
+  removable <- renv_restore_removable(c("oatmeal", "renv"), library, library)
+  expect_equal(removable, "oatmeal")
+
+})
+
 test_that("restore(clean = TRUE) uses the project library once the user activates the project", {
 
   renv_tests_scope("egg")

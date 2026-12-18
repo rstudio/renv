@@ -308,6 +308,9 @@
   example, with the `pkgType` option set to `"binary"`, or on Windows without
   Rtools. (#2608)
 
+* `renv::restore(clean = TRUE)` no longer removes renv itself when the
+  lockfile doesn't record it. (#2698)
+
 * Fixed an issue where `renv::restore(clean = TRUE)`, when restoring into a
   library other than the project library (with the `library` argument, or in
   a project that is not loaded), left the packages it reported removing in
