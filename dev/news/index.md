@@ -86,10 +86,11 @@
 
 - The new
   [`renv::cache_list()`](https://rstudio.github.io/renv/dev/reference/cache_list.md)
-  function lists the packages in the renv cache, with their versions. By
-  default, it lists the packages cached for the running version of R and
-  platform; use `all = TRUE` to include those cached for other versions
-  of R and other platforms.
+  function lists the packages in the renv cache, with their versions and
+  the version of R and platform each was cached for. By default, it
+  lists the packages cached for the running version of R and platform;
+  use `all = TRUE` to include those cached for other versions of R and
+  other platforms.
   ([\#2163](https://github.com/rstudio/renv/issues/2163))
 
 - On Linux, renv now installs binary packages from
@@ -690,13 +691,21 @@ configuration option).
 ### Dependency discovery
 
 - [`renv::dependencies()`](https://rstudio.github.io/renv/dev/reference/dependencies.md)
-  now infers dbplyr from a call to dplyr’s `tbl()` or `copy_to()`,
-  rather than from a project using dplyr together with a DBI backend. A
-  project that only uses dplyr on data frames returned by SQL queries is
-  no longer reported as using dbplyr. The `renv.dependencies.implied` R
-  option has no rules by default; a package inferred from a rule that is
+  now infers dbplyr from a call to dplyr’s `tbl()` or `copy_to()`, or to
+  a function that calls `tbl()` for you (`duckdb::tbl_file()`,
+  `duckdb::tbl_function()`, `duckdb::tbl_query()` and
+  `arrow::to_duckdb()`), rather than from a project using dplyr together
+  with a DBI backend. A project that only uses dplyr on data frames
+  returned by SQL queries is no longer reported as using dbplyr. The
+  `renv.dependencies.implied` R option has no rules by default, so
+  setting it to an empty list no longer turns this inference off;
+  instead, remove the rules with the `renv.dependencies.database` R
+  option, whose entries now replace renv’s own (see
+  [`?renv::dependencies`](https://rstudio.github.io/renv/dev/reference/dependencies.md)).
+  A package inferred from a `renv.dependencies.implied` rule that is
   only met by development dependencies is now itself a development
-  dependency. ([\#2677](https://github.com/rstudio/renv/issues/2677))
+  dependency. ([\#2677](https://github.com/rstudio/renv/issues/2677),
+  [\#2704](https://github.com/rstudio/renv/issues/2704))
 
 - [`renv::dependencies()`](https://rstudio.github.io/renv/dev/reference/dependencies.md)
   is now substantially faster: about four times faster on a project
@@ -785,6 +794,13 @@ configuration option).
   unavailable. Previously, the time taken grew with the square of the
   number of arguments in the call.
   ([\#2626](https://github.com/rstudio/renv/issues/2626))
+
+- [`renv::dependencies()`](https://rstudio.github.io/renv/dev/reference/dependencies.md)
+  no longer fails on deeply nested expressions, such as a formula with
+  thousands of terms, on Windows, and wherever renv’s compiled
+  extensions are unavailable. Previously, the file was reported as a
+  problem, and the packages used only in that file were left out.
+  ([\#2702](https://github.com/rstudio/renv/issues/2702))
 
 - Setting `renv.config.dependencies.limit` (or
   `RENV_CONFIG_DEPENDENCIES_LIMIT`) to `Inf` now works as documented.

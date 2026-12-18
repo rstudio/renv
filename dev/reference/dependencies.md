@@ -123,10 +123,22 @@ suggested, not required, by `tidyr`.
 For a small number of common cases, renv infers these indirect
 dependencies from the functions you call. For example, `dplyr` loads
 `dbplyr` when you call `tbl()` or `copy_to()` on a database connection,
-so renv treats a call to either function as a use of `dbplyr`. renv
-can't see a call that is made indirectly, as in
-`lapply(connections, dplyr::tbl)`; in that case, you'll need to declare
-`dbplyr` yourself.
+so renv treats a call to either function as a use of `dbplyr`. The same
+goes for functions that call `dplyr::tbl()` for you:
+`duckdb::tbl_file()`, `duckdb::tbl_function()`, `duckdb::tbl_query()`
+and `arrow::to_duckdb()`. renv can't see a call that is made indirectly,
+as in `lapply(connections, dplyr::tbl)`; in that case, you'll need to
+declare `dbplyr` yourself.
+
+These rules can be changed with the `renv.dependencies.database` R
+option, which maps a package to some of its functions, and each function
+to the packages a call to it implies. Your entries replace renv's, and
+an entry set to `NULL` removes renv's rule. For example, to stop
+inferring `dbplyr` from calls to `dplyr::tbl()` and `dplyr::copy_to()`:
+
+    options(renv.dependencies.database = list(
+      dplyr = list(tbl = NULL, copy_to = NULL)
+    ))
 
 You can also tell renv that a combination of packages implies another,
 with the `renv.dependencies.implied` R option. For example, to infer

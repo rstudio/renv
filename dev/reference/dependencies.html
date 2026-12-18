@@ -192,9 +192,19 @@ not required, by <code>tidyr</code>.</p>
 <p>For a small number of common cases, renv infers these indirect dependencies
 from the functions you call. For example, <code>dplyr</code> loads <code>dbplyr</code> when you
 call <code>tbl()</code> or <code>copy_to()</code> on a database connection, so renv treats a call
-to either function as a use of <code>dbplyr</code>. renv can't see a call that is made
-indirectly, as in <code>lapply(connections, dplyr::tbl)</code>; in that case, you'll
-need to declare <code>dbplyr</code> yourself.</p>
+to either function as a use of <code>dbplyr</code>. The same goes for functions that
+call <code>dplyr::tbl()</code> for you: <code>duckdb::tbl_file()</code>, <code>duckdb::tbl_function()</code>,
+<code>duckdb::tbl_query()</code> and <code>arrow::to_duckdb()</code>. renv can't see a call that
+is made indirectly, as in <code>lapply(connections, dplyr::tbl)</code>; in that case,
+you'll need to declare <code>dbplyr</code> yourself.</p>
+<p>These rules can be changed with the <code>renv.dependencies.database</code> <span style="R">R</span> option,
+which maps a package to some of its functions, and each function to the
+packages a call to it implies. Your entries replace renv's, and an entry
+set to <code>NULL</code> removes renv's rule. For example, to stop inferring <code>dbplyr</code>
+from calls to <code>dplyr::tbl()</code> and <code>dplyr::copy_to()</code>:</p>
+<p></p><div class="sourceCode"><pre><code><span id="cb1-1"><a href="#cb1-1" tabindex="-1"></a><span class="fu">options</span>(<span class="at">renv.dependencies.database =</span> <span class="fu">list</span>(</span>
+<span id="cb1-2"><a href="#cb1-2" tabindex="-1"></a>  <span class="at">dplyr =</span> <span class="fu">list</span>(<span class="at">tbl =</span> <span class="cn">NULL</span>, <span class="at">copy_to =</span> <span class="cn">NULL</span>)</span>
+<span id="cb1-3"><a href="#cb1-3" tabindex="-1"></a>))</span></code></pre><p></p></div>
 <p>You can also tell renv that a combination of packages implies another,
 with the <code>renv.dependencies.implied</code> <span style="R">R</span> option. For example, to infer
 <code>dbplyr</code> whenever a project uses <code>dplyr</code> together with <code>DBI</code> or <code>odbc</code>:</p>

@@ -1,7 +1,8 @@
 # List cached packages
 
 List the package versions stored in the configured renv cache. Multiple
-cache entries for the same package and version are reported once.
+cache entries for the same package, version and platform are reported
+once.
 
 ## Usage
 
@@ -19,14 +20,21 @@ cache_list(all = FALSE)
 
 ## Value
 
-A data frame with character columns `Package` and `Version`.
+A data frame with character columns `Package`, `Version` and `Platform`.
+`Platform` names the directory holding the entry within the cache, such
+as `macos/R-4.6/aarch64-apple-darwin20`.
 
 ## Details
 
-The inventory uses the current renv cache layout. With `all = TRUE`, an
-explicit `RENV_PATHS_PREFIX` limits the search to that prefix. With
-automatic prefixing, the search includes both the automatic prefix and
-unprefixed entries from earlier R installations.
+The cache holds a directory for each version of R and platform, such as
+`R-4.6/aarch64-apple-darwin20`, placed below a prefix directory when
+`RENV_PATHS_PREFIX` is set or automatic prefixing is in use (see
+[`paths()`](https://rstudio.github.io/renv/dev/reference/paths.md)).
+With `all = TRUE`, every such directory is listed, with or without a
+prefix, whatever the prefix settings of the running session. Below a
+prefix of more than two directories, only the running version of R and
+platform are listed. Entries made by versions of renv using an older
+cache layout are not listed.
 
 ## See also
 
