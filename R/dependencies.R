@@ -41,9 +41,23 @@
 #' For a small number of common cases, renv infers these indirect dependencies
 #' from the functions you call. For example, `dplyr` loads `dbplyr` when you
 #' call `tbl()` or `copy_to()` on a database connection, so renv treats a call
-#' to either function as a use of `dbplyr`. renv can't see a call that is made
-#' indirectly, as in `lapply(connections, dplyr::tbl)`; in that case, you'll
-#' need to declare `dbplyr` yourself.
+#' to either function as a use of `dbplyr`. The same goes for functions that
+#' call `dplyr::tbl()` for you: `duckdb::tbl_file()`, `duckdb::tbl_function()`,
+#' `duckdb::tbl_query()` and `arrow::to_duckdb()`. renv can't see a call that
+#' is made indirectly, as in `lapply(connections, dplyr::tbl)`; in that case,
+#' you'll need to declare `dbplyr` yourself.
+#'
+#' These rules can be changed with the `renv.dependencies.database` \R option,
+#' which maps a package to some of its functions, and each function to the
+#' packages a call to it implies. Your entries replace renv's, and an entry
+#' set to `NULL` removes renv's rule. For example, to stop inferring `dbplyr`
+#' from calls to `dplyr::tbl()` and `dplyr::copy_to()`:
+#'
+#' ```
+#' options(renv.dependencies.database = list(
+#'   dplyr = list(tbl = NULL, copy_to = NULL)
+#' ))
+#' ```
 #'
 #' You can also tell renv that a combination of packages implies another,
 #' with the `renv.dependencies.implied` \R option. For example, to infer
@@ -313,6 +327,10 @@ renv_dependencies_impl <- function(
     symbol      = "r_profile_user",
     replacement = Sys.getenv("R_PROFILE_USER", unset = path.expand("~/.Rprofile"))
   )
+
+  # pick up a change to the renv.dependencies.database option before any
+  # cached scan is used
+  renv_dependencies_database()
 
   before <- Sys.time()
   renv_dependencies_scope(root = root)
@@ -2521,17 +2539,37 @@ renv_dependencies_discover_r_database <- function(node, envir) {
 }
 
 renv_dependencies_database <- function() {
-  the$dependencies_database <- the$dependencies_database %||% {
-    db <- getOption("renv.dependencies.database", default = list())
-    db$ggplot2$geom_hex <- "hexbin"
 
-    # dplyr loads dbplyr when these are called on a database connection
-    db$dplyr$tbl <- "dbplyr"
-    db$dplyr$copy_to <- "dbplyr"
+  # the option can be set after a first scan, as when a .Rprofile sets it after
+  # renv/activate.R has checked the project, so files scanned with the old
+  # rules have to be scanned again
+  option <- getOption("renv.dependencies.database", default = list())
+  cache <- the$dependencies_database
+  if (!is.null(cache) && identical(cache$option, option))
+    return(cache$db)
 
-    db$testthat$JunitReporter <- "xml2"
-    db
-  }
+  renv_filebacked_clear("dependencies")
+
+  db <- list()
+  db$ggplot2$geom_hex <- "hexbin"
+
+  # dplyr loads dbplyr when these are called on a database connection;
+  # the duckdb and arrow functions call dplyr::tbl() on one themselves
+  db$dplyr$tbl <- "dbplyr"
+  db$dplyr$copy_to <- "dbplyr"
+  db$duckdb$tbl_file <- "dbplyr"
+  db$duckdb$tbl_function <- "dbplyr"
+  db$duckdb$tbl_query <- "dbplyr"
+  db$arrow$to_duckdb <- "dbplyr"
+
+  db$testthat$JunitReporter <- "xml2"
+
+  # the user's entries replace renv's, and an entry set to NULL removes one
+  db <- overlay(db, option)
+
+  the$dependencies_database <- list(option = option, db = db)
+  db
+
 }
 
 # user-defined rules describing packages that are required only indirectly,
