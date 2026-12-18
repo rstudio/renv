@@ -157,7 +157,10 @@
 #' that renv never scans (`packrat`, `renv`, `revdep` and `vendor`), such as
 #' the `renv/activate.R` script that a project's `.Rprofile` reads: those
 #' files aren't your project's code, and the packages they use aren't
-#' dependencies of your project.
+#' dependencies of your project. Your user profile (`~/.Rprofile`, or the file
+#' named by `R_PROFILE_USER`) isn't followed either, nor are the files it
+#' reads: only `config$user.profile()` decides whether the packages it uses
+#' are dependencies (see `dev`).
 #'
 #'
 #' # Errors
@@ -597,13 +600,22 @@ renv_dependencies_discover_follow <- function(paths) {
   scanned <- map_lgl(paths, function(path) !is.null(renv_dependencies_callback(path)))
   paths <- paths[scanned]
 
+  # config$user.profile() alone decides whether the user profile is scanned,
+  # and the files it reads aren't the project's code: neither is followed.
+  # paths are compared normalized, as a dotfile is often a symlink
+  # https://github.com/rstudio/renv/issues/2708
+  profile <- renv_path_normalize(the$paths$r_profile_user)
+
   repeat {
 
     references <- state$unfollowed$data()
     state$unfollowed$clear()
 
+    readers <- map_chr(references, `[[`, "file")
+    references <- references[renv_path_normalize(readers) != profile]
+
     targets <- unique(uapply(references, renv_dependencies_reference_resolve))
-    targets <- setdiff(targets, paths)
+    targets <- setdiff(targets, c(paths, profile))
     if (empty(targets))
       break
 
