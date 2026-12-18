@@ -645,6 +645,12 @@ configuration option).
   packages that are not recorded in the lockfile.
   ([\#2635](https://github.com/rstudio/renv/issues/2635))
 
+- Fixed an issue where `renv::restore(clean = TRUE)` removed pak from
+  the project library when the lockfile did not record it. The project
+  was then left without pak, or the restore failed with “Cannot load cli
+  from the private library”.
+  ([\#2693](https://github.com/rstudio/renv/issues/2693))
+
 ### Dependency discovery
 
 - [`renv::dependencies()`](https://rstudio.github.io/renv/dev/reference/dependencies.md)
