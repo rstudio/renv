@@ -1286,7 +1286,8 @@ test_that("restore(retry = TRUE) gives up on a package that fails at its latest 
 test_that("restore(retry = TRUE) retrieves a retried package at its latest version", {
   skip_on_cran()
 
-  renv_tests_scope(isolated = TRUE)
+  renv_tests_scope()
+  renv_scope_envvars(RENV_PATHS_CACHE = renv_scope_tempfile("renv-cache-"))
 
   descriptions <- list(
     heredoc("
