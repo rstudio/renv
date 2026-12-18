@@ -1984,6 +1984,77 @@ test_that("a transactional restore() puts back packages replaced from the cache 
 
 })
 
+test_that("a transactional restore() keeps the packages from the cache once pak has changed the library (#2695)", {
+
+  skip_on_cran()
+  skip_on_windows()
+  skip_if_not_installed("pak")
+  pak <- renv_namespace_load("pak")
+
+  tempcache <- renv_scope_tempfile("renv-tempcache-")
+  ensure_directory(tempcache)
+  renv_scope_envvars(RENV_PATHS_CACHE = tempcache)
+
+  # 'kevin' depends on 'phone (>= 1.0.0)'
+  renv_tests_scope(c("kevin", "bread"))
+  init()
+  library <- renv_paths_library()
+
+  # keep a copy of 'kevin' as installed, for the stand-in for pak below
+  installed <- renv_scope_tempfile("renv-installed-")
+  ensure_directory(installed)
+  renv_file_copy(file.path(library, "kevin"), file.path(installed, "kevin"))
+
+  # the lockfile's 'phone' and 'bread' are in the cache, and its 'kevin' is
+  # not; the library has older versions of all three
+  renv_tests_pak_install_old_phone(library)
+  unlink(renv_cache_list(packages = "kevin"), recursive = TRUE)
+  local({
+    renv_scope_options(
+      renv.config.pak.enabled    = FALSE,
+      renv.config.cache.enabled  = FALSE,
+      renv.config.auto.snapshot  = FALSE
+    )
+    quietly(install("bread@0.1.0"))
+  })
+
+  target <- file.path(library, "kevin")
+  renv_file_copy(file.path(installed, "kevin"), target)
+  descpath <- file.path(target, "DESCRIPTION")
+  contents <- readLines(descpath)
+  writeLines(sub("^Version: .*", "Version: 0.1", contents), descpath)
+  expect_equal(renv_package_version("kevin"), "0.1")
+
+  # pak installs each package as soon as it is ready: 'kevin' is upgraded
+  # before another package fails to build
+  renv_scope_options(renv.config.pak.enabled = TRUE)
+  local_mocked_bindings(
+    .package = "pak",
+    pkg_install = function(...) {
+      renv_file_copy(file.path(installed, "kevin"), target, overwrite = TRUE)
+      stop("simulated build failure", call. = FALSE)
+    }
+  )
+
+  renv_scope_options(renv.caution.verbose = TRUE)
+  output <- capture.output(
+    expect_error(
+      restore(transactional = TRUE, prompt = FALSE),
+      "simulated build failure",
+      fixed = TRUE
+    )
+  )
+
+  # 'kevin' needs the 'phone' that was installed from the cache, so the
+  # packages from the cache all stay
+  expect_match(output, "installed from the cache were kept", fixed = TRUE, all = FALSE)
+  expect_equal(renv_package_version("kevin"), "1.0.0")
+  expect_equal(renv_package_version("phone"), "1.0.0")
+  expect_equal(renv_package_version("bread"), "1.0.0")
+  expect_length(list.files(library, "^[.]renv-backup-", all.files = TRUE), 0L)
+
+})
+
 test_that("restore() leaves a package to pak when the lockfile doesn't record a dependency (#1846)", {
 
   skip_on_cran()
