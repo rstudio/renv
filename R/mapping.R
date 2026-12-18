@@ -18,6 +18,10 @@ mapping <- function() {
       .data[[key]] <<- value
     },
 
+    remove = function(key) {
+      .data[[key]] <<- NULL
+    },
+
     data = function() {
       .data
     }

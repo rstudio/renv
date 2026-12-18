@@ -139,6 +139,12 @@
   at the versions recorded in the lockfile, and at their latest available
   versions only if that fails in turn. (#2452, #2578, #2682)
 
+* Fixed an issue where a retried restore could install a package from the
+  archive of the version that had just failed to install, and add it to the
+  cache under the newer version. This happened when the newer version's
+  download failed alongside the other packages, and the package was then
+  downloaded on its own. (#2692)
+
 * Fixed an issue where `renv::install()` did not install required dependencies
   (`Depends`, `Imports` and `LinkingTo`) when `dependencies` omitted any of
   those fields; for example, with `dependencies = "Config/Needs/website"`.
