@@ -139,6 +139,52 @@ test_that("restore(clean = TRUE) removes packages once the project is loaded (#2
 
 })
 
+test_that("a skipped restore(clean = TRUE) names a project that load() wouldn't find (#2698)", {
+
+  renv_tests_scope("bread")
+  session <- renv_libpaths_active()
+  install("bread")
+  snapshot()
+  install("oatmeal")
+
+  # another project, which is restored from this one's directory
+  other <- renv_scope_tempfile("renv-project-")
+  ensure_directory(other)
+  file.copy("renv.lock", other)
+  other <- renv_path_normalize(other)
+
+  library <- renv_paths_library(project = other)
+  ensure_directory(library)
+  install(c("bread", "oatmeal"), library = library)
+
+  renv_scope_options(renv.verbose = TRUE)
+  output <- capture.output(restore(project = other, clean = TRUE))
+  advice <- grep("load the project first", output, fixed = TRUE, value = TRUE)
+  call <- sprintf("`renv::load(%s)`", renv_path_pretty(other))
+  expect_match(advice, call, fixed = TRUE)
+  expect_true(renv_package_installed("oatmeal", lib.loc = session))
+
+  # the same call, once the project is loaded as advised
+  code <- sub("^.*`(renv::load[(].*[)])`.*$", "\\1", advice)
+  eval(parse(text = code))
+  quietly(restore(project = other, clean = TRUE))
+  expect_false(renv_package_installed("oatmeal", lib.loc = library))
+  expect_true(renv_package_installed("bread", lib.loc = library))
+  expect_true(renv_package_installed("oatmeal", lib.loc = session))
+
+})
+
+test_that("the call advised for a skipped restore(clean = TRUE) is valid R (#2698)", {
+
+  # as on Windows, or with a quote in the name of a directory
+  project <- "C:\\Users\\user\\the \"project\""
+  code <- renv_restore_clean_advice(project)
+  call <- parse(text = code)[[1L]]
+  expect_equal(call[[1L]], quote(renv::load))
+  expect_equal(call[[2L]], "C:/Users/user/the \"project\"")
+
+})
+
 test_that("restore(clean = TRUE) doesn't remove renv (#2698)", {
 
   renv_tests_scope("oatmeal")

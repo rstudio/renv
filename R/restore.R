@@ -747,9 +747,23 @@ renv_restore_clean_filter <- function(actions, library, named, project) {
 
   fmt <- "- Not removing %s from %s, as it is not the project library."
   writef(fmt, nplural("package", sum(removes)), renv_path_pretty(library))
-  writef("- To remove packages, load the project first with `renv::load()`, or name the library to clean with the `library` argument.")
+  fmt <- "- To remove packages, load the project first with `%s`, or name the library to clean with the `library` argument."
+  writef(fmt, renv_restore_clean_advice(project))
 
   actions[!removes]
+
+}
+
+# the call that loads 'project', as advised when its removals are skipped.
+# load() without a project looks for one from the working directory, so the
+# project is named when that would find another project, or none
+renv_restore_clean_advice <- function(project) {
+
+  found <- catch(renv_project_find())
+  if (!inherits(found, "error") && renv_file_same(found, project))
+    return("renv::load()")
+
+  sprintf("renv::load(%s)", renv_path_pretty(project))
 
 }
 
