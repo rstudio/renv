@@ -95,8 +95,9 @@ sysreqs(
   The name of the Linux distribution for which system requirements
   should be checked – typical values are "ubuntu", "debian", and
   "redhat". These should match the distribution names used by the R
-  system requirements database. A version suffix can be included; for
-  example, "ubuntu:24.04".
+  system requirements database, though the `ID` used in a system's
+  `/etc/os-release` file (for example, "rocky" or "sles") is accepted as
+  well. A version suffix can be included; for example, "ubuntu:24.04".
 
 - collapse:
 

@@ -936,6 +936,17 @@ configuration option).
   than the placeholder `<install>`.
   ([\#2632](https://github.com/rstudio/renv/issues/2632))
 
+- [`renv::sysreqs()`](https://rstudio.github.io/renv/dev/reference/sysreqs.md),
+  and the check for missing system packages that
+  [`renv::install()`](https://rstudio.github.io/renv/dev/reference/install.md)
+  and
+  [`renv::restore()`](https://rstudio.github.io/renv/dev/reference/restore.md)
+  run on Linux, now work on Rocky Linux, AlmaLinux, openSUSE and SUSE
+  Linux Enterprise. Previously, these systems’ `/etc/os-release` IDs
+  didn’t match the names used by the system requirements database, so no
+  system packages were reported for them.
+  ([\#2714](https://github.com/rstudio/renv/issues/2714))
+
 - Fixed issues where R failed to start with “evaluation nested too
   deeply” when the renv autoloader was disabled: for a project in the
   user’s home directory, and when `R_PROFILE_USER` named a profile that
