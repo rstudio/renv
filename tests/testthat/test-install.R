@@ -2100,15 +2100,40 @@ test_that("install() installs a package that a repository lists only as a binary
   install("crepe", project = project)
   expect_equal(renv_package_version("crepe"), "2.0.0")
 
-  # a package that can't be described isn't downloaded, as its dependencies
-  # are unknown, even when a version of it can be found; the reason it
-  # couldn't be described is reported
-  remove("crepe", project = project)
-  local_mocked_bindings(
-    renv_graph_description_repository = function(...) stop("crepe can't be described")
+})
+
+# https://github.com/rstudio/renv/issues/2716
+test_that("install() doesn't retrieve a package requested without a version that can't be described", {
+
+  renv_tests_scope()
+  renv_scope_envvars(RENV_PATHS_CACHE = renv_scope_tempfile("renv-cache-"))
+  init(bare = TRUE)
+  project <- getwd()
+
+  descriptions <- list(
+    heredoc("
+      Package: crepe
+      Version: 1.0.0
+    ")
   )
+
+  renv_tests_scope_repos_custom(descriptions)
+
+  # a version of it can still be found, but not what it depends on
+  retrieved <- character()
+  local_mocked_bindings(
+    renv_graph_description_repository = function(...) {
+      stop("crepe can't be described")
+    },
+    renv_retrieve_impl_one = function(package, ...) {
+      retrieved <<- c(retrieved, package)
+      stop("retrieved")
+    }
+  )
+
   expect_error(install("crepe", project = project), "crepe can't be described")
   expect_false(renv_package_installed("crepe"))
+  expect_length(retrieved, 0L)
 
 })
 
@@ -2165,7 +2190,7 @@ test_that("install() takes the newest version of a package in any repository", {
 })
 
 # https://github.com/rstudio/renv/issues/2718
-test_that("install() keeps the version of the repository named in the request when it has the package only as source", {
+test_that("install() installs the version of the repository named in the request", {
 
   skip_on_cran()
   skip_if(identical(.Platform$pkgType, "source"))
@@ -2186,40 +2211,62 @@ test_that("install() keeps the version of the repository named in the request wh
     heredoc("
       Package: pesto
       Version: 2.0.0
+    "),
+    heredoc("
+      Package: pistou
+      Version: 1.0.0
     ")
   )
 
-  renv_tests_scope_repos_custom(older)
+  firstpath <- renv_tests_scope_repos_custom(older)
   first <- getOption("repos")[["CRAN"]]
   secondpath <- renv_tests_scope_repos_custom(newer)
   second <- getOption("repos")[["CRAN"]]
   renv_scope_options(repos = c(FIRST = first, SECOND = second))
 
-  # the second repository has pesto 2.0.0 as a binary as well
-  bincontrib <- paste0(secondpath, contrib.url("", type = "binary"))
-  ensure_directory(bincontrib)
+  # the second repository has pesto 2.0.0 as a binary as well, and the first
+  # one has pistou 2.0.0 only as a binary
+  binaries <- list(
+    list(repopath = secondpath, description = newer[[1L]]),
+    list(repopath = firstpath, description = heredoc("
+      Package: pistou
+      Version: 2.0.0
+    "))
+  )
 
-  local({
+  for (binary in binaries) local({
+
+    bincontrib <- paste0(binary$repopath, contrib.url("", type = "binary"))
+    ensure_directory(bincontrib)
     renv_scope_wd(bincontrib)
-    ensure_directory("pesto")
-    writeLines(newer[[1L]], con = "pesto/DESCRIPTION")
+
+    package <- renv_dcf_read(text = binary$description)$Package
+    ensure_directory(package)
+    writeLines(binary$description, con = file.path(package, "DESCRIPTION"))
 
     library <- renv_scope_tempfile("renv-library-")
     ensure_directory(library)
-    args <- c("CMD", "INSTALL", "--build", "-l", renv_shell_path(library), "pesto")
+    args <- c("CMD", "INSTALL", "--build", "-l", renv_shell_path(library), package)
     renv_system_exec(R(), args)
-    unlink("pesto", recursive = TRUE)
+    unlink(package, recursive = TRUE)
+
+    type <- if (renv_platform_windows()) "win.binary" else "mac.binary"
+    tools::write_PACKAGES(bincontrib, type = type)
+
   })
 
-  type <- if (renv_platform_windows()) "win.binary" else "mac.binary"
-  tools::write_PACKAGES(bincontrib, type = type)
-
   renv_scope_options(pkgType = "both")
+
+  # the version a repository has only as source is kept ...
   install("FIRST::pesto", project = project)
   expect_equal(renv_package_version("pesto"), "1.0.0")
-
-  # and it is downloaded from that repository
   desc <- renv_description_read(renv_package_find("pesto"))
+  expect_equal(desc$RemoteReposName, "FIRST")
+
+  # ... and so is the version it has only as a binary
+  install("FIRST::pistou", project = project)
+  expect_equal(renv_package_version("pistou"), "2.0.0")
+  desc <- renv_description_read(renv_package_find("pistou"))
   expect_equal(desc$RemoteReposName, "FIRST")
 
 })

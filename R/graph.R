@@ -435,14 +435,17 @@ renv_graph_description_repository <- function(record, cache = FALSE) {
   prefer <- if (is.null(repos)) record[["Repository"]]
 
   # a repository may list a package only as a binary. when binaries may be
-  # installed, look for one before asking the cellar
+  # installed, look for one before asking the cellar. the repository named in
+  # the request is looked in for each type before another repository is used
   # https://github.com/rstudio/renv/issues/2716
   lookups <- type
   if (is.null(the$install_pkg_type))
     lookups <- union(type, renv_graph_url_repository_types())
 
+  entry <- NULL
   for (lookup in lookups) {
-    entry <- catch(
+
+    found <- catch(
       renv_available_packages_entry(
         package = package,
         type    = lookup,
@@ -451,11 +454,19 @@ renv_graph_description_repository <- function(record, cache = FALSE) {
         prefer  = prefer
       )
     )
-    if (!inherits(entry, "error"))
+
+    if (inherits(found, "error"))
+      next
+
+    entry <- entry %||% found
+    if (is.null(prefer) || identical(found$Name, prefer)) {
+      entry <- found
       break
+    }
+
   }
 
-  if (!inherits(entry, "error")) {
+  if (!is.null(entry)) {
 
     if (is.null(version))
       entry <- renv_graph_description_repository_latest(entry, repos, prefer)
@@ -1827,11 +1838,13 @@ renv_graph_url_repository <- function(desc) {
     return(renv_graph_url_repository_record(desc, record))
 
   # an older version is downloaded from the repository it was described
-  # from, when that repository still lists it
+  # from, or the one a strict record names, when that repository still lists
+  # it as a type that may be installed
   # https://github.com/rstudio/renv/issues/2705
-  if (!is.null(provenance)) {
+  origin <- pinned %||% provenance
+  if (!is.null(origin)) {
     types <- renv_graph_url_repository_types()
-    described <- renv_graph_url_repository_provenance(desc, provenance, types)
+    described <- renv_graph_url_repository_provenance(desc, origin, types)
     if (!is.null(described))
       return(renv_graph_url_repository_record(desc, described))
   }
