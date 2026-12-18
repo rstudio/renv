@@ -377,12 +377,11 @@
   package of that version with the same dependencies (as a P3M binary of a
   CRAN package does). If that download fails, the package is retrieved
   again only from those repositories, each in turn and their archives
-  included, and its installation fails if none of them has it. An older
-  version, as requested by a lockfile or with
-  `renv::install("<package>@<version>")`, is downloaded from the repository
-  it was resolved from when that repository still lists it; otherwise, it
-  can still be downloaded from another repository's package of that
-  version. (#2684)
+  included, and its installation fails if none of them has it. Dependencies
+  are compared only when the version resolved is the newest one the
+  repositories have: an older version, as requested by a lockfile or with
+  `renv::install("<package>@<version>")`, can still be downloaded from
+  another repository's package of that version. (#2684)
 
 * Fixed an issue where `renv::install()` could not install a package that a
   repository listed only as a binary, as some internal repositories do. It
