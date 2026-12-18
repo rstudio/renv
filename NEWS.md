@@ -677,6 +677,10 @@ configuration option).
   at its default, as setting the R option to `NULL` does. Previously, renv
   used an empty value and warned that it was invalid. (#2628)
 
+* When `renv.lock` contains merge conflict markers, `renv::snapshot()` now
+  reports them once, and `renv::restore()` of another lockfile no longer
+  reports them. (#2710)
+
 # renv 1.3.1
 
 * `renv::hydrate()` no longer reports packages that are already installed in
