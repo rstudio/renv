@@ -229,6 +229,19 @@
   `renv::install("<package>@<version>")` or a lockfile record, and a version
   that a dependency requires when the repositories do not have one. (#2666)
 
+* A binary package from the cellar, installed for a version that a
+  repository has only as source, is now recorded as coming from that
+  repository. Previously, `renv::snapshot()` recorded the cellar's path as
+  the package's repository, so the lockfile held a path specific to one
+  machine, and restoring it elsewhere printed download errors for that path.
+  (#2717)
+
+* A package that is downloaded again after its first download fails is now
+  installed with `Remote` fields naming the repository it was resolved from.
+  Previously, it had none, and `renv::snapshot()` recorded the first
+  repository listing its version, which need not be the one requested with
+  `renv::install("<repository>::<package>")`. (#2729)
+
 * renv no longer contacts <https://crandb.r-pkg.org> when the
   `renv.config.crandb.enabled` option is set to `FALSE`, and otherwise stops
   querying it for the rest of the R session, with a warning, once it cannot

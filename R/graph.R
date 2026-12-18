@@ -1795,7 +1795,15 @@ renv_graph_url_repository <- function(desc) {
   if (source && binaries && identical(record$Version, version)) {
     key <- desc[["RemoteSha"]] %||% version
     cellar <- renv_graph_description_cellar_find(package, key, type = "binary")
-    record <- cellar %||% record
+    info <- if (!is.null(cellar)) renv_graph_url_repository_record(desc, cellar)
+    if (!is.null(info)) {
+      # the binary is this repository's version, and is recorded as such
+      # rather than by the cellar's path on this machine
+      # https://github.com/rstudio/renv/issues/2717
+      info$repourl  <- attr(record, "url", exact = TRUE)
+      info$reponame <- attr(record, "name", exact = TRUE)
+      return(info)
+    }
   }
 
   # if the latest version matches, use it directly
@@ -2481,11 +2489,24 @@ renv_graph_install <- function(descriptions) {
       if (is.null(rec))
         next
 
-      downloadable[[pkg]] <- list(
+      info <- list(
         url      = "",
         destfile = rec$Path,
         type     = renv_record_source(rec, normalize = TRUE)
       )
+
+      # name the repository the package was described from, which lists this
+      # version. without it, the package is installed without Remote fields,
+      # and snapshot() names the first repository that lists the version
+      # https://github.com/rstudio/renv/issues/2729
+      provenance <- attr(descriptions[[pkg]], "provenance", exact = TRUE)
+      if (length(provenance) && file.exists(rec$Path)) {
+        info$pkgtype  <- renv_package_type(rec$Path, quiet = TRUE)
+        info$repourl  <- provenance[[1L]]
+        info$reponame <- names(provenance)[[1L]]
+      }
+
+      downloadable[[pkg]] <- info
 
     }
 
