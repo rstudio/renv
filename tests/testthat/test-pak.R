@@ -1984,6 +1984,60 @@ test_that("a transactional restore() puts back packages replaced from the cache 
 
 })
 
+test_that("a transactional restore() keeps packages from the cache once pak has installed a package (#2695)", {
+
+  skip_on_cran()
+  skip_on_windows()
+  skip_if_not_installed("pak")
+  pak <- renv_namespace_load("pak")
+
+  tempcache <- renv_scope_tempfile("renv-tempcache-")
+  ensure_directory(tempcache)
+  renv_scope_envvars(RENV_PATHS_CACHE = tempcache)
+
+  # 'kevin' depends on 'phone (>= 1.0.0)'
+  renv_tests_scope(c("kevin", "bread"))
+  init()
+  library <- renv_paths_library()
+
+  # keep a copy of 'kevin' as installed, for the stand-in for pak below
+  installed <- renv_scope_tempfile("renv-installed-")
+  ensure_directory(installed)
+  renv_file_copy(file.path(library, "kevin"), file.path(installed, "kevin"))
+
+  # the lockfile's 'phone' is in the cache, and its 'kevin' and 'bread' are
+  # not; the library has only 'phone' 0.1.0
+  renv_tests_pak_install_old_phone(library)
+  unlink(renv_cache_list(packages = c("kevin", "bread")), recursive = TRUE)
+
+  # pak installs each package as soon as it is ready: 'kevin' is installed
+  # before 'bread' fails to build
+  renv_scope_options(renv.config.pak.enabled = TRUE)
+  local_mocked_bindings(
+    .package = "pak",
+    pkg_install = function(...) {
+      renv_file_copy(file.path(installed, "kevin"), file.path(library, "kevin"))
+      stop("simulated build failure", call. = FALSE)
+    }
+  )
+
+  renv_scope_options(renv.caution.verbose = TRUE)
+  output <- capture.output(
+    expect_error(
+      restore(transactional = TRUE, prompt = FALSE),
+      "simulated build failure",
+      fixed = TRUE
+    )
+  )
+
+  # 'kevin' needs the 'phone' that was installed from the cache
+  expect_match(output, "installed from the cache were kept", fixed = TRUE, all = FALSE)
+  expect_equal(renv_package_version("kevin"), "1.0.0")
+  expect_equal(renv_package_version("phone"), "1.0.0")
+  expect_length(list.files(library, "^[.]renv-backup-", all.files = TRUE), 0L)
+
+})
+
 test_that("restore() leaves a package to pak when the lockfile doesn't record a dependency (#1846)", {
 
   skip_on_cran()

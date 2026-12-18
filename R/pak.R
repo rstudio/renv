@@ -675,11 +675,13 @@ renv_pak_restore <- function(lockfile,
 
   # install what we can from the cache, and leave the rest to pak. if pak then
   # fails, or its prompt is declined, a transactional restore puts back the
-  # packages replaced from the cache
+  # packages replaced from the cache; see renv_pak_restore_abort()
   # https://github.com/rstudio/renv/issues/1846
   # https://github.com/rstudio/renv/issues/2659
+  library <- renv_libpaths_active()
   backups <- stack()
-  defer(renv_pak_restore_finish(backups, rollback = TRUE))
+  state <- NULL
+  defer(renv_pak_restore_abort(backups, library, state))
   restored <- renv_pak_restore_cache(records, plan, prompt, project, backups)
   requests <- records[restored$pak]
   records <- records[c(restored$cached, restored$pak)]
@@ -699,7 +701,10 @@ renv_pak_restore <- function(lockfile,
   }
 
   # perform installation
-  renv_pak_scope_library(renv_libpaths_active())
+  renv_pak_scope_library(library)
+  if (!backups$empty())
+    state <- renv_pak_library_state(library)
+
   result <- pak$pkg_install(
     pkg = remotes,
     ask = prompt
@@ -948,6 +953,31 @@ renv_pak_restore_finish <- function(backups, rollback) {
     backup$callback()
   }
 
+}
+
+# end a transactional restore that pak didn't finish. pak installs each
+# package as soon as it is ready, and a package it installed can need one of
+# those from the cache. so the packages replaced from the cache are only put
+# back if pak left the library in the 'state' it was in when pak was called
+# (NULL if pak wasn't called)
+# https://github.com/rstudio/renv/issues/2695
+renv_pak_restore_abort <- function(backups, library, state) {
+
+  if (backups$empty())
+    return(invisible(NULL))
+
+  rollback <- is.null(state) || identical(state, renv_pak_library_state(library))
+  if (!rollback)
+    caution("- pak changed the library before it stopped; the packages installed from the cache were kept.")
+
+  renv_pak_restore_finish(backups, rollback = rollback)
+
+}
+
+# what is installed in 'library', to tell whether pak changed it
+renv_pak_library_state <- function(library) {
+  paths <- file.path(list.files(library, full.names = TRUE), "DESCRIPTION")
+  md5sum(paths[file.exists(paths)])
 }
 
 # the packages pak installed from an archive renv found for it, in the cellar
