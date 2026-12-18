@@ -186,6 +186,11 @@ the packages installed in the project library. Where there are differences
 it resolves them by installing the lockfile-recorded package into the
 project library. If <code>clean = TRUE</code>, <code>restore()</code> will additionally delete any
 packages in the project library that don't appear in the lockfile.</p>
+<p>With the <code>library</code> argument, packages are installed into that library
+instead and, if <code>clean = TRUE</code>, deleted from it. Without it, in a project
+that has not been loaded, packages are installed into the current library
+paths, and <code>clean = TRUE</code> deletes nothing: the other packages installed
+there were not installed for this project. renv itself is never deleted.</p>
     </div>
     <div class="section level2">
     <h2 id="transactional-restore">Transactional Restore<a class="anchor" aria-label="anchor" href="#transactional-restore"></a></h2>

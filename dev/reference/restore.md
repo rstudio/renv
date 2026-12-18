@@ -134,6 +134,13 @@ it resolves them by installing the lockfile-recorded package into the
 project library. If `clean = TRUE`, `restore()` will additionally delete
 any packages in the project library that don't appear in the lockfile.
 
+With the `library` argument, packages are installed into that library
+instead and, if `clean = TRUE`, deleted from it. Without it, in a
+project that has not been loaded, packages are installed into the
+current library paths, and `clean = TRUE` deletes nothing: the other
+packages installed there were not installed for this project. renv
+itself is never deleted.
+
 ## Transactional Restore
 
 By default, `renv::restore()` will perform a 'transactional' restore,
