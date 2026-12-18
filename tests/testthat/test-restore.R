@@ -120,7 +120,7 @@ test_that("restore(clean = TRUE) removes packages once the project is loaded (#2
 
   # the project is not loaded, and the first of the session's library paths
   # and the project library hold the same packages
-  project <- renv_tests_scope("bread")
+  renv_tests_scope("bread")
   session <- renv_libpaths_active()
   install("bread")
   snapshot()
@@ -131,7 +131,7 @@ test_that("restore(clean = TRUE) removes packages once the project is loaded (#2
   install(c("bread", "oatmeal"), library = library)
 
   # as advised when the removals are skipped
-  load(project)
+  load()
   restore(clean = TRUE)
   expect_false(renv_package_installed("oatmeal", lib.loc = library))
   expect_true(renv_package_installed("bread", lib.loc = library))
