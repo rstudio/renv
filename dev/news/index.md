@@ -629,9 +629,9 @@
 - Fixed an issue where `renv::install("<package>")` failed with the
   error `zero-length 'path' argument` on macOS and Windows for a package
   that no repository lists but that Posit Package Manager has a binary
-  of. That package is now installed, but the packages it depends on are
-  not installed with it.
-  ([\#2758](https://github.com/rstudio/renv/issues/2758))
+  of. That package is now installed, with the packages it depends on.
+  ([\#2758](https://github.com/rstudio/renv/issues/2758),
+  [\#2769](https://github.com/rstudio/renv/issues/2769))
 
 - Fixed an issue where `renv::restore(strict = TRUE)` built an older
   version of a package from the recorded repository’s archive when that
