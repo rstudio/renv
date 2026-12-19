@@ -194,9 +194,11 @@ from the functions you call. For example, <code>dplyr</code> loads <code>dbplyr<
 call <code>tbl()</code> or <code>copy_to()</code> on a database connection, so renv treats a call
 to either function as a use of <code>dbplyr</code>. The same goes for functions that
 call <code>dplyr::tbl()</code> for you: <code>duckdb::tbl_file()</code>, <code>duckdb::tbl_function()</code>,
-<code>duckdb::tbl_query()</code> and <code>arrow::to_duckdb()</code>. renv can't see a call that
-is made indirectly, as in <code>lapply(connections, dplyr::tbl)</code>; in that case,
-you'll need to declare <code>dbplyr</code> yourself.</p>
+<code>duckdb::tbl_query()</code> and <code>arrow::to_duckdb()</code>. <code>arrow::to_duckdb()</code> also
+opens a <code>duckdb</code> connection, so a call to it is a use of <code>duckdb</code> too. renv
+can't see a call that is made indirectly, as in
+<code>lapply(connections, dplyr::tbl)</code>; in that case, you'll need to declare
+<code>dbplyr</code> yourself.</p>
 <p>These rules can be changed with the <code>renv.dependencies.database</code> <span style="R">R</span> option,
 which maps a package to some of its functions, and each function to the
 packages a call to it implies. Your entries replace renv's, and an entry

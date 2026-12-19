@@ -126,9 +126,10 @@ dependencies from the functions you call. For example, `dplyr` loads
 so renv treats a call to either function as a use of `dbplyr`. The same
 goes for functions that call `dplyr::tbl()` for you:
 `duckdb::tbl_file()`, `duckdb::tbl_function()`, `duckdb::tbl_query()`
-and `arrow::to_duckdb()`. renv can't see a call that is made indirectly,
-as in `lapply(connections, dplyr::tbl)`; in that case, you'll need to
-declare `dbplyr` yourself.
+and `arrow::to_duckdb()`. `arrow::to_duckdb()` also opens a `duckdb`
+connection, so a call to it is a use of `duckdb` too. renv can't see a
+call that is made indirectly, as in `lapply(connections, dplyr::tbl)`;
+in that case, you'll need to declare `dbplyr` yourself.
 
 These rules can be changed with the `renv.dependencies.database` R
 option, which maps a package to some of its functions, and each function

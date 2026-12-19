@@ -749,6 +749,13 @@ configuration option).
   [\#2704](https://github.com/rstudio/renv/issues/2704))
 
 - [`renv::dependencies()`](https://rstudio.github.io/renv/dev/reference/dependencies.md)
+  now infers duckdb from a call to `arrow::to_duckdb()`, which opens a
+  duckdb connection. arrow only suggests duckdb, so a project that
+  didn’t otherwise use duckdb could restore a library where
+  `arrow::to_duckdb()` failed.
+  ([\#2742](https://github.com/rstudio/renv/issues/2742))
+
+- [`renv::dependencies()`](https://rstudio.github.io/renv/dev/reference/dependencies.md)
   is now substantially faster: about four times faster on a project
   containing the sources of several large packages.
 
