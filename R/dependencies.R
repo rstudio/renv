@@ -43,9 +43,11 @@
 #' call `tbl()` or `copy_to()` on a database connection, so renv treats a call
 #' to either function as a use of `dbplyr`. The same goes for functions that
 #' call `dplyr::tbl()` for you: `duckdb::tbl_file()`, `duckdb::tbl_function()`,
-#' `duckdb::tbl_query()` and `arrow::to_duckdb()`. renv can't see a call that
-#' is made indirectly, as in `lapply(connections, dplyr::tbl)`; in that case,
-#' you'll need to declare `dbplyr` yourself.
+#' `duckdb::tbl_query()` and `arrow::to_duckdb()`. `arrow::to_duckdb()` also
+#' opens a `duckdb` connection, so a call to it is a use of `duckdb` too. renv
+#' can't see a call that is made indirectly, as in
+#' `lapply(connections, dplyr::tbl)`; in that case, you'll need to declare
+#' `dbplyr` yourself.
 #'
 #' These rules can be changed with the `renv.dependencies.database` \R option,
 #' which maps a package to some of its functions, and each function to the
@@ -2566,13 +2568,14 @@ renv_dependencies_database <- function() {
   db$ggplot2$geom_hex <- "hexbin"
 
   # dplyr loads dbplyr when these are called on a database connection;
-  # the duckdb and arrow functions call dplyr::tbl() on one themselves
+  # the duckdb and arrow functions call dplyr::tbl() on one themselves;
+  # arrow::to_duckdb() connects with duckdb, which arrow only suggests
   db$dplyr$tbl <- "dbplyr"
   db$dplyr$copy_to <- "dbplyr"
   db$duckdb$tbl_file <- "dbplyr"
   db$duckdb$tbl_function <- "dbplyr"
   db$duckdb$tbl_query <- "dbplyr"
-  db$arrow$to_duckdb <- "dbplyr"
+  db$arrow$to_duckdb <- c("dbplyr", "duckdb")
 
   db$testthat$JunitReporter <- "xml2"
 
