@@ -463,33 +463,24 @@ renv_bioconductor_catalog_update <- function(from = "3.8") {
 # the packages in a Bioconductor release, from each of its repositories
 renv_bioconductor_catalog_update_packages <- function(release) {
 
-  repos <- c("bioc", "data/annotation", "data/experiment", "workflows", "books")
+  # each release has these repositories, and the books from 3.12 on. a
+  # repository that can't be read, or lists no packages, stops the update
+  # rather than leave its packages out of the catalog
+  repos <- c("bioc", "data/annotation", "data/experiment", "workflows")
+  if (numeric_version(release) >= "3.12")
+    repos <- c(repos, "books")
 
   packages <- character()
   for (repo in repos) {
 
     url <- sprintf("https://bioconductor.org/packages/%s/%s/src/contrib/PACKAGES", release, repo)
+    fields <- grep("^Package:", readLines(url, warn = FALSE), value = TRUE)
+    if (empty(fields))
+      stopf("no packages were found in '%s'", url)
 
-    # older releases don't have every repository (3.8 has no books), but
-    # every release has software packages. any other failure stops the
-    # update, rather than leave a repository's packages out of the catalog
-    text <- tryCatch(
-      readLines(url, warn = FALSE),
-      condition = function(cnd) {
-        absent <- grepl("404 Not Found", conditionMessage(cnd), fixed = TRUE)
-        if (!absent || identical(repo, "bioc"))
-          stop(conditionMessage(cnd), call. = FALSE)
-        character()
-      }
-    )
-
-    fields <- grep("^Package:", text, value = TRUE)
     packages <- c(packages, trimws(sub("^Package:", "", fields)))
 
   }
-
-  if (empty(packages))
-    stopf("no packages were found for Bioconductor %s", release)
 
   sort(unique(packages), method = "radix")
 
