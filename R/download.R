@@ -843,12 +843,7 @@ renv_download_parallel_status <- function(urls, destfiles, failed) {
   for (i in which(ok)) {
 
     destfile <- destfiles[[i]]
-    if (renv_archive_type_ext(destfile) == "unknown")
-      next
-
-    # the start of an archive can't always be read in this process, e.g.
-    # when R can't decompress it; tar may still read the archive
-    if (!is.null(renv_archive_type_sniff(destfile)))
+    if (!renv_archive_suspicious(destfile))
       next
 
     status <- renv_download_check_archive(destfile)

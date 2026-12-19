@@ -301,6 +301,24 @@ test_that("zstd tarballs are detected from their contents", {
 
 })
 
+# https://github.com/rstudio/renv/issues/2706
+test_that("a file named as an archive is suspicious unless it starts like one", {
+
+  renv_scope_tempdir()
+  dir.create("good")
+  writeLines(c("Package: good", "Version: 1.0.0"), con = "good/DESCRIPTION")
+  tar("good_1.0.0.tar.gz", files = "good", compression = "gzip", tar = "internal")
+  writeLines("<html><body>Service Unavailable</body></html>", con = "bad_1.0.0.tar.gz")
+  writeLines("Package: good", con = "PACKAGES")
+
+  expect_false(renv_archive_suspicious("good_1.0.0.tar.gz"))
+  expect_true(renv_archive_suspicious("bad_1.0.0.tar.gz"))
+
+  # files not named as archives are taken as they are
+  expect_false(renv_archive_suspicious("PACKAGES"))
+
+})
+
 test_that("tarball entries are found by reading the archive's headers", {
 
   renv_scope_tempdir()
