@@ -12,17 +12,24 @@ under the configured cache roots? By default, only entries for the
 running version of R and platform are included.}
 }
 \value{
-A data frame with character columns \code{Package} and \code{Version}.
+A data frame with character columns \code{Package}, \code{Version} and
+\code{Platform}. \code{Platform} names the directory holding the entry within the
+cache, such as \code{macos/R-4.6/aarch64-apple-darwin20}.
 }
 \description{
 List the package versions stored in the configured renv cache. Multiple
-cache entries for the same package and version are reported once.
+cache entries for the same package, version and platform are reported
+once.
 }
 \details{
-The inventory uses the current renv cache layout. With \code{all = TRUE}, an
-explicit \code{RENV_PATHS_PREFIX} limits the search to that prefix. With
-automatic prefixing, the search includes both the automatic prefix and
-unprefixed entries from earlier R installations.
+The cache holds a directory for each version of R and platform, such as
+\code{R-4.6/aarch64-apple-darwin20}, placed below a prefix directory when
+\code{RENV_PATHS_PREFIX} is set or automatic prefixing is in use (see
+\code{\link[=paths]{paths()}}). With \code{all = TRUE}, every such directory is listed, with or
+without a prefix, whatever the prefix settings of the running session.
+Below a prefix of more than two directories, only the running version of R
+and platform are listed. Entries made by versions of renv using an older
+cache layout are not listed.
 }
 \seealso{
 \code{\link[=paths]{paths()}} for the cache locations.

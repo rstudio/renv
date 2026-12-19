@@ -20,12 +20,31 @@ renv_platform_init <- function() {
 
   the$os <- tolower(the$sysinfo$sysname)
 
-  # NOTE: This is chosen to be compatible with the distribution field
-  # used within r-system-requirements.
-  if (the$os == "linux") {
-    aliases <- list(rhel = "redhat")
-    the$distro <- alias(the$platform$ID, aliases)
-  }
+  if (the$os == "linux")
+    the$distro <- renv_platform_distro(the$platform$ID)
+
+}
+
+# Map the ID field of /etc/os-release to the name that the distribution has in
+# the r-system-requirements rules. pkgdepends, which uses the same rules, maps
+# these IDs in the same way.
+renv_platform_distro <- function(id) {
+
+  aliases <- c(
+
+    # AlmaLinux enables the CRB and EPEL repositories in the same way as
+    # Rocky Linux, while the 'redhat' rules use RHEL's subscription-manager
+    "almalinux"           = "rockylinux",
+
+    "opensuse-leap"       = "opensuse",
+    "opensuse-tumbleweed" = "opensuse",
+    "rhel"                = "redhat",
+    "rocky"               = "rockylinux",
+    "sles"                = "sle"
+
+  )
+
+  alias(id, aliases)
 
 }
 

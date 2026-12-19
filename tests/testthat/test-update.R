@@ -456,6 +456,57 @@ test_that("update.filter checks the version selected by the project", {
 
 })
 
+# https://github.com/rstudio/renv/issues/2699
+test_that("update.filter holds back updates that need a held-back package outside the project library", {
+
+  skip_on_cran()
+  renv_tests_scope()
+  renv_scope_envvars(RENV_PATHS_CACHE = renv_scope_tempfile("renv-cache-"))
+  renv_scope_options(renv.index.enabled = FALSE)
+  init(bare = TRUE)
+
+  type <- if (renv_platform_windows()) "mac.binary.big-sur-arm64" else "win.binary"
+  settings$update.filter(type)
+  renv_tests_scope_repos_custom(list(
+    "Package: tahini\nVersion: 1.0.0\nNeedsCompilation: yes",
+    "Package: tahini\nVersion: 2.0.0\nNeedsCompilation: yes",
+    "Package: baba\nVersion: 1.0.0\nImports: tahini\nNeedsCompilation: no",
+    "Package: baba\nVersion: 2.0.0\nImports: tahini (>= 2.0.0)\nNeedsCompilation: no",
+    "Package: pita\nVersion: 1.0.0\nNeedsCompilation: no",
+    "Package: pita\nVersion: 2.0.0\nNeedsCompilation: no"
+  ))
+  renv_tests_update_binary_index(type, "Package: tahini\nVersion: 1.0.0")
+
+  # tahini is installed in another library, as R's recommended packages are
+  projlib <- renv_libpaths_active()
+  sitelib <- renv_scope_tempfile("renv-site-")
+  ensure_directory(sitelib)
+  install("tahini@1.0.0", library = sitelib)
+  renv_scope_libpaths(c(projlib, sitelib, .libPaths()))
+  install(c("baba@1.0.0", "pita@1.0.0"))
+  expect_false(file.exists(file.path(projlib, "tahini")))
+
+  # baba waits for tahini, and pita is updated
+  expect_identical(names(update(check = TRUE)$new), "pita")
+  update(prompt = FALSE)
+  expect_equal(renv_package_version("baba"), "1.0.0")
+  expect_equal(renv_package_version("pita"), "2.0.0")
+  expect_equal(renv_package_version("tahini"), "1.0.0")
+  expect_false(file.exists(file.path(projlib, "tahini")))
+
+  # the same goes for a package the project ignores
+  renv_scope_libpaths(c(projlib, .libPaths()[-(1:2)]))
+  install(c("tahini@1.0.0", "pita@1.0.0"))
+  settings$ignored.packages("tahini")
+
+  expect_identical(names(update(check = TRUE)$new), "pita")
+  update(prompt = FALSE)
+  expect_equal(renv_package_version("baba"), "1.0.0")
+  expect_equal(renv_package_version("pita"), "2.0.0")
+  expect_equal(renv_package_version("tahini"), "1.0.0")
+
+})
+
 test_that("update.filter checks repository dependencies of a Git update", {
 
   skip_on_cran()
@@ -469,20 +520,26 @@ test_that("update.filter checks repository dependencies of a Git update", {
   renv_tests_scope_repos_custom(list(
     "Package: flour\nVersion: 1.0.0\nNeedsCompilation: yes",
     "Package: flour\nVersion: 2.0.0\nNeedsCompilation: yes",
-    "Package: yeast\nVersion: 1.0.0\nNeedsCompilation: yes"
+    "Package: yeast\nVersion: 1.0.0\nNeedsCompilation: yes",
+    "Package: pita\nVersion: 1.0.0\nNeedsCompilation: no",
+    "Package: pita\nVersion: 2.0.0\nNeedsCompilation: no"
   ))
 
   repo <- renv_tests_git_init()
   url <- paste0("file://", renv_path_normalize(repo))
   renv_tests_git_scope_spec("baker/bread", list(url = url, repo = "bread"))
   renv_tests_git_commit(repo, "1.0.0", depends = "flour")
-  install(c("baker/bread", "flour@1.0.0"))
+  install(c("baker/bread", "flour@1.0.0", "pita@1.0.0"))
   renv_tests_git_commit(repo, "2.0.0", depends = "flour (>= 2.0.0), yeast")
 
+  # bread's new commit waits for flour, as its repository update would,
+  # and the other updates go ahead (#2699)
   renv_tests_update_binary_index(type, "Package: flour\nVersion: 1.0.0")
-  expect_error(update("bread", prompt = FALSE), "'bread' requires 'flour >= 2.0.0'", fixed = TRUE)
+  expect_identical(names(update(check = TRUE)$new), "pita")
+  update(prompt = FALSE)
   expect_equal(renv_package_version("bread"), "1.0.0")
   expect_equal(renv_package_version("flour"), "1.0.0")
+  expect_equal(renv_package_version("pita"), "2.0.0")
 
   # No binary is available for yeast, but it's a new dependency.
   expect_false(renv_package_installed("yeast"))
@@ -736,7 +793,8 @@ test_that("the 'binary' filter keeps waiting for binaries of an unreachable repo
   settings$update.filter("binary")
   renv_tests_scope_repos_custom(list(
     "Package: caraway\nVersion: 1.0.0\nNeedsCompilation: yes",
-    "Package: caraway\nVersion: 2.0.0\nNeedsCompilation: yes"
+    "Package: caraway\nVersion: 2.0.0\nNeedsCompilation: yes",
+    "Package: cumin\nVersion: 1.0.0\nImports: caraway (>= 2.0.0)\nNeedsCompilation: no"
   ))
 
   repo <- renv_tests_git_init()
@@ -744,10 +802,12 @@ test_that("the 'binary' filter keeps waiting for binaries of an unreachable repo
   renv_tests_git_scope_spec("baker/bread", list(url = url, repo = "bread"))
   renv_tests_git_commit(repo, "1.0.0", depends = "caraway")
   install(c("baker/bread", "caraway@1.0.0"))
-  renv_tests_git_commit(repo, "2.0.0", depends = "caraway (>= 2.0.0)")
+  renv_tests_git_commit(repo, "2.0.0", depends = "cumin")
 
   # The index of these binaries times out, so they may yet be available.
-  # update() holds back caraway 2.0.0, which bread now requires.
+  # update() holds back caraway 2.0.0, which cumin, a new dependency of
+  # bread, requires. That's only seen during installation, which checks
+  # the index again and finds it memoized.
   unreachable <- setdiff(renv_pkgtype_cran(), .Platform$pkgType)[[1L]]
   query <- renv_available_packages_query_impl
   local_mocked_bindings(renv_available_packages_query_impl = function(url, type, errors) {
@@ -764,13 +824,14 @@ test_that("the 'binary' filter keeps waiting for binaries of an unreachable repo
   })
 
   expected <- sprintf(
-    "'bread' requires 'caraway >= 2.0.0', but 'update.filter' is holding back 'caraway 2.0.0' (waiting for %s)",
+    "'cumin' requires 'caraway >= 2.0.0', but 'update.filter' is holding back 'caraway 2.0.0' (waiting for %s)",
     unreachable
   )
 
   expect_error(update(prompt = FALSE), expected, fixed = TRUE)
   expect_equal(renv_package_version("bread"), "1.0.0")
   expect_equal(renv_package_version("caraway"), "1.0.0")
+  expect_false(renv_package_installed("cumin"))
 
 })
 
@@ -988,6 +1049,53 @@ test_that("the call that installs held-back updates names their sources", {
 
   code <- renv_update_binaries_install(old["pita"], new["pita"])
   expect_identical(code, 'renv::install("pita@2.0.0")')
+
+  # an update from a Git repository can wait for a held-back dependency, and
+  # is named by the remote it was installed from, at its new commit (#2699)
+  sha <- strrep("a", 40L)
+  old <- list(
+    bread = list(
+      Package        = "bread",
+      Version        = "1.0.0",
+      Source         = "GitHub",
+      RemoteType     = "github",
+      RemoteHost     = "github.example.com/api/v3",
+      RemoteUsername = "baker",
+      RemoteRepo     = "bread",
+      RemoteRef      = "release",
+      RemoteSha      = strrep("0", 40L)
+    ),
+    rye = list(
+      Package      = "rye",
+      Version      = "1.0.0",
+      Source       = "git",
+      RemoteType   = "git",
+      RemoteUrl    = "https://example.com/baker/loaves.git",
+      RemoteSubdir = "rye",
+      RemoteRef    = "release",
+      RemoteSha    = strrep("0", 40L)
+    )
+  )
+
+  # the update records found for these hold less than the installed records
+  new <- list(
+    bread = list(Package = "bread", Version = "2.0.0", Source = "GitHub", RemoteSha = sha),
+    rye   = list(Package = "rye", Version = "2.0.0", Source = "git", RemoteSha = sha)
+  )
+
+  code <- renv_update_binaries_install(old, new)
+  remotes <- c(
+    sprintf("github@github.example.com/api/v3::baker/bread@%s", sha),
+    sprintf("git::https://example.com/baker/loaves.git:rye@%s", sha)
+  )
+  expect_identical(code, sprintf("renv::install(%s)", stringify(remotes)))
+
+  remote <- renv_remotes_parse(remotes[[2L]])
+  expect_identical(remote[c("url", "subdir", "ref")], list(
+    url    = "https://example.com/baker/loaves.git",
+    subdir = "rye",
+    ref    = sha
+  ))
 
 })
 
