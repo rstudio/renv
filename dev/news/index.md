@@ -944,6 +944,11 @@ configuration option).
   ([\#2632](https://github.com/rstudio/renv/issues/2632))
 
 - [`renv::sysreqs()`](https://rstudio.github.io/renv/dev/reference/sysreqs.md)
+  no longer passes `-y` to `apk add` in the install command it reports
+  for Alpine Linux, as `apk` rejects that option.
+  ([\#2715](https://github.com/rstudio/renv/issues/2715))
+
+- [`renv::sysreqs()`](https://rstudio.github.io/renv/dev/reference/sysreqs.md)
   now reports `yum install` as the install command for CentOS, rather
   than the placeholder `<install>`.
   ([\#2632](https://github.com/rstudio/renv/issues/2632))
