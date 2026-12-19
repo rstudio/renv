@@ -492,8 +492,11 @@ test_that("Bioconductor is left alone when it doesn't have the package or is dis
     biocViews: Software
   ')))
 
+  repos <- getOption("repos")
+  graph <- renv_graph_init("tempe")
+  expect_named(graph, "tempe")
+  expect_identical(getOption("repos"), repos)
   expect_error(install("tempe"))
-  expect_false(renv_package_installed("BiocVersion"))
 
   # nor is it asked when BiocManager would have to be installed from
   # repositories that don't list it, which the test repository doesn't
@@ -515,6 +518,47 @@ test_that("Bioconductor is left alone when it doesn't have the package or is dis
   expect_error(install("tempeh"))
   expect_false(renv_package_installed("tempeh"))
   expect_false(renv_package_installed("BiocVersion"))
+
+})
+
+test_that("a package is installed as before when Bioconductor can't be reached", {
+
+  skip_on_cran()
+  renv_tests_scope()
+  init(bare = TRUE)
+
+  # the cellar has two packages that no repository has
+  cellar <- renv_scope_tempfile("renv-cellar-2771-")
+  ensure_directory(cellar)
+  renv_scope_envvars(RENV_PATHS_CELLAR = cellar)
+
+  old <- renv_tests_scope_repos_custom(list(
+    "Package: udon\nVersion: 1.0.0",
+    "Package: soba\nVersion: 1.0.0"
+  ))
+
+  tarballs <- file.path(old, "src/contrib", c("udon_1.0.0.tar.gz", "soba_1.0.0.tar.gz"))
+  file.copy(tarballs, cellar)
+  renv_tests_scope_repos()
+
+  renv_tests_scope_bioconductor_only(list())
+
+  calls <- 0L
+  local_mocked_bindings(renv_bioconductor_repos = function(...) {
+    calls <<- calls + 1L
+    stop("Bioconductor can't be reached")
+  })
+
+  repos <- getOption("repos")
+  install(c("udon", "soba"))
+
+  expect_true(renv_package_installed("udon"))
+  expect_true(renv_package_installed("soba"))
+  expect_false(renv_package_installed("BiocVersion"))
+
+  # Bioconductor was only asked once in that install
+  expect_equal(calls, 1L)
+  expect_identical(getOption("repos"), repos)
 
 })
 
