@@ -2174,37 +2174,6 @@ test_that("install() installs a package that only P3M names a version of, with i
 
 })
 
-# https://github.com/rstudio/renv/issues/2769
-test_that("install() installs a package requested from R-Forge with its dependencies", {
-
-  renv_tests_scope()
-  init(bare = TRUE)
-
-  # R-Forge isn't one of the repositories. it has lentil, which imports
-  # bread, and a development version of bread that isn't to be installed
-  repos <- getOption("repos")
-  rforgepkgs <- list(
-    heredoc("
-      Package: lentil
-      Version: 1.0.0
-      Imports: bread
-    "),
-    heredoc("
-      Package: bread
-      Version: 2.0.0
-    ")
-  )
-  renv_tests_scope_repos_custom(rforgepkgs)
-  rforge <- getOption("repos")[["CRAN"]]
-  renv_scope_options(repos = repos)
-  local_mocked_bindings(renv_rforge_url = function() rforge)
-
-  install("R-Forge::lentil")
-  expect_equal(renv_package_version("lentil"), "1.0.0")
-  expect_equal(renv_package_version("bread"), "1.0.0")
-
-})
-
 # https://github.com/rstudio/renv/issues/2614
 test_that("install() takes the newest version of a package in any repository", {
 

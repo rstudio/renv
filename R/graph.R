@@ -421,12 +421,6 @@ renv_graph_description_repository <- function(record, cache = FALSE) {
   package <- record$Package
   version <- record$Version
 
-  # look for a package requested from R-Forge there, as retrieval does. R-Forge
-  # isn't kept for the packages it depends on, as Bioconductor is: it has
-  # development versions of CRAN packages, which would be taken when newer
-  # https://github.com/rstudio/renv/issues/2769
-  renv_scope_rforge(record)
-
   # respect explicitly-requested package type (e.g. install(..., type = "binary"))
   # so that graph resolution finds versions available for the requested type;
   # without this, we always search source packages and may resolve a version
