@@ -123,7 +123,7 @@ renv_graph_init <- function(remotes,
     companions <- c("BiocManager", "BiocVersion")
     if (usage$used && !all(companions %in% roots)) {
       roots <- union(roots, companions)
-      queue <- as.list(companions)
+      queue <- as.list(setdiff(companions, ls(envir, all.names = TRUE)))
       next
     }
 
@@ -1080,8 +1080,9 @@ renv_graph_bioconductor_use <- function(record, types) {
     return(FALSE)
   }
 
+  # it's Bioconductor's when found in a repository that isn't active already
   entry <- renv_graph_description_repository_entry(package, NULL, repos, NULL, types)
-  if (is.null(entry))
+  if (is.null(entry) || entry$Name %in% names(getOption("repos")))
     return(FALSE)
 
   renv_scope_options(repos = repos, scope = usage$scope)

@@ -498,6 +498,13 @@ test_that("Bioconductor is left alone when it doesn't have the package or is dis
   expect_identical(getOption("repos"), repos)
   expect_error(install("tempe"))
 
+  # nor for a request that names a version or a repository
+  for (spec in c("tempeh@1.0.0", "CRAN::tempeh")) {
+    graph <- renv_graph_init(spec)
+    expect_named(graph, "tempeh")
+    expect_identical(getOption("repos"), repos)
+  }
+
   # nor is it asked when BiocManager would have to be installed from
   # repositories that don't list it, which the test repository doesn't
   local({
