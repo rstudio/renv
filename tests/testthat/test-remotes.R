@@ -326,6 +326,23 @@ test_that("git URLs with a login, and refs containing '/', are parsed (#2741)", 
   expect_equal(remote$subdir, "pkg")
   expect_equal(remote$ref, "main")
 
+  # host names are case-insensitive
+  remote <- renv_remotes_parse("git::https://Git.Example.com/team/repo.git:pkg@main")
+  expect_equal(remote$url, "https://Git.Example.com/team/repo.git")
+  expect_equal(remote$subdir, "pkg")
+  expect_equal(remote$ref, "main")
+
+  # an ssh:// URL is a git remote, whatever its login or extension
+  remote <- renv_remotes_parse("ssh://alice@example.com/team/repo")
+  expect_equal(remote$type, "git")
+  expect_equal(remote$url, "ssh://alice@example.com/team/repo")
+
+  remote <- renv_remotes_parse("ssh://alice@example.com/team/repo:pkg@main")
+  expect_equal(remote$type, "git")
+  expect_equal(remote$url, "ssh://alice@example.com/team/repo")
+  expect_equal(remote$subdir, "pkg")
+  expect_equal(remote$ref, "main")
+
 })
 
 test_that("git remotes are pinned to the commit they were installed from", {
