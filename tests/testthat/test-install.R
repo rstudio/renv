@@ -2168,6 +2168,14 @@ test_that("install() installs a package that only P3M names a version of, with i
   )
 
   renv_scope_options(pkgType = "both", renv.config.ppm.enabled = TRUE)
+
+  # a request that names a repository isn't described from P3M. it has no
+  # version to plan a download of, and is left to sequential retrieval,
+  # which doesn't install bread with it
+  install("CRAN::tamale")
+  expect_equal(renv_package_version("tamale"), "1.0.0")
+  expect_false(renv_package_installed("bread"))
+
   install("tamale")
   expect_equal(renv_package_version("tamale"), "1.0.0")
   expect_equal(renv_package_version("bread"), "1.0.0")

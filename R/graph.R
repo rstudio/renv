@@ -502,12 +502,15 @@ renv_graph_description_repository <- function(record, cache = FALSE) {
   # without a version, look for packages of the type the download lookup
   # looks for (renv_graph_url_repository()), so that P3M is asked here too.
   # otherwise a package that only P3M has is downloaded without having been
-  # described, and installed without its dependencies
+  # described, and installed without its dependencies. a request that names
+  # a repository is left to retrieval, which adds R-Forge before it looks
+  # for "R-Forge::<package>"
   # https://github.com/rstudio/renv/issues/2769
+  sessiontype <- is.null(version) && is.null(record[["Repository"]])
   latest <- catch(
     renv_available_packages_latest(
       package = package,
-      type    = if (is.null(version)) the$install_pkg_type else type,
+      type    = if (sessiontype) the$install_pkg_type else type,
       repos   = repos,
       crandb  = is.null(repos),
       p3m     = is.null(repos)
