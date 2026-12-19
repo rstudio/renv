@@ -120,7 +120,7 @@ renv_graph_init <- function(remotes,
 
     # a package that only Bioconductor has was found there above, so install
     # BiocManager and BiocVersion with it, as for a 'bioc::' request
-    companions <- c("BiocManager", "BiocVersion")
+    companions <- setdiff(c("BiocManager", "BiocVersion"), excluded)
     if (usage$used && !all(companions %in% roots)) {
       roots <- union(roots, companions)
       queue <- as.list(setdiff(companions, ls(envir, all.names = TRUE)))

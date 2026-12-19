@@ -448,6 +448,36 @@ test_that("install() uses Bioconductor for a dependency that only it has", {
   expect_true(renv_package_installed("koji"))
   expect_true(renv_package_installed("BiocVersion"))
 
+  # a package excluded from the install is left out of it
+  graph <- renv_graph_init("amazake", excluded = "BiocVersion")
+  expect_setequal(names(graph), c("amazake", "koji", "BiocManager"))
+
+})
+
+test_that("a package that the active repositories have comes from them", {
+
+  skip_on_cran()
+  renv_tests_scope()
+  init(bare = TRUE)
+
+  renv_tests_scope_bioconductor_only(list(heredoc('
+    Package: mirin
+    Version: 1.0.0
+    biocViews: Software
+  ')))
+
+  renv_tests_scope_repos_custom(list(heredoc('
+    Package: mirin
+    Version: 0.9.0
+  ')))
+
+  repos <- getOption("repos")
+  graph <- renv_graph_init("mirin")
+
+  expect_named(graph, "mirin")
+  expect_equal(graph$mirin$Version, "0.9.0")
+  expect_identical(getOption("repos"), repos)
+
 })
 
 test_that("Bioconductor is asked for a package before the cellar", {
