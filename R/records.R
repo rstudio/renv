@@ -170,8 +170,8 @@ renv_record_format_remote <- function(record,
     return(remote)
   }
 
-  # handle git, svn remotes
-  if (source %in% c("git", "svn")) {
+  # handle svn remotes
+  if (source %in% "svn") {
     url <- record[["RemoteUrl"]]
     remote <- sprintf("%s::%s", source, url)
     return(remote)
@@ -184,7 +184,8 @@ renv_record_format_remote <- function(record,
     return(remote)
   }
 
-  # handle other remotes; assumed to be a github-like remote
+  # handle other remotes; assumed to be a github-like remote, or a git remote
+  # with the same sub-directory and ref syntax
   host   <- record[["RemoteHost"]]
   user   <- record[["RemoteUsername"]]
   repo   <- record[["RemoteRepo"]]
@@ -193,6 +194,13 @@ renv_record_format_remote <- function(record,
   sha    <- record[["RemoteSha"]]
   subdir <- record[["RemoteSubdir"]]
   subdirsep <- if (pak) "/" else ":"
+
+  # older git records have an empty ref, and no commit, for the default branch
+  if (!nzchar(ref %||% ""))
+    ref <- NULL
+
+  if (!nzchar(sha %||% ""))
+    sha <- NULL
 
   # a record needn't name a remote at all, as for a package from the cellar;
   # pak would be asked for it as the GitHub repository 'NULL/NULL'
@@ -206,11 +214,15 @@ renv_record_format_remote <- function(record,
   if (pak && (identical(source, "gitlab") || identical(type, "gitlab")))
     return(renv_record_format_remote_pak_gitlab(record, versioned = versioned))
 
-  # skip type and host if they're defaults. a record written by pak has the
-  # GitHub host pak was configured with, which pak (pkgdepends) has no syntax
-  # to be given back
+  # skip type and host if they're defaults. a remote without a host uses the
+  # configured one, so the public host is kept when another is configured;
+  # that setting isn't given to pak. a record written by pak has the GitHub
+  # host pak was configured with, which pak (pkgdepends) has no syntax to be
+  # given back
   if (identical(type, "github")) {
-    if (pinned || is.null(host) || identical(host, "api.github.com")) {
+    default <- identical(host, "api.github.com") &&
+      (pak || identical(host, config$github.host()))
+    if (pinned || is.null(host) || default) {
       type <- NULL
       host <- NULL
     }
@@ -218,7 +230,7 @@ renv_record_format_remote <- function(record,
 
   # omit gitlab host as well for default host
   if (identical(type, "gitlab")) {
-    if (identical(host, "gitlab.com")) {
+    if (identical(host, "gitlab.com") && identical(host, config$gitlab.host())) {
       host <- NULL
     }
   }
@@ -234,17 +246,25 @@ renv_record_format_remote <- function(record,
   # start building the remote specification
   stk <- stack(mode = "character")
 
-  if (!identical(package, repo))
-    stk$push(package, "=")
+  if (identical(source, "git")) {
 
-  if (!is.null(type)) {
-    stk$push(type)
-    if (!is.null(host) && nzchar(host))
-      stk$push("@", host)
-    stk$push("::")
+    stk$push("git::", record[["RemoteUrl"]])
+
+  } else {
+
+    if (!identical(package, repo))
+      stk$push(package, "=")
+
+    if (!is.null(type)) {
+      stk$push(type)
+      if (!is.null(host) && nzchar(host))
+        stk$push("@", host)
+      stk$push("::")
+    }
+
+    stk$push(user, "/", repo)
+
   }
-
-  stk$push(user, "/", repo)
 
   if (!is.null(subdir) && nzchar(subdir))
     stk$push(subdirsep, subdir)

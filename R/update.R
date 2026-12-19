@@ -948,16 +948,7 @@ renv_update_binaries_remote <- function(record, sha) {
   record$RemotePkgRef <- NULL
   record$RemoteSha <- sha
 
-  source <- renv_record_source(record, normalize = TRUE)
-  if (source != "git")
-    return(renv_record_format_remote(record))
-
-  # renv_record_format_remote() gives a Git remote as its URL alone
-  subdir <- record$RemoteSubdir %||% ""
-  if (nzchar(subdir))
-    subdir <- paste0(":", subdir)
-
-  paste0("git::", record$RemoteUrl, subdir, "@", sha)
+  renv_record_format_remote(record)
 
 }
 

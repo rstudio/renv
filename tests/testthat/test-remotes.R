@@ -284,6 +284,67 @@ test_that("we can parse remotes containing multiple '@'s", {
 
 })
 
+test_that("git URLs with a login, and refs containing '/', are parsed (#2741)", {
+
+  # a URL with a scheme isn't git's scp-like 'user@host:path' syntax
+  remote <- renv_remotes_parse("git::ssh://git@example.com/team/repo.git:pkg@main")
+  expect_equal(remote$type, "git")
+  expect_equal(remote$url, "ssh://git@example.com/team/repo.git")
+  expect_equal(remote$subdir, "pkg")
+  expect_equal(remote$ref, "main")
+
+  # a ref can contain '/', which a URL's login can't
+  for (url in c("https://example.com/team/repo.git", "https://user@example.com/team/repo.git")) {
+    for (ref in c("feature/branch", "refs/heads/release")) {
+      spec <- sprintf("git::%s:pkg@%s", url, ref)
+      remote <- renv_remotes_parse(spec)
+      expect_equal(remote$type, "git")
+      expect_equal(remote$url, url)
+      expect_equal(remote$subdir, "pkg")
+      expect_equal(remote$ref, ref)
+    }
+  }
+
+  # the scp-like syntax is unchanged
+  remote <- renv_remotes_parse("git::git@example.com:team/repo.git:pkg@feature/branch")
+  expect_equal(remote$url, "git@example.com:team/repo.git")
+  expect_equal(remote$subdir, "pkg")
+  expect_equal(remote$ref, "feature/branch")
+
+  # so are URLs with a port, which the scp-like pattern reads in full
+  for (host in c("Git.Example.com", "work_git", "example.com.")) {
+    url <- sprintf("ssh://git@%s:2222/team/repo.git", host)
+    remote <- renv_remotes_parse(sprintf("git::%s:pkg@main", url))
+    expect_equal(remote$url, url)
+    expect_equal(remote$subdir, "pkg")
+    expect_equal(remote$ref, "main")
+  }
+
+  remote <- renv_remotes_parse("ssh://alice@example.com:2222/team/repo:pkg@main")
+  expect_equal(remote$type, "git")
+  expect_equal(remote$url, "ssh://alice@example.com:2222/team/repo")
+  expect_equal(remote$subdir, "pkg")
+  expect_equal(remote$ref, "main")
+
+  # host names are case-insensitive
+  remote <- renv_remotes_parse("git::https://Git.Example.com/team/repo.git:pkg@main")
+  expect_equal(remote$url, "https://Git.Example.com/team/repo.git")
+  expect_equal(remote$subdir, "pkg")
+  expect_equal(remote$ref, "main")
+
+  # an ssh:// URL is a git remote, whatever its login or extension
+  remote <- renv_remotes_parse("ssh://alice@example.com/team/repo")
+  expect_equal(remote$type, "git")
+  expect_equal(remote$url, "ssh://alice@example.com/team/repo")
+
+  remote <- renv_remotes_parse("ssh://alice@example.com/team/repo:pkg@main")
+  expect_equal(remote$type, "git")
+  expect_equal(remote$url, "ssh://alice@example.com/team/repo")
+  expect_equal(remote$subdir, "pkg")
+  expect_equal(remote$ref, "main")
+
+})
+
 test_that("git remotes can name a repository on the local file system", {
 
   fields <- c("package", "type", "url", "repo", "subdir", "ref")

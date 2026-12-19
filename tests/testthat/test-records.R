@@ -264,6 +264,55 @@ test_that("remote hosts are included when formatting", {
 
 })
 
+test_that("the public host is kept when another host is the default (#2741)", {
+
+  sha <- "e4aafb92b86ba7eba3b7036d9d96fdfb6c32761a"
+
+  github <- list(
+    Package        = "skeleton",
+    Version        = "1.1.0",
+    RemoteType     = "github",
+    RemoteHost     = "api.github.com",
+    RemoteUsername = "kevinushey",
+    RemoteRepo     = "skeleton",
+    RemoteRef      = "main",
+    RemoteSha      = sha
+  )
+
+  gitlab <- github
+  gitlab$RemoteType <- "gitlab"
+  gitlab$RemoteHost <- "gitlab.com"
+
+  # the public hosts are the defaults, and so are left out
+  remote <- renv_record_format_remote(github)
+  expect_equal(remote, paste0("kevinushey/skeleton@", sha))
+
+  remote <- renv_record_format_remote(gitlab)
+  expect_equal(remote, paste0("gitlab::kevinushey/skeleton@", sha))
+
+  # a remote without a host would use the configured one instead
+  renv_scope_options(
+    renv.config.github.host = "github.example.com",
+    renv.config.gitlab.host = "gitlab.example.com"
+  )
+
+  remote <- renv_record_format_remote(github)
+  expect_equal(remote, paste0("github@api.github.com::kevinushey/skeleton@", sha))
+  expect_equal(renv_remotes_parse(remote)$host, "api.github.com")
+
+  remote <- renv_record_format_remote(gitlab)
+  expect_equal(remote, paste0("gitlab@gitlab.com::kevinushey/skeleton@", sha))
+  expect_equal(renv_remotes_parse(remote)$host, "gitlab.com")
+
+  remote <- renv_record_format_remote(github, compact = TRUE)
+  expect_equal(remote, "github@api.github.com::kevinushey/skeleton")
+
+  # renv's configured host doesn't apply to pak
+  remote <- renv_record_format_remote(github, pak = TRUE)
+  expect_equal(remote, paste0("kevinushey/skeleton@", sha))
+
+})
+
 test_that("pak is asked for the recorded commit, whatever its pkgref (#2566)", {
 
   # as recorded after pak::pkg_install("kevinushey/skeleton")
@@ -391,8 +440,11 @@ test_that("git remotes are formatted using pkgdepends syntax for pak (#2378)", {
     RemoteSha  = "e4aafb92b86ba7eba3b7036d9d96fdfb6c32761a"
   )
 
-  # renv's own syntax is retained for display
+  # renv's own syntax is retained for display, with the recorded commit
   remote <- renv_record_format_remote(record)
+  expect_equal(remote, "git::https://github.com/kevinushey/skeleton.git@e4aafb92b86ba7eba3b7036d9d96fdfb6c32761a")
+
+  remote <- renv_record_format_remote(record, compact = TRUE)
   expect_equal(remote, "git::https://github.com/kevinushey/skeleton.git")
 
   # pak installs the recorded commit
@@ -423,6 +475,32 @@ test_that("git remotes are formatted using pkgdepends syntax for pak (#2378)", {
   # pkgdepends can't install a package from a sub-directory of a git repository
   record$RemoteSubdir <- "pkg"
   expect_error(renv_record_format_remote(record, pak = TRUE), "sub-directory")
+
+  # ... but renv can (#2741)
+  record$RemotePkgRef <- NULL
+  remote <- renv_record_format_remote(record)
+  expect_equal(remote, "git::https://github.com/kevinushey/skeleton.git:pkg@e4aafb92b86ba7eba3b7036d9d96fdfb6c32761a")
+
+  parsed <- renv_remotes_parse(remote)
+  expect_equal(parsed$url, "https://github.com/kevinushey/skeleton.git")
+  expect_equal(parsed$subdir, "pkg")
+  expect_equal(parsed$ref, record$RemoteSha)
+
+  # as recorded before renv recorded the commit; the ref is used instead
+  record$RemoteRef <- "release"
+  record$RemoteSha <- NULL
+  remote <- renv_record_format_remote(record)
+  expect_equal(remote, "git::https://github.com/kevinushey/skeleton.git:pkg@release")
+
+  parsed <- renv_remotes_parse(remote)
+  expect_equal(parsed$subdir, "pkg")
+  expect_equal(parsed$ref, "release")
+
+  # ... and the default branch was recorded as an empty ref
+  record$RemoteRef <- ""
+  remote <- renv_record_format_remote(record)
+  expect_equal(remote, "git::https://github.com/kevinushey/skeleton.git:pkg")
+  expect_equal(renv_remotes_parse(remote)$subdir, "pkg")
 
 })
 

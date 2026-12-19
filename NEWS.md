@@ -771,6 +771,24 @@ configuration option).
   its R version as an empty array. Previously, it reported that the R version
   would be updated without saying to what. (#2730)
 
+* `renv::embed()` now records the commit and sub-directory of a package
+  installed from a Git repository, as in
+  `git::https://example.com/user/repo.git:subdir@<sha>`. Previously, it
+  recorded the repository's URL alone, so the embedded `renv::use()` call
+  installed whatever the default branch held when the script was run. The
+  remotes renv writes and prints also now keep the host of a package
+  installed from github.com or gitlab.com when the `github.host` or
+  `gitlab.host` setting names another server. (#2741)
+
+* renv now reads these Git remotes correctly: a URL with both a scheme and a
+  login, given with a sub-directory, as in
+  `git::ssh://git@example.com/team/repo.git:pkg`; a ref containing `/`, as
+  in `git::<url>@feature/branch`; a URL whose host name has capital letters;
+  and an `ssh://` URL without a `git::` prefix or `.git` suffix. Previously,
+  the sub-directory was taken as part of the repository's URL, such a ref
+  was rejected or read as part of the URL, and the last two were rejected or
+  read as GitHub remotes. (#2741)
+
 # renv 1.3.1
 
 * `renv::hydrate()` no longer reports packages that are already installed in
