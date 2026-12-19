@@ -2395,7 +2395,7 @@ renv_graph_install <- function(descriptions) {
         if (exitcode != "0") {
           writef("%s %s", boo(), format(pkgver, width = the$install_step_width))
           streamed <<- c(streamed, pkg)
-        } else if (!renv_download_archive_unconfirmed(destfile)) {
+        } else if (!renv_archive_suspicious(destfile)) {
           elapsed <- as.difftime(time, units = "secs")
           status <- sprintf("%s in %s", renv_pretty_bytes(size), renv_difftime_format_short(elapsed))
           writef("%s %s [%s]", yay(), format(pkgver, width = the$install_step_width), status)

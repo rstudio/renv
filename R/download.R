@@ -796,7 +796,7 @@ renv_download_parallel_status <- function(urls, destfiles) {
   for (i in which(ok)) {
 
     destfile <- destfiles[[i]]
-    if (!renv_download_archive_unconfirmed(destfile))
+    if (!renv_archive_suspicious(destfile))
       next
 
     status <- renv_download_check_archive(destfile)
@@ -813,14 +813,6 @@ renv_download_parallel_status <- function(urls, destfiles) {
   names(ok) <- names(urls) %||% urls
   ok
 
-}
-
-# report whether a file is named as an archive, but doesn't start like one.
-# the start of an archive can't always be read in this process, e.g. when R
-# can't decompress it, so only tar can say whether such a file is an archive
-renv_download_archive_unconfirmed <- function(destfile) {
-  renv_archive_type_ext(destfile) != "unknown" &&
-    is.null(renv_archive_type_sniff(destfile))
 }
 
 renv_download_parallel_sequential <- function(urls, destfiles, types, alternates = NULL) {
