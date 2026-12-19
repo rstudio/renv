@@ -1087,12 +1087,7 @@ renv_graph_bioconductor_use <- function(record, types) {
   renv_scope_options(repos = repos, scope = usage$scope)
   usage$used <- TRUE
 
-  version <- catch(renv_bioconductor_version(project = project))
-  if (inherits(version, "error"))
-    writef("- Using Bioconductor for package '%s'.", package)
-  else
-    writef("- Using Bioconductor %s for package '%s'.", version, package)
-
+  writef("- Using Bioconductor for package '%s'.", package)
   TRUE
 
 }
