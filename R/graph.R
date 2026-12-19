@@ -1731,18 +1731,6 @@ renv_graph_urls <- function(descriptions) {
     package <- desc$Package
     source <- renv_record_source(desc, normalize = TRUE)
 
-    # a repository package requested without a version that couldn't be
-    # described has no version to plan a download of. like a package whose
-    # URL can't be resolved, it is left to sequential retrieval
-    # https://github.com/rstudio/renv/issues/2716
-    undescribed <-
-      is.null(desc$Version) &&
-      isTRUE(attr(desc, "resolution_failed", exact = TRUE)) &&
-      source %in% c("repository", "bioconductor")
-
-    if (undescribed)
-      next
-
     # resolve download URL; on error the package falls through
     # to sequential retrieval which handles its own error reporting
     result[[package]] <- tryCatch(
@@ -1887,13 +1875,11 @@ renv_graph_url_repository <- function(desc) {
   }
 
   # no repository lists the version as that type. the repository it was
-  # described from, or the one a strict record names, may still list it as
-  # another type that may be installed
+  # described from may still list it as another type that may be installed
   # https://github.com/rstudio/renv/issues/2705
-  origin <- pinned %||% provenance
-  if (!is.null(origin)) {
+  if (!is.null(provenance)) {
     types <- renv_graph_url_repository_types()
-    described <- renv_graph_url_repository_provenance(desc, origin, types)
+    described <- renv_graph_url_repository_provenance(desc, provenance, types)
     if (!is.null(described))
       return(renv_graph_url_repository_record(desc, described))
   }

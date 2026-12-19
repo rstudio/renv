@@ -2109,36 +2109,6 @@ test_that("install() installs a package that a repository lists only as a binary
 
 })
 
-# https://github.com/rstudio/renv/issues/2716
-test_that("install() retrieves a package requested without a version that can't be described on its own", {
-
-  renv_tests_scope()
-  renv_scope_envvars(RENV_PATHS_CACHE = renv_scope_tempfile("renv-cache-"))
-  init(bare = TRUE)
-  project <- getwd()
-
-  descriptions <- list(
-    heredoc("
-      Package: crepe
-      Version: 1.0.0
-    ")
-  )
-
-  renv_tests_scope_repos_custom(descriptions)
-
-  # a version of it can still be found. no download of it is planned, as
-  # there is no version to plan one for, and it is retrieved on its own
-  local_mocked_bindings(
-    renv_graph_description_repository = function(...) {
-      stop("crepe can't be described")
-    }
-  )
-
-  install("crepe", project = project)
-  expect_equal(renv_package_version("crepe"), "1.0.0")
-
-})
-
 # https://github.com/rstudio/renv/issues/2614
 test_that("install() takes the newest version of a package in any repository", {
 
