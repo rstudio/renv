@@ -1285,6 +1285,75 @@ test_that("strict restores take the repository from the record, not its descript
 
 })
 
+# https://github.com/rstudio/renv/issues/2759
+test_that("strict restores download an older version as the binary that the recorded repository lists", {
+
+  skip_on_cran()
+  skip_if(identical(.Platform$pkgType, "source"))
+
+  renv_tests_scope()
+  project <- getwd()
+
+  descriptions <- list(
+    heredoc("
+      Package: tart
+      Version: 2.0.0
+    ")
+  )
+
+  repopath <- renv_tests_scope_repos_custom(descriptions)
+
+  # the repository has tart 1.0.0 in its archive, and as a binary
+  sources <- renv_scope_tempfile("renv-sources-")
+  ensure_directory(file.path(sources, "tart"))
+  description <- heredoc("
+    Package: tart
+    Version: 1.0.0
+  ")
+  writeLines(description, con = file.path(sources, "tart/DESCRIPTION"))
+
+  archive <- file.path(repopath, "src/contrib/Archive/tart")
+  ensure_directory(archive)
+  bincontrib <- paste0(repopath, contrib.url("", type = "binary"))
+  ensure_directory(bincontrib)
+
+  local({
+    renv_scope_wd(sources)
+    tar(file.path(archive, "tart_1.0.0.tar.gz"), "tart", compression = "gzip")
+
+    renv_scope_wd(bincontrib)
+    library <- renv_scope_tempfile("renv-library-")
+    ensure_directory(library)
+    package <- file.path(sources, "tart")
+    args <- c("CMD", "INSTALL", "--build", "-l", renv_shell_path(library), renv_shell_path(package))
+    renv_system_exec(R(), args)
+  })
+
+  type <- if (renv_platform_windows()) "win.binary" else "mac.binary"
+  tools::write_PACKAGES(bincontrib, type = type)
+
+  desc <- list(
+    Package    = "tart",
+    Version    = "1.0.0",
+    Source     = "Repository",
+    Repository = getOption("repos")[["CRAN"]]
+  )
+
+  renv_scope_options(pkgType = "both")
+  renv_scope_restore(project = project, strict = TRUE)
+  info <- renv_graph_url_repository(desc)
+  expect_equal(info$pkgtype, "binary")
+
+  # restore() plans the download from the package's description, which is
+  # read from the binary index
+  described <- renv_graph_description(desc)
+  attr(described, "record") <- desc
+  info <- renv_graph_url_repository(described)
+  expect_equal(info$pkgtype, "binary")
+  expect_match(info$url, "/bin/", fixed = TRUE)
+
+})
+
 test_that("strict restores upgrade a package within the recorded repository", {
 
   renv_tests_scope()
