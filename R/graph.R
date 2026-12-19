@@ -1887,11 +1887,14 @@ renv_graph_url_repository <- function(desc) {
   }
 
   # no repository lists the version as that type. the repository it was
-  # described from may still list it as another type that may be installed
+  # described from, or the one a strict record names, may still list it as
+  # another type that may be installed
   # https://github.com/rstudio/renv/issues/2705
-  if (!is.null(provenance)) {
+  # https://github.com/rstudio/renv/issues/2759
+  origin <- pinned %||% provenance
+  if (!is.null(origin)) {
     types <- renv_graph_url_repository_types()
-    described <- renv_graph_url_repository_provenance(desc, provenance, types)
+    described <- renv_graph_url_repository_provenance(desc, origin, types)
     if (!is.null(described))
       return(renv_graph_url_repository_record(desc, described))
   }
