@@ -1056,6 +1056,32 @@ test_that("invalid lockfiles don't prevent calls to snapshot", {
 
 })
 
+test_that("merge conflicts in renv.lock are reported only by calls that read it (#2710)", {
+
+  skip_on_cran()
+  renv_tests_scope("bread")
+  init()
+  snapshot(lockfile = "other.lock")
+
+  contents <- heredoc('
+    <<<<<<< HEAD
+    {}
+    =======
+    {}
+    >>>>>>> other
+  ')
+
+  writeLines(contents, con = "renv.lock")
+  renv_scope_options(renv.verbose = TRUE, renv.caution.verbose = TRUE)
+
+  output <- capture.output(restore(lockfile = "other.lock"))
+  expect_length(grep("merge conflict markers", output), 0L)
+
+  output <- capture.output(suppressWarnings(snapshot()))
+  expect_length(grep("merge conflict markers", output), 1L)
+
+})
+
 test_that("package records with erroneous CRAN RemoteRepos are handled", {
 
   skip_on_cran()

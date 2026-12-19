@@ -715,6 +715,10 @@ configuration option).
   at its default, as setting the R option to `NULL` does. Previously, renv
   used an empty value and warned that it was invalid. (#2628)
 
+* When `renv.lock` contains merge conflict markers, `renv::snapshot()` now
+  reports them once, and `renv::restore()` of another lockfile no longer
+  reports them. (#2710)
+
 * `renv::snapshot()` now shows the new R version when the lockfile records
   its R version as an empty array. Previously, it reported that the R version
   would be updated without saying to what. (#2730)
