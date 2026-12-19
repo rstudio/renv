@@ -80,6 +80,10 @@
   mirror Positron sets by default. Repositories set in Positron's settings,
   or with `options(repos = ...)`, are used as-is. (#1963)
 
+* Git remotes can now name a repository on the local file system, with a
+  `file://` URL or an absolute path; for example,
+  `renv::install("git::/path/to/repo@main")`. (#2754)
+
 * The "Installing packages" vignette now describes how to set up a project's
   repositories so that binary packages are installed on Windows, macOS and
   Linux alike. See `vignette("package-install", package = "renv")`. (#1052)
