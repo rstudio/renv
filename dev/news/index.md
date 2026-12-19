@@ -128,8 +128,12 @@
   package, as that package would fail to load. Previously, they reported
   the unmet requirement and went on to install the other packages. An
   unmet requirement in the project’s own `DESCRIPTION` is still only
-  reported. ([\#2658](https://github.com/rstudio/renv/issues/2658),
-  [\#2700](https://github.com/rstudio/renv/issues/2700))
+  reported. To install the other updates, leave out the update that
+  can’t be installed, and any update that needs it, with
+  `renv::update(exclude = )`.
+  ([\#2658](https://github.com/rstudio/renv/issues/2658),
+  [\#2700](https://github.com/rstudio/renv/issues/2700),
+  [\#2745](https://github.com/rstudio/renv/issues/2745))
 
 - On Linux, a binary package load failure now suggests installing the
   system library that provides the missing shared object.
