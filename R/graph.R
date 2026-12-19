@@ -434,17 +434,39 @@ renv_graph_description_repository <- function(record, cache = FALSE) {
   repos <- renv_restore_strict_repository(record)
   prefer <- if (is.null(repos)) record[["Repository"]]
 
-  entry <- catch(
-    renv_available_packages_entry(
-      package = package,
-      type    = type,
-      filter  = version,
-      repos   = repos,
-      prefer  = prefer
-    )
-  )
+  # a repository may list a package only as a binary. when binaries may be
+  # installed, look for one before asking the cellar. the repository named in
+  # the request is looked in for each type before another repository is used
+  # https://github.com/rstudio/renv/issues/2716
+  lookups <- type
+  if (is.null(the$install_pkg_type))
+    lookups <- union(type, renv_graph_url_repository_types())
 
-  if (!inherits(entry, "error")) {
+  entry <- NULL
+  for (lookup in lookups) {
+
+    found <- catch(
+      renv_available_packages_entry(
+        package = package,
+        type    = lookup,
+        filter  = version,
+        repos   = repos,
+        prefer  = prefer
+      )
+    )
+
+    if (inherits(found, "error"))
+      next
+
+    entry <- entry %||% found
+    if (is.null(prefer) || identical(found$Name, prefer)) {
+      entry <- found
+      break
+    }
+
+  }
+
+  if (!is.null(entry)) {
 
     if (is.null(version))
       entry <- renv_graph_description_repository_latest(entry, repos, prefer)
@@ -548,7 +570,9 @@ renv_graph_description_repository <- function(record, cache = FALSE) {
 #   https://github.com/rstudio/renv/issues/2608
 #
 # 'prefer' is the repository named in the request, if any ("REPO::package").
-# the version it has is kept while it can be downloaded as the type selected
+# when 'entry' is from that repository, the package selected from that
+# repository's packages alone is described
+# https://github.com/rstudio/renv/issues/2718
 renv_graph_description_repository_latest <- function(entry, repos, prefer) {
 
   package <- entry$Package
@@ -569,19 +593,35 @@ renv_graph_description_repository_latest <- function(entry, repos, prefer) {
 
   type <- attr(latest, "type", exact = TRUE)
 
-  if (!is.null(prefer)) {
+  if (!is.null(prefer) && identical(entry$Name, prefer)) {
 
-    described <- catch(
-      renv_available_packages_entry(
+    named <- renv_graph_provenance(entry$Repository, entry$Name)
+    chosen <- catch(
+      renv_available_packages_latest_repos(
         package = package,
-        type    = type,
-        repos   = repos,
-        filter  = entry$Version
+        type    = the$install_pkg_type,
+        repos   = named
       )
     )
 
-    if (!inherits(described, "error"))
-      return(entry)
+    if (!inherits(chosen, "error") && !is.null(chosen)) {
+
+      if (identical(chosen$Version, entry$Version))
+        return(entry)
+
+      described <- catch(
+        renv_available_packages_entry(
+          package = package,
+          type    = attr(chosen, "type", exact = TRUE),
+          repos   = named,
+          filter  = chosen$Version
+        )
+      )
+
+      if (!inherits(described, "error"))
+        return(described)
+
+    }
 
   }
 
@@ -594,8 +634,6 @@ renv_graph_description_repository_latest <- function(entry, repos, prefer) {
     )
   )
 
-  # the package selected can be one that only the cellar has, which no
-  # repository lists. 'entry' is kept then, and is what gets installed
   if (inherits(selected, "error"))
     return(entry)
 
@@ -1856,6 +1894,16 @@ renv_graph_url_repository <- function(desc) {
 
   }
 
+  # no repository lists the version as that type. the repository it was
+  # described from may still list it as another type that may be installed
+  # https://github.com/rstudio/renv/issues/2705
+  if (!is.null(provenance)) {
+    types <- renv_graph_url_repository_types()
+    described <- renv_graph_url_repository_provenance(desc, provenance, types)
+    if (!is.null(described))
+      return(renv_graph_url_repository_record(desc, described))
+  }
+
   # the requested version is not in current available packages; fall back to
   # sequential retrieval for a record pinned to a commit
   if (commit)
@@ -1959,6 +2007,15 @@ renv_graph_url_repository_described <- function(desc, record, provenance) {
     return(record)
 
   types <- unique(c(type, desc$Type %||% "source"))
+  renv_graph_url_repository_provenance(desc, provenance, types)
+
+}
+
+# the package of the version described in the repository it was described
+# from, of the first of 'types' that may be installed and that declares the
+# dependencies described; NULL when that repository doesn't list one
+renv_graph_url_repository_provenance <- function(desc, provenance, types) {
+
   for (type in intersect(types, renv_graph_url_repository_types())) {
 
     entry <- catch(renv_available_packages_entry(

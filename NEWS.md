@@ -80,6 +80,10 @@
   mirror Positron sets by default. Repositories set in Positron's settings,
   or with `options(repos = ...)`, are used as-is. (#1963)
 
+* Git remotes can now name a repository on the local file system, with a
+  `file://` URL or an absolute path; for example,
+  `renv::install("git::/path/to/repo@main")`. (#2754)
+
 * The "Installing packages" vignette now describes how to set up a project's
   repositories so that binary packages are installed on Windows, macOS and
   Linux alike. See `vignette("package-install", package = "renv")`. (#1052)
@@ -93,7 +97,9 @@
   requirement of another package, as that package would fail to load.
   Previously, they reported the unmet requirement and went on to install the
   other packages. An unmet requirement in the project's own `DESCRIPTION` is
-  still only reported. (#2658, #2700)
+  still only reported. To install the other updates, leave out the update
+  that can't be installed, and any update that needs it, with
+  `renv::update(exclude = )`. (#2658, #2700, #2745)
 
 * On Linux, a binary package load failure now suggests installing the system
   library that provides the missing shared object. (#1834)
@@ -306,10 +312,15 @@
 * Fixed an issue where `renv::install()` and `renv::restore()` could install
   a package from an incomplete download, such as when the server closed the
   connection early, and keep the incomplete archive in renv's download cache.
-  Such a package is now downloaded again on its own. When renv uses the
-  `curl` program to download packages, this requires curl 7.75.0 or later.
-  With the `libcurl` download method, a failed download also no longer
-  stops the other downloads in progress. (#2701)
+  Such a package is now downloaded again on its own. With the `libcurl`
+  download method, a failed download also no longer stops the other
+  downloads in progress. (#2701)
+
+* renv now downloads packages in parallel with the `curl` program only when
+  it is curl 7.75.0 or later, and one at a time with older versions. With
+  curl 7.66.0 to 7.74.0, renv could not read what curl reported about each
+  download: packages were not listed as they arrived or, with R older than
+  4.0, each was shown as failed. (#2752)
 
 * On Windows, renv no longer sets the `TAR` environment variable to
   `internal` for the whole R session. Doing so kept `install.packages()`
@@ -409,6 +420,18 @@
   repositories have: an older version, as requested by a lockfile or with
   `renv::install("<package>@<version>")`, can still be downloaded from
   another repository's package of that version. (#2684)
+
+* Fixed an issue where `renv::install()` could not install a package that a
+  repository listed only as a binary, as some internal repositories do. It
+  failed with the error `zero-length 'path' argument`, or installed an older
+  version of the package from the cellar. (#2716)
+
+* Fixed an issue where `renv::install("<repository>::<package>")` installed
+  another repository's newer binary when the repository named had the
+  package only as source. The version that the repository named supplies is
+  now installed, and downloaded from that repository. When that repository
+  doesn't have the package, the newest version in any repository is
+  installed. (#2718)
 
 ## pak integration
 
@@ -513,6 +536,11 @@ configuration option).
   replace renv's own (see `?renv::dependencies`). A package inferred from a
   `renv.dependencies.implied` rule that is only met by development
   dependencies is now itself a development dependency. (#2677, #2704)
+
+* `renv::dependencies()` now infers duckdb from a call to
+  `arrow::to_duckdb()`, which opens a duckdb connection. arrow only suggests
+  duckdb, so a project that didn't otherwise use duckdb could restore a
+  library where `arrow::to_duckdb()` failed. (#2742)
 
 * `renv::dependencies()` is now substantially faster: about four times
   faster on a project containing the sources of several large packages.

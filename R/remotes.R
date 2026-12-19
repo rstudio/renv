@@ -282,6 +282,42 @@ renv_remotes_parse_git <- function(spec) {
 
 }
 
+# a git repository on the local file system, named by a 'file://' URL or an
+# absolute path; the 'git::' prefix is required, as a path alone names a local
+# package source
+renv_remotes_parse_git_local <- function(spec) {
+
+  pattern <- paste0(
+    "^",
+    "(?:([[:alpha:]][[:alnum:].]*[[:alnum:]])=)?",  # optional package name
+    "(git)::",                                      # git prefix
+    "(",                                            # URL start
+      "(?:file://)?",                               #   optional scheme
+      "(",                                          #   path start
+        "(?:/?[[:alpha:]]:)?",                      #     optional Windows drive
+        "[/\\\\][^@#:]+",                           #     the rest of the path
+      ")",                                          #   path end
+    ")",                                            # URL end
+    "(?::([^@#:]+))?",                              # optional sub-directory
+    "(?:@([^@#:]+))?",                              # optional ref (e.g. branch or commit)
+    "$"
+  )
+
+  fields <- c("spec", "package", "type", "url", "repo", "subdir", "ref")
+  remote <- renv_remotes_parse_impl(spec, pattern, fields)
+
+  # record a path as a URL: retrieval takes a 'RemoteUrl' that exists on disk
+  # as a package source, which here would be the working tree, not the ref
+  if (!startsWith(remote$url, "file://")) {
+    path <- chartr("\\", "/", remote$url)
+    prefix <- if (startsWith(path, "/")) "file://" else "file:///"
+    remote$url <- paste0(prefix, path)
+  }
+
+  renv_remotes_parse_finalize(remote)
+
+}
+
 # NOTE: to avoid ambiguity with git remote specs, we require URL
 # remotes to begin with a 'url::' prefix
 renv_remotes_parse_url <- function(spec) {
@@ -366,6 +402,10 @@ renv_remotes_parse <- function(spec) {
     remote$type <- remote$type %||% "git"
     return(remote)
   }
+
+  remote <- catch(renv_remotes_parse_git_local(spec))
+  if (!inherits(remote, "error"))
+    return(remote)
 
   stopf("failed to parse remote spec '%s'", spec)
 

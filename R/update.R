@@ -289,6 +289,13 @@ renv_update_find <- function(records) {
 #' package once binaries of its new version are available for each of those
 #' platforms.
 #'
+#' If an update needs a newer version of an installed package, and renv keeps
+#' the installed version because it has no newer one to install, `update()`
+#' stops before installing anything.
+#' `update(check = TRUE)` still lists such an update. To install the other
+#' updates, use `exclude` to leave out that update and any update that needs
+#' it.
+#'
 #' @inherit renv-params
 #'
 #' @param packages A character vector of \R packages to update. When `NULL`

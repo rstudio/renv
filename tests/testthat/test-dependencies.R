@@ -1120,6 +1120,17 @@ test_that("dependencies() infers dbplyr from calls to tbl(), copy_to() and their
 
 })
 
+test_that("dependencies() infers duckdb from calls to arrow::to_duckdb()", {
+
+  # https://github.com/rstudio/renv/issues/2742
+  file <- renv_scope_tempfile("renv-test-", fileext = ".R")
+  writeLines('arrow::to_duckdb(dataset)', con = file)
+
+  deps <- dependencies(file, quiet = TRUE)
+  expect_setequal(deps$Package, c("arrow", "dbplyr", "duckdb"))
+
+})
+
 test_that("using dplyr on the result of a SQL query does not imply dbplyr", {
 
   # https://github.com/rstudio/renv/issues/2677
