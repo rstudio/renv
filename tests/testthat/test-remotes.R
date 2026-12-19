@@ -311,6 +311,18 @@ test_that("git URLs with a login, and refs containing '/', are parsed (#2741)", 
   expect_equal(remote$subdir, "pkg")
   expect_equal(remote$ref, "feature/branch")
 
+  # so are URLs with a port, which the scp-like pattern used to read
+  remote <- renv_remotes_parse("git::ssh://git@Git.Example.com:2222/team/repo.git:pkg@main")
+  expect_equal(remote$url, "ssh://git@Git.Example.com:2222/team/repo.git")
+  expect_equal(remote$subdir, "pkg")
+  expect_equal(remote$ref, "main")
+
+  remote <- renv_remotes_parse("ssh://alice@example.com:2222/team/repo:pkg@main")
+  expect_equal(remote$type, "git")
+  expect_equal(remote$url, "ssh://alice@example.com:2222/team/repo")
+  expect_equal(remote$subdir, "pkg")
+  expect_equal(remote$ref, "main")
+
 })
 
 test_that("git remotes are pinned to the commit they were installed from", {
