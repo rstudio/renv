@@ -670,12 +670,9 @@ renv_sysreqs_type <- function() {
   distro <- the$distro
   if (!is.null(distro)) {
 
+    # rules names, not os-release IDs; see renv_platform_distro()
     deb <- c("debian", "ubuntu")
-    rpm <- c(
-      "centos", "fedora", "opensuse", "opensuse-leap",
-      "opensuse-tumbleweed", "redhat", "rocky", "rockylinux",
-      "sle", "sles"
-    )
+    rpm <- c("centos", "fedora", "opensuse", "redhat", "rockylinux", "sle")
 
     type <- case(
       distro %in% deb ~ "deb",

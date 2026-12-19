@@ -211,6 +211,31 @@ test_that("distributions are matched by their os-release ID", {
 
 })
 
+# https://github.com/rstudio/renv/issues/2753
+test_that("the package type is known for each os-release ID", {
+
+  expected <- c(
+    "almalinux"           = "rpm",
+    "centos"              = "rpm",
+    "debian"              = "deb",
+    "fedora"              = "rpm",
+    "opensuse-leap"       = "rpm",
+    "opensuse-tumbleweed" = "rpm",
+    "rhel"                = "rpm",
+    "rocky"               = "rpm",
+    "sles"                = "rpm",
+    "ubuntu"              = "deb"
+  )
+
+  actual <- map_chr(names(expected), function(id) {
+    renv_scope_binding(the, "distro", renv_platform_distro(id))
+    renv_sysreqs_type()
+  })
+
+  expect_equal(actual, expected)
+
+})
+
 test_that("sysreqs() resolves packages from the project lockfile", {
 
   skip_on_cran()
