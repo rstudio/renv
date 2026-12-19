@@ -449,8 +449,12 @@ test_that("install() uses Bioconductor for a dependency that only it has", {
   expect_true(renv_package_installed("BiocVersion"))
 
   # a package excluded from the install is left out of it
-  graph <- renv_graph_init("amazake", excluded = "BiocVersion", biocmanager = TRUE)
+  graph <- local(renv_graph_init("amazake", excluded = "BiocVersion", biocmanager = TRUE))
   expect_setequal(names(graph), c("amazake", "koji", "BiocManager"))
+
+  # restore() asks for neither, as it installs only what the lockfile records
+  graph <- local(renv_graph_init("amazake"))
+  expect_setequal(names(graph), c("amazake", "koji"))
 
 })
 
@@ -572,6 +576,13 @@ test_that("Bioconductor is left alone when it doesn't have the package or is dis
   expect_named(graph, "tempe")
   expect_identical(getOption("repos"), repos)
   expect_error(install("tempe"), "Bioconductor doesn.t have it either")
+
+  # also after a package that Bioconductor has put it in use
+  for (packages in list(c("tempe", "tempeh"), c("tempeh", "tempe"))) {
+    graph <- local(renv_graph_init(packages))
+    error <- attr(graph$tempe, "resolution_error", exact = TRUE)
+    expect_match(error, "Bioconductor doesn't have it either")
+  }
 
   # nor for a request that names a version or a repository
   for (spec in c("tempeh@1.0.0", "CRAN::tempeh")) {
@@ -743,6 +754,25 @@ test_that("the catalog of Bioconductor's packages tells which releases have a pa
   )
 
   expect_identical(renv_bioconductor_catalog_has("limmma"), NA)
+
+})
+
+test_that("the catalog follows the project's release, then BiocVersion's", {
+
+  skip_on_cran()
+  renv_tests_scope()
+  init(bare = TRUE)
+
+  renv_tests_scope_repos_custom(list("Package: BiocVersion\nVersion: 3.20.0"))
+  install("BiocVersion")
+  renv_scope_options(renv.bioconductor.version = NULL)
+
+  # AssessORFData is in 3.19 and 3.24, but not 3.20
+  settings$bioconductor.version("3.19")
+  expect_true(renv_bioconductor_catalog_has("AssessORFData"))
+
+  settings$bioconductor.version(NULL)
+  expect_false(renv_bioconductor_catalog_has("AssessORFData"))
 
 })
 

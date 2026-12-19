@@ -1057,9 +1057,9 @@ renv_graph_description_bioconductor_git <- function(record) {
 # https://github.com/rstudio/renv/issues/2771
 renv_graph_bioconductor_use <- function(record, types) {
 
-  # only while resolving a graph, until Bioconductor is in use or unreachable
+  # only while resolving a graph, until Bioconductor is unreachable
   usage <- the$graph_bioconductor
-  if (is.null(usage) || usage$used || usage$failed)
+  if (is.null(usage) || usage$failed)
     return(FALSE)
 
   # a request naming a version or a repository, such as a lockfile record,
@@ -1073,6 +1073,14 @@ renv_graph_bioconductor_use <- function(record, types) {
   if (!plain)
     return(FALSE)
 
+  # Bioconductor that this graph put in use was among the repositories that
+  # don't have the package
+  package <- record$Package
+  if (usage$used) {
+    usage$missing <- c(usage$missing, package)
+    return(FALSE)
+  }
+
   # Bioconductor already in use doesn't have the package either
   project <- usage$project
   active <- any(grepl("^BioC", names(getOption("repos"))))
@@ -1081,8 +1089,8 @@ renv_graph_bioconductor_use <- function(record, types) {
 
   # a package that the catalog of Bioconductor's packages renv bundles says
   # Bioconductor doesn't have, such as a typo, isn't looked for there
-  package <- record$Package
-  if (identical(renv_bioconductor_catalog_has(package, project = project), FALSE)) {
+  listed <- renv_bioconductor_catalog_has(package, project = project)
+  if (identical(listed, FALSE)) {
     usage$missing <- c(usage$missing, package)
     return(FALSE)
   }
@@ -1105,9 +1113,12 @@ renv_graph_bioconductor_use <- function(record, types) {
     return(FALSE)
   }
 
+  # a package that the catalog lists, but that isn't found, may only be in
+  # an index that couldn't be read, or not of a type asked for
   entry <- renv_graph_description_repository_entry(package, NULL, repos, NULL, types)
   if (is.null(entry)) {
-    usage$missing <- c(usage$missing, package)
+    if (!isTRUE(listed))
+      usage$missing <- c(usage$missing, package)
     return(FALSE)
   }
 

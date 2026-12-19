@@ -464,15 +464,23 @@ renv_bioconductor_catalog_update <- function(from = "3.8") {
 renv_bioconductor_catalog_update_packages <- function(release) {
 
   repos <- c("bioc", "data/annotation", "data/experiment", "workflows", "books")
-  urls <- sprintf("https://bioconductor.org/packages/%s/%s/src/contrib/PACKAGES", release, repos)
 
   packages <- character()
-  for (url in urls) {
+  for (repo in repos) {
 
-    # older releases don't have every repository
+    url <- sprintf("https://bioconductor.org/packages/%s/%s/src/contrib/PACKAGES", release, repo)
+
+    # older releases don't have every repository (3.8 has no books), but
+    # every release has software packages. any other failure stops the
+    # update, rather than leave a repository's packages out of the catalog
     text <- tryCatch(
       readLines(url, warn = FALSE),
-      condition = function(cnd) character()
+      condition = function(cnd) {
+        absent <- grepl("404 Not Found", conditionMessage(cnd), fixed = TRUE)
+        if (!absent || identical(repo, "bioc"))
+          stop(conditionMessage(cnd), call. = FALSE)
+        character()
+      }
     )
 
     fields <- grep("^Package:", text, value = TRUE)
