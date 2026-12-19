@@ -517,3 +517,91 @@ test_that("Bioconductor is left alone when it doesn't have the package or is dis
   expect_false(renv_package_installed("BiocVersion"))
 
 })
+
+test_that("init() installs a package that only Bioconductor has", {
+
+  skip_on_cran()
+  renv_tests_scope("shoyu")
+
+  renv_tests_scope_bioconductor_only(list(heredoc('
+    Package: shoyu
+    Version: 1.0.0
+    biocViews: Software
+    Repository: Bioconductor 3.24
+  ')))
+
+  init()
+
+  expect_true(renv_package_installed("shoyu"))
+  expect_true(renv_package_installed("BiocVersion"))
+
+  lockfile <- renv_lockfile_read("renv.lock")
+  expect_equal(lockfile$Packages$shoyu$Source, "Bioconductor")
+  expect_equal(lockfile$Bioconductor$Version, "3.24")
+
+})
+
+test_that("the packages installed with one from Bioconductor are asked for once", {
+
+  skip_on_cran()
+  renv_tests_scope()
+  init(bare = TRUE)
+
+  renv_tests_scope_bioconductor_only(list(heredoc('
+    Package: kombu
+    Version: 1.0.0
+  ')))
+
+  # a record that the graph skips, as it's for another operating system
+  altos <- if (renv_platform_unix()) "windows" else "unix"
+  records <- list(
+    BiocVersion = list(
+      Package = "BiocVersion",
+      Version = "3.24.0",
+      Source  = "Repository",
+      OS_type = altos
+    )
+  )
+
+  graph <- renv_graph_init("kombu", records = records)
+  expect_setequal(names(graph), c("kombu", "BiocManager"))
+
+})
+
+test_that("BiocManager is installed without the packages it suggests", {
+
+  skip_on_cran()
+  renv_tests_scope()
+  init(bare = TRUE)
+
+  # Bioconductor, standing in, has the package and BiocVersion ...
+  renv_tests_scope_repos_custom(list(
+    "Package: dashi\nVersion: 1.0.0\nbiocViews: Software",
+    "Package: BiocVersion\nVersion: 3.24.0"
+  ))
+
+  bioc <- getOption("repos")[["CRAN"]]
+
+  # ... and the active repository has BiocManager, which suggests BiocVersion
+  renv_tests_scope_repos_custom(list(heredoc('
+    Package: BiocManager
+    Version: 1.30.26
+    Suggests: BiocVersion
+  ')))
+
+  renv_scope_options(renv.bioconductor.version = "3.24")
+  local_mocked_bindings(renv_bioconductor_repos_biocmanager = function(version) {
+    c(BioCsoft = bioc)
+  })
+
+  # suggested packages are installed too, but BiocManager is installed without
+  # BiocVersion, which only Bioconductor has
+  settings$package.dependency.fields(c("Imports", "Depends", "LinkingTo", "Suggests"))
+
+  install("dashi")
+
+  expect_true(renv_package_installed("dashi"))
+  expect_true(renv_package_installed("BiocManager"))
+  expect_true(renv_package_installed("BiocVersion"))
+
+})
