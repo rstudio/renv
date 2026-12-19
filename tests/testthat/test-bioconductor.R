@@ -818,6 +818,26 @@ test_that("a package that the catalog doesn't list isn't looked for in Bioconduc
 
 })
 
+test_that("the catalog doesn't speak for Bioconductor that the project put in use", {
+
+  skip_on_cran()
+  renv_tests_scope()
+  init(bare = TRUE)
+
+  # Bioconductor's repositories, as load() sets them for the release that a
+  # lockfile names, which may not be the release the catalog would take
+  renv_tests_scope_repos_custom(list("Package: tempeh\nVersion: 1.0.0"))
+  bioc <- getOption("repos")[["CRAN"]]
+  renv_scope_options(
+    repos                     = c(getOption("repos"), BioCsoft = bioc),
+    renv.bioconductor.version = "3.24"
+  )
+
+  error <- expect_error(install("limmma"))
+  expect_false(grepl("Bioconductor", conditionMessage(error)))
+
+})
+
 test_that("a local copy of a Bioconductor package installs BiocManager and BiocVersion too", {
 
   skip_on_cran()

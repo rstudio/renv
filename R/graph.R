@@ -1120,6 +1120,13 @@ renv_graph_bioconductor_lacks <- function(record) {
   if (is.null(usage) || !renv_bioconductor_enabled(project = usage$project))
     return(FALSE)
 
+  # the catalog takes the release that this graph would put in use, but one
+  # the project put in use already may be another, such as the release that
+  # load() takes from a lockfile
+  active <- any(grepl("^BioC", names(getOption("repos"))))
+  if (active && !usage$used)
+    return(FALSE)
+
   source <- renv_record_source(record, normalize = TRUE)
   if (!identical(source, "repository"))
     return(FALSE)
