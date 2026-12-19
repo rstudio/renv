@@ -284,6 +284,64 @@ test_that("we can parse remotes containing multiple '@'s", {
 
 })
 
+test_that("git remotes can name a repository on the local file system", {
+
+  fields <- c("package", "type", "url", "repo", "subdir", "ref")
+
+  remote <- renv_remotes_parse("bread=git::file:///srv/git/bread.git:pkg@release")
+  expect_identical(remote[fields], list(
+    package = "bread",
+    type    = "git",
+    url     = "file:///srv/git/bread.git",
+    repo    = "/srv/git/bread.git",
+    subdir  = "pkg",
+    ref     = "release"
+  ))
+
+  # a path is passed to git as a 'file://' URL
+  remote <- renv_remotes_parse("git::/srv/git/bread.git:pkg@release")
+  expect_identical(remote$url, "file:///srv/git/bread.git")
+  expect_identical(remote[c("subdir", "ref")], list(subdir = "pkg", ref = "release"))
+
+  remote <- renv_remotes_parse("git::file:///C:/git/bread:pkg@release")
+  expect_identical(remote[c("url", "subdir", "ref")], list(
+    url    = "file:///C:/git/bread",
+    subdir = "pkg",
+    ref    = "release"
+  ))
+
+  remote <- renv_remotes_parse("git::C:\\git\\bread@release")
+  expect_identical(remote[c("url", "ref")], list(
+    url = "file:///C:/git/bread",
+    ref = "release"
+  ))
+
+  skip_on_cran()
+  skip_if(!nzchar(Sys.which("git")), "git is not installed")
+
+  # use a separate cache, since the version of 'bread' installed here would
+  # otherwise shadow those from the test repositories in later tests
+  renv_tests_scope(isolated = TRUE)
+  init()
+
+  # the repository has 'bread' 0.5.0 checked out, and 1.0.0 on 'release'
+  remote <- renv_tests_git_remote()
+
+  record <- renv_remotes_resolve(paste0("git::", remote$url, "@release"))
+  expect_identical(record$Version, "1.0.0")
+  expect_identical(record$RemoteSha, remote$shas$release)
+
+  # a path installs the requested ref, not the checked-out working tree
+  path <- renv_path_normalize(remote$repo)
+  install(paste0("git::", path, "@release"))
+
+  desc <- renv_description_read(package = "bread")
+  expect_identical(desc$Version, "1.0.0")
+  expect_identical(desc$RemoteType, "git")
+  expect_identical(desc$RemoteSha, remote$shas$release)
+
+})
+
 test_that("git remotes are pinned to the commit they were installed from", {
 
   skip_on_cran()
