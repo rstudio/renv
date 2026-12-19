@@ -514,6 +514,11 @@ configuration option).
   `renv.dependencies.implied` rule that is only met by development
   dependencies is now itself a development dependency. (#2677, #2704)
 
+* `renv::dependencies()` now infers duckdb from a call to
+  `arrow::to_duckdb()`, which opens a duckdb connection. arrow only suggests
+  duckdb, so a project that didn't otherwise use duckdb could restore a
+  library where `arrow::to_duckdb()` failed. (#2742)
+
 * `renv::dependencies()` is now substantially faster: about four times
   faster on a project containing the sources of several large packages.
 
