@@ -278,13 +278,27 @@ test_that("renv_curl_version returns a valid numeric_version", {
 
 test_that("renv_download_parallel_method respects renv_download_method", {
 
-  # when download method is curl and version supports --parallel
+  # when download method is curl, and curl reports each transfer's exit code
   local({
     renv_scope_envvars(RENV_DOWNLOAD_METHOD = "curl")
-    version <- catch(renv_curl_version())
-    has_parallel <- !inherits(version, "error") && version >= "7.66.0"
-    expected <- if (has_parallel) "curl" else "sequential"
-    expect_equal(renv_download_parallel_method(), expected)
+    renv_scope_binding(
+      envir       = asNamespace("renv"),
+      symbol      = "renv_curl_version",
+      replacement = function() numeric_version("7.75.0")
+    )
+    expect_equal(renv_download_parallel_method(), "curl")
+  })
+
+  # curl 7.66.0 to 7.74.0 can download in parallel, but can't report that
+  # https://github.com/rstudio/renv/issues/2752
+  local({
+    renv_scope_envvars(RENV_DOWNLOAD_METHOD = "curl")
+    renv_scope_binding(
+      envir       = asNamespace("renv"),
+      symbol      = "renv_curl_version",
+      replacement = function() numeric_version("7.74.0")
+    )
+    expect_equal(renv_download_parallel_method(), "sequential")
   })
 
   # when download method is libcurl
@@ -338,9 +352,7 @@ test_that("renv_download_parallel works with curl backend", {
   skip_if_not_installed("webfakes")
   skip_if_not(nzchar(Sys.which("curl")))
 
-  version <- catch(renv_curl_version())
-  skip_if(inherits(version, "error") || version < "7.66.0",
-          "curl >= 7.66.0 required for --parallel")
+  skip_if(is.null(renv_download_parallel_supported_curl()), "curl can't download in parallel")
 
   app <- webfakes::new_app_process(webfakes::httpbin_app())
 
@@ -380,9 +392,7 @@ test_that("renv_download_parallel downloads in this session when its helper isn'
   skip_if_not_installed("webfakes")
   skip_if_not(nzchar(Sys.which("curl")))
 
-  version <- catch(renv_curl_version())
-  skip_if(inherits(version, "error") || version < "7.66.0",
-          "curl >= 7.66.0 required for --parallel")
+  skip_if(is.null(renv_download_parallel_supported_curl()), "curl can't download in parallel")
 
   app <- webfakes::new_app_process(webfakes::httpbin_app())
 
@@ -594,10 +604,8 @@ test_that("parallel downloads fail for a transfer that was cut short", {
   )
   types <- rep("repository", 2L)
 
-  # curl reports the exit code of each transfer since 7.75.0
   backends <- list()
-  version <- catch(renv_curl_version())
-  if (!inherits(version, "error") && version >= "7.75.0")
+  if (!is.null(renv_download_parallel_supported_curl()))
     backends$curl <- renv_download_parallel_curl
   if (!is.null(renv_download_parallel_supported_libcurl()) && capabilities("libcurl"))
     backends$libcurl <- renv_download_parallel_libcurl
@@ -643,9 +651,7 @@ test_that("a parallel transfer that fails before data arrives leaves an earlier 
   skip_on_cran()
   skip_if_not_installed("webfakes")
 
-  version <- catch(renv_curl_version())
-  skip_if(inherits(version, "error") || version < "7.75.0",
-          "curl >= 7.75.0 required for per-transfer exit codes")
+  skip_if(is.null(renv_download_parallel_supported_curl()), "curl can't download in parallel")
 
   renv_scope_tempdir()
   dir.create("pkg")

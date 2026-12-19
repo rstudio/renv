@@ -155,6 +155,12 @@
       The version of R recorded in the lockfile will be updated:
       - R   [4.1 -> 4.2]
       
+    Code
+      renv_snapshot_report_actions(list(), Rempty, R4.2)
+    Output
+      The version of R recorded in the lockfile will be updated:
+      - R   [* -> 4.2]
+      
 
 # user can choose to install missing packages
 

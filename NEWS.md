@@ -80,6 +80,10 @@
   mirror Positron sets by default. Repositories set in Positron's settings,
   or with `options(repos = ...)`, are used as-is. (#1963)
 
+* Git remotes can now name a repository on the local file system, with a
+  `file://` URL or an absolute path; for example,
+  `renv::install("git::/path/to/repo@main")`. (#2754)
+
 * The "Installing packages" vignette now describes how to set up a project's
   repositories so that binary packages are installed on Windows, macOS and
   Linux alike. See `vignette("package-install", package = "renv")`. (#1052)
@@ -93,7 +97,9 @@
   requirement of another package, as that package would fail to load.
   Previously, they reported the unmet requirement and went on to install the
   other packages. An unmet requirement in the project's own `DESCRIPTION` is
-  still only reported. (#2658, #2700)
+  still only reported. To install the other updates, leave out the update
+  that can't be installed, and any update that needs it, with
+  `renv::update(exclude = )`. (#2658, #2700, #2745)
 
 * On Linux, a binary package load failure now suggests installing the system
   library that provides the missing shared object. (#1834)
@@ -232,6 +238,19 @@
   `renv::install("<package>@<version>")` or a lockfile record, and a version
   that a dependency requires when the repositories do not have one. (#2666)
 
+* A binary package from the cellar, installed for a version that a
+  repository has only as source, is now recorded as coming from that
+  repository. Previously, `renv::snapshot()` recorded the cellar's path as
+  the package's repository, so the lockfile held a path specific to one
+  machine, and restoring it elsewhere printed download errors for that path.
+  (#2717)
+
+* A package that is downloaded again after its first download fails is now
+  installed with `Remote` fields naming the repository it was resolved from.
+  Previously, it had none, and `renv::snapshot()` recorded the first
+  repository listing its version, which need not be the one requested with
+  `renv::install("<repository>::<package>")`. (#2729)
+
 * renv no longer contacts <https://crandb.r-pkg.org> when the
   `renv.config.crandb.enabled` option is set to `FALSE`, and otherwise stops
   querying it for the rest of the R session, with a warning, once it cannot
@@ -287,15 +306,21 @@
 * Fixed an issue where `renv::install()` and `renv::restore()` could save a
   downloaded file that was not a package archive, such as an error page
   served in its place, to renv's download cache. Such a file is now
-  downloaded again on its own, and rejected. (#2662)
+  downloaded again on its own, and rejected, and its package is no longer
+  shown as downloaded while it is checked. (#2662, #2706)
 
 * Fixed an issue where `renv::install()` and `renv::restore()` could install
   a package from an incomplete download, such as when the server closed the
   connection early, and keep the incomplete archive in renv's download cache.
-  Such a package is now downloaded again on its own. When renv uses the
-  `curl` program to download packages, this requires curl 7.75.0 or later.
-  With the `libcurl` download method, a failed download also no longer
-  stops the other downloads in progress. (#2701)
+  Such a package is now downloaded again on its own. With the `libcurl`
+  download method, a failed download also no longer stops the other
+  downloads in progress. (#2701)
+
+* renv now downloads packages in parallel with the `curl` program only when
+  it is curl 7.75.0 or later, and one at a time with older versions. With
+  curl 7.66.0 to 7.74.0, renv could not read what curl reported about each
+  download: packages were not listed as they arrived or, with R older than
+  4.0, each was shown as failed. (#2752)
 
 * On Windows, renv no longer sets the `TAR` environment variable to
   `internal` for the whole R session. Doing so kept `install.packages()`
@@ -346,9 +371,11 @@
   the project library, or from the library given with `library`.
   `renv::restore()` also now restores into the project library when you
   choose, at its prompt, to activate a project that is not loaded; it used
-  to keep using the library paths of the session. When the library restored
-  into is R's system library, the recommended packages installed there are
-  not removed. (#2636, #2698)
+  to keep using the library paths of the session. What is already installed
+  is checked in the libraries the project will use once loaded, so packages
+  in R's system library that the project's sandbox hides are installed too.
+  When the library restored into is R's system library, the recommended
+  packages installed there are not removed. (#2636, #2698, #2711)
 
 * Fixed an issue where `renv::load()`, `renv::status()` and `renv::snapshot()`
   failed with "invalid version specification" when the R version recorded in
@@ -516,6 +543,11 @@ configuration option).
   `renv.dependencies.implied` rule that is only met by development
   dependencies is now itself a development dependency. (#2677, #2704)
 
+* `renv::dependencies()` now infers duckdb from a call to
+  `arrow::to_duckdb()`, which opens a duckdb connection. arrow only suggests
+  duckdb, so a project that didn't otherwise use duckdb could restore a
+  library where `arrow::to_duckdb()` failed. (#2742)
+
 * `renv::dependencies()` is now substantially faster: about four times
   faster on a project containing the sources of several large packages.
 
@@ -681,6 +713,9 @@ configuration option).
   nothing for a set of packages whose only system requirement was Rust, which
   is installed by such a command. (#2632)
 
+* `renv::sysreqs()` no longer passes `-y` to `apk add` in the install command
+  it reports for Alpine Linux, as `apk` rejects that option. (#2715)
+
 * `renv::sysreqs()` now reports `yum install` as the install command for
   CentOS, rather than the placeholder `<install>`. (#2632)
 
@@ -729,6 +764,14 @@ configuration option).
   (for example, `RENV_CONFIG_DEPENDENCIES_LIMIT=NULL`) now leaves the option
   at its default, as setting the R option to `NULL` does. Previously, renv
   used an empty value and warned that it was invalid. (#2628)
+
+* When `renv.lock` contains merge conflict markers, `renv::snapshot()` now
+  reports them once, and `renv::restore()` of another lockfile no longer
+  reports them. (#2710)
+
+* `renv::snapshot()` now shows the new R version when the lockfile records
+  its R version as an empty array. Previously, it reported that the R version
+  would be updated without saying to what. (#2730)
 
 # renv 1.3.1
 

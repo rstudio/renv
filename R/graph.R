@@ -1853,7 +1853,15 @@ renv_graph_url_repository <- function(desc) {
   if (source && binaries && identical(record$Version, version)) {
     key <- desc[["RemoteSha"]] %||% version
     cellar <- renv_graph_description_cellar_find(package, key, type = "binary")
-    record <- cellar %||% record
+    info <- if (!is.null(cellar)) renv_graph_url_repository_record(desc, cellar)
+    if (!is.null(info)) {
+      # the binary is this repository's version, and is recorded as such
+      # rather than by the cellar's path on this machine
+      # https://github.com/rstudio/renv/issues/2717
+      info$repourl  <- attr(record, "url", exact = TRUE)
+      info$reponame <- attr(record, "name", exact = TRUE)
+      return(info)
+    }
   }
 
   # if the latest version matches, use it directly
@@ -2464,15 +2472,21 @@ renv_graph_install <- function(descriptions) {
         desc <- descriptions[[pkg]]
         pkgver <- paste(desc$Package, desc$Version)
 
-        if (exitcode == "0") {
+        # a file that doesn't start like the archive it's named as, such as
+        # an error page, is checked once all downloads are done, and the
+        # package is reported below. curl < 7.76 calls back before it has
+        # closed the file, so a small archive can land here as well
+        # https://github.com/rstudio/renv/issues/2706
+        if (exitcode != "0") {
+          writef("%s %s", boo(), format(pkgver, width = the$install_step_width))
+          streamed <<- c(streamed, pkg)
+        } else if (!renv_archive_suspicious(destfile)) {
           elapsed <- as.difftime(time, units = "secs")
           status <- sprintf("%s in %s", renv_pretty_bytes(size), renv_difftime_format_short(elapsed))
           writef("%s %s [%s]", yay(), format(pkgver, width = the$install_step_width), status)
-        } else {
-          writef("%s %s", boo(), format(pkgver, width = the$install_step_width))
+          streamed <<- c(streamed, pkg)
         }
 
-        streamed <<- c(streamed, pkg)
         awaiting <<- setdiff(awaiting, pkg)
 
         if (showprogress && length(awaiting) > 0L)
@@ -2558,11 +2572,24 @@ renv_graph_install <- function(descriptions) {
       if (is.null(rec))
         next
 
-      downloadable[[pkg]] <- list(
+      info <- list(
         url      = "",
         destfile = rec$Path,
         type     = renv_record_source(rec, normalize = TRUE)
       )
+
+      # name the repository the package was described from, which lists this
+      # version. without it, the package is installed without Remote fields,
+      # and snapshot() names the first repository that lists the version
+      # https://github.com/rstudio/renv/issues/2729
+      provenance <- attr(descriptions[[pkg]], "provenance", exact = TRUE)
+      if (length(provenance) && file.exists(rec$Path)) {
+        info$pkgtype  <- renv_package_type(rec$Path, quiet = TRUE)
+        info$repourl  <- provenance[[1L]]
+        info$reponame <- names(provenance)[[1L]]
+      }
+
+      downloadable[[pkg]] <- info
 
     }
 

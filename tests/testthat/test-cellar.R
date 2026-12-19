@@ -845,6 +845,13 @@ test_that("a binary in the cellar is used for a version a repository has as sour
   expect_equal(info$pkgtype, "binary")
   expect_equal(basename(info$url), binary)
 
+  # the binary is the repository's version, and is recorded as coming from
+  # that repository rather than from the cellar's path on this machine
+  # https://github.com/rstudio/renv/issues/2717
+  install("skeleton")
+  record <- renv_snapshot_description(package = "skeleton")
+  expect_equal(record$Repository, "CRAN")
+
   # a binary named for the version does not stand in for a commit
   pinned <- c(desc, list(RemoteSha = "0123abc"))
   info <- renv_graph_url_repository(pinned)

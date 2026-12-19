@@ -211,6 +211,31 @@ test_that("distributions are matched by their os-release ID", {
 
 })
 
+# https://github.com/rstudio/renv/issues/2753
+test_that("the package type is known for each os-release ID", {
+
+  expected <- c(
+    "almalinux"           = "rpm",
+    "centos"              = "rpm",
+    "debian"              = "deb",
+    "fedora"              = "rpm",
+    "opensuse-leap"       = "rpm",
+    "opensuse-tumbleweed" = "rpm",
+    "rhel"                = "rpm",
+    "rocky"               = "rpm",
+    "sles"                = "rpm",
+    "ubuntu"              = "deb"
+  )
+
+  actual <- map_chr(names(expected), function(id) {
+    renv_scope_binding(the, "distro", renv_platform_distro(id))
+    renv_sysreqs_type()
+  })
+
+  expect_equal(actual, expected)
+
+})
+
 test_that("sysreqs() resolves packages from the project lockfile", {
 
   skip_on_cran()
@@ -847,7 +872,25 @@ test_that("the install command for an unknown distribution is not wrapped", {
   sysdeps <- list(list(packages = c("libxml2-devel", "libcurl-devel")))
 
   output <- capture.output(renv_sysreqs_report(sysdeps, "gentoo", TRUE))
-  expect_equal(unname(output), "sudo <install> -y libcurl-devel libxml2-devel")
+  expect_equal(unname(output), "sudo <install> libcurl-devel libxml2-devel")
+
+})
+
+# https://github.com/rstudio/renv/issues/2715
+test_that("the install command for Alpine doesn't pass '-y' to apk", {
+
+  renv_scope_options(renv.sysreqs.installer = NULL)
+
+  renv_scope_binding(
+    envir       = asNamespace("renv"),
+    symbol      = "renv_sysreqs_root",
+    replacement = function() FALSE
+  )
+
+  sysdeps <- list(list(packages = c("libxml2-dev", "curl-dev")))
+
+  output <- capture.output(renv_sysreqs_report(sysdeps, "alpine", TRUE))
+  expect_equal(unname(output), "sudo apk add curl-dev libxml2-dev")
 
 })
 
@@ -891,7 +934,7 @@ test_that("every distribution in the rules database has an installer", {
 
   installers <- map_chr(distros, renv_sysreqs_installer)
   expect_equal(distros[installers == "<install>"], character())
-  expect_equal(renv_sysreqs_installer("centos"), "yum install")
+  expect_equal(renv_sysreqs_installer("centos"), "yum install -y")
 
 })
 

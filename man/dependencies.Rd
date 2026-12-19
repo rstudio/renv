@@ -104,9 +104,11 @@ from the functions you call. For example, \code{dplyr} loads \code{dbplyr} when 
 call \code{tbl()} or \code{copy_to()} on a database connection, so renv treats a call
 to either function as a use of \code{dbplyr}. The same goes for functions that
 call \code{dplyr::tbl()} for you: \code{duckdb::tbl_file()}, \code{duckdb::tbl_function()},
-\code{duckdb::tbl_query()} and \code{arrow::to_duckdb()}. renv can't see a call that
-is made indirectly, as in \code{lapply(connections, dplyr::tbl)}; in that case,
-you'll need to declare \code{dbplyr} yourself.
+\code{duckdb::tbl_query()} and \code{arrow::to_duckdb()}. \code{arrow::to_duckdb()} also
+opens a \code{duckdb} connection, so a call to it is a use of \code{duckdb} too. renv
+can't see a call that is made indirectly, as in
+\code{lapply(connections, dplyr::tbl)}; in that case, you'll need to declare
+\code{dbplyr} yourself.
 
 These rules can be changed with the \code{renv.dependencies.database} \R option,
 which maps a package to some of its functions, and each function to the
@@ -225,7 +227,10 @@ otherwise exclude it. The exception is a file in one of the directories
 that renv never scans (\code{packrat}, \code{renv}, \code{revdep} and \code{vendor}), such as
 the \code{renv/activate.R} script that a project's \code{.Rprofile} reads: those
 files aren't your project's code, and the packages they use aren't
-dependencies of your project.
+dependencies of your project. Your user profile (\verb{~/.Rprofile}, or the file
+named by \code{R_PROFILE_USER}) isn't followed either, nor are the files it
+reads: only \code{config$user.profile()} decides whether the packages it uses
+are dependencies (see \code{dev}).
 }
 
 \section{Errors}{
