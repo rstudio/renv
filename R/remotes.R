@@ -204,8 +204,8 @@ renv_remotes_parse_gitssh <- function(spec) {
     "(?:([[:alpha:]][[:alnum:].]*[[:alnum:]])=)?",  # optional package name
     "(?:(git)::)?",                                 # optional git prefix
     "(",                                            # url start
-      "([^@]+)@",                                   # user (typically, 'git')
-      "([^:]+):",                                   # host
+      "([^@/:]+)@",                                 # user (typically, 'git')
+      "([^/:]+):",                                  # host; as for git, no '/' before the ':'
       "([^:#@]+)",                                  # the rest of the repo url
     ")",                                            # url end
     "(?::([^@#:]+))?",                              # optional sub-directory
@@ -245,7 +245,7 @@ renv_remotes_parse_git <- function(spec) {
     "(?:(git)::)?",                                 # optional git prefix
     "(",                                            # URL start
       "(?:(https?|git|ssh)://)?",                   #   protocol
-      "(?:([^@]+)@)?",                              #   login (probably git)
+      "(?:([^@/]+)@)?",                             #   login (probably git)
       hostpattern,                                  #   host
       "[/:]([\\w_.-]+)",                            #   a username
       "(?:/([^@#:]+?))?",                           #   a repository (allow sub-repositories)
