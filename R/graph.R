@@ -120,10 +120,10 @@ renv_graph_init <- function(remotes,
 
     # a package that only Bioconductor has was found there above, so install
     # BiocManager and BiocVersion with it, as for a 'bioc::' request
-    pending <- renv_graph_bioconductor_pending(envir)
-    if (length(pending)) {
-      roots <- c(roots, pending)
-      queue <- as.list(pending)
+    companions <- c("BiocManager", "BiocVersion")
+    if (usage$used && !all(companions %in% roots)) {
+      roots <- union(roots, companions)
+      queue <- as.list(companions)
       next
     }
 
@@ -1110,18 +1110,6 @@ renv_graph_bioconductor_ready <- function(types) {
 
   entry <- renv_graph_description_repository_entry("BiocManager", NULL, NULL, NULL, types)
   !is.null(entry)
-
-}
-
-# the packages installed with one that renv_graph_bioconductor_use() found,
-# as they are with a 'bioc::' request, and that the graph doesn't have yet
-renv_graph_bioconductor_pending <- function(envir) {
-
-  usage <- the$graph_bioconductor
-  if (!isTRUE(usage$used))
-    return(character())
-
-  setdiff(c("BiocManager", "BiocVersion"), ls(envir, all.names = TRUE))
 
 }
 
