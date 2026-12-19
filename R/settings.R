@@ -465,6 +465,13 @@ renv_settings_impl <- function(name, default, scalar, validate, coerce, update) 
 #' are held back are reported by [update()], and can still be updated by
 #' naming them in a call to [install()].
 #'
+#' Some requirements are only seen once [update()] has resolved the updates:
+#' those of a package that an update adds, and binaries to wait for in a
+#' repository that an update activates, such as Bioconductor's. When one of
+#' these holds back a version that an update needs, [update()] stops without
+#' installing anything. To install the other updates in the meantime, leave
+#' that update out with `renv::update(exclude = <...>)`.
+#'
 #' Only packages updated from package repositories wait for binaries, and not
 #' packages that an update needs but that are not yet installed.
 #' It is not used when pak is enabled. By default, no filter is set, and
