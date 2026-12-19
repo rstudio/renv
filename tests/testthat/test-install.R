@@ -1633,7 +1633,7 @@ test_that("install() report doesn't crash when a package has no version", {
   renv_tests_scope("missing")
   init(bare = TRUE)
 
-  # whether Bioconductor would be asked about 'missing' depends on the
+  # whether the error says Bioconductor doesn't have 'missing' depends on the
   # version of R, through the catalog of its packages, so leave it out
   renv_scope_options(renv.settings.bioconductor.enabled = FALSE)
 

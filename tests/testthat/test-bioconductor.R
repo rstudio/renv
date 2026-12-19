@@ -575,14 +575,12 @@ test_that("Bioconductor is left alone when it doesn't have the package or is dis
   graph <- renv_graph_init("tempe")
   expect_named(graph, "tempe")
   expect_identical(getOption("repos"), repos)
-  expect_error(install("tempe"), "Bioconductor doesn.t have it either")
 
-  # also after a package that Bioconductor has put it in use
-  for (packages in list(c("tempe", "tempeh"), c("tempeh", "tempe"))) {
-    graph <- local(renv_graph_init(packages))
-    error <- attr(graph$tempe, "resolution_error", exact = TRUE)
-    expect_match(error, "Bioconductor doesn't have it either")
-  }
+  # the catalog can't speak for repositories set by hand, and a lookup that
+  # misses doesn't show that Bioconductor doesn't have the package: an index
+  # may not have been read, or a type may have been left out
+  error <- expect_error(install("tempe"))
+  expect_false(grepl("Bioconductor", conditionMessage(error)))
 
   # nor for a request that names a version or a repository
   for (spec in c("tempeh@1.0.0", "CRAN::tempeh")) {
@@ -810,12 +808,8 @@ test_that("a package that the catalog doesn't list isn't looked for in Bioconduc
     stop("BiocManager is not available")
   })
 
-  # a name that no Bioconductor release has, such as a typo; the summary of
-  # the packages not installed says so too
-  renv_scope_options(renv.verbose = TRUE, renv.caution.verbose = TRUE)
-  output <- capture.output(error <- tryCatch(install("limmma"), error = identity))
-  expect_match(conditionMessage(error), "Bioconductor doesn't have it either")
-  expect_match(output, "[limmma]: package 'limmma' is not available; Bioconductor", fixed = TRUE, all = FALSE)
+  # a name that no Bioconductor release has, such as a typo
+  expect_error(install("limmma"), "Bioconductor doesn't have it either")
   expect_equal(calls, 0L)
 
   # a package that Bioconductor 3.24 has is looked for there

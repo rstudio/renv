@@ -62,13 +62,7 @@ renv_graph_init <- function(remotes,
   # package uses Bioconductor for the rest of the caller's install
   # https://github.com/rstudio/renv/issues/2771
   bioproject <- renv_restore_state(key = "project") %||% project
-  usage <- env(
-    project = bioproject,
-    scope   = scope,
-    used    = FALSE,
-    failed  = FALSE,
-    missing = character()
-  )
+  usage <- env(project = bioproject, scope = scope, used = FALSE, failed = FALSE)
   renv_scope_binding(the, "graph_bioconductor", usage)
 
   # phase 1: resolve top-level remotes with extended dependency fields;
@@ -353,10 +347,11 @@ renv_graph_resolve <- function(remote,
 
   if (inherits(desc, "error")) {
 
-    # say so when Bioconductor was asked too
+    # say so when the catalog of Bioconductor's packages says it doesn't have
+    # the package either, as for a typo
     # https://github.com/rstudio/renv/issues/2771
     message <- conditionMessage(desc)
-    if (package %in% the$graph_bioconductor$missing)
+    if (renv_graph_bioconductor_lacks(record))
       message <- paste0(message, "; Bioconductor doesn't have it either")
 
     desc <- structure(list(),
@@ -1057,9 +1052,9 @@ renv_graph_description_bioconductor_git <- function(record) {
 # https://github.com/rstudio/renv/issues/2771
 renv_graph_bioconductor_use <- function(record, types) {
 
-  # only while resolving a graph, until Bioconductor is unreachable
+  # only while resolving a graph, until Bioconductor is in use or unreachable
   usage <- the$graph_bioconductor
-  if (is.null(usage) || usage$failed)
+  if (is.null(usage) || usage$used || usage$failed)
     return(FALSE)
 
   # a request naming a version or a repository, such as a lockfile record,
@@ -1073,14 +1068,6 @@ renv_graph_bioconductor_use <- function(record, types) {
   if (!plain)
     return(FALSE)
 
-  # Bioconductor that this graph put in use was among the repositories that
-  # don't have the package
-  package <- record$Package
-  if (usage$used) {
-    usage$missing <- c(usage$missing, package)
-    return(FALSE)
-  }
-
   # Bioconductor already in use doesn't have the package either
   project <- usage$project
   active <- any(grepl("^BioC", names(getOption("repos"))))
@@ -1089,11 +1076,9 @@ renv_graph_bioconductor_use <- function(record, types) {
 
   # a package that the catalog of Bioconductor's packages renv bundles says
   # Bioconductor doesn't have, such as a typo, isn't looked for there
-  listed <- renv_bioconductor_catalog_has(package, project = project)
-  if (identical(listed, FALSE)) {
-    usage$missing <- c(usage$missing, package)
+  package <- record$Package
+  if (identical(renv_bioconductor_catalog_has(package, project = project), FALSE))
     return(FALSE)
-  }
 
   # look in the repositories Bioconductor would be used with. working those
   # out needs BiocManager, which is installed from the active repositories
@@ -1113,17 +1098,9 @@ renv_graph_bioconductor_use <- function(record, types) {
     return(FALSE)
   }
 
-  # a package that the catalog lists, but that isn't found, may only be in
-  # an index that couldn't be read, or not of a type asked for
-  entry <- renv_graph_description_repository_entry(package, NULL, repos, NULL, types)
-  if (is.null(entry)) {
-    if (!isTRUE(listed))
-      usage$missing <- c(usage$missing, package)
-    return(FALSE)
-  }
-
   # it's Bioconductor's when found in a repository that isn't active already
-  if (entry$Name %in% names(getOption("repos")))
+  entry <- renv_graph_description_repository_entry(package, NULL, repos, NULL, types)
+  if (is.null(entry) || entry$Name %in% names(getOption("repos")))
     return(FALSE)
 
   renv_scope_options(repos = repos, scope = usage$scope)
@@ -1131,6 +1108,24 @@ renv_graph_bioconductor_use <- function(record, types) {
 
   writef("- Using Bioconductor for package '%s'.", package)
   TRUE
+
+}
+
+# does the catalog of Bioconductor's packages say that Bioconductor doesn't
+# have a package asked for by name, as for a typo? a lookup that misses can't
+# say so: an index may not have been read, or a type may have been left out
+renv_graph_bioconductor_lacks <- function(record) {
+
+  usage <- the$graph_bioconductor
+  if (is.null(usage) || !renv_bioconductor_enabled(project = usage$project))
+    return(FALSE)
+
+  source <- renv_record_source(record, normalize = TRUE)
+  if (!identical(source, "repository"))
+    return(FALSE)
+
+  has <- renv_bioconductor_catalog_has(record$Package, project = usage$project)
+  identical(has, FALSE)
 
 }
 
@@ -2772,11 +2767,7 @@ renv_graph_install <- function(descriptions) {
           pkgver <- paste(desc$Package, desc$Version)
           writef("%s %s", boo(), format(pkgver, width = the$install_step_width))
         }
-        # a package that couldn't be described isn't available for the reason
-        # given then, as install() reports: e.g. that Bioconductor doesn't
-        # have it either
-        resolution <- attr(descriptions[[package]], "resolution_error", exact = TRUE)
-        message <- resolution %||% downloaderrors[[package]] %||% "failed to download"
+        message <- downloaderrors[[package]] %||% "failed to download"
         errors$push(list(package = package, message = message))
         failed$push(package)
         next
