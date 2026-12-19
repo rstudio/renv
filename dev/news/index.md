@@ -500,10 +500,14 @@
   [`renv::restore()`](https://rstudio.github.io/renv/dev/reference/restore.md)
   also now restores into the project library when you choose, at its
   prompt, to activate a project that is not loaded; it used to keep
-  using the library paths of the session. When the library restored into
-  is R’s system library, the recommended packages installed there are
-  not removed. ([\#2636](https://github.com/rstudio/renv/issues/2636),
-  [\#2698](https://github.com/rstudio/renv/issues/2698))
+  using the library paths of the session. What is already installed is
+  checked in the libraries the project will use once loaded, so packages
+  in R’s system library that the project’s sandbox hides are installed
+  too. When the library restored into is R’s system library, the
+  recommended packages installed there are not removed.
+  ([\#2636](https://github.com/rstudio/renv/issues/2636),
+  [\#2698](https://github.com/rstudio/renv/issues/2698),
+  [\#2711](https://github.com/rstudio/renv/issues/2711))
 
 - Fixed an issue where
   [`renv::load()`](https://rstudio.github.io/renv/dev/reference/load.md),
