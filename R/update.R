@@ -289,10 +289,11 @@ renv_update_find <- function(records) {
 #' package once binaries of its new version are available for each of those
 #' platforms.
 #'
-#' If an update needs a version of an installed package that none of the
-#' repositories has, \R could not load the updated package, so `update()`
-#' stops before installing anything. `update(check = TRUE)` still lists such
-#' an update. Use `exclude` to install the other updates.
+#' If an update needs a newer version of an installed package, and none of the
+#' repositories has a version newer than the installed one, \R could not load
+#' the updated package, so `update()` stops before installing anything.
+#' `update(check = TRUE)` still lists such an update. Use `exclude` to install
+#' the other updates.
 #'
 #' @inherit renv-params
 #'
