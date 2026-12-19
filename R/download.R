@@ -459,9 +459,13 @@ renv_download_parallel_method <- function() {
 
 }
 
+# curl has '--parallel' since 7.66.0, but '--write-out' only gained the
+# 'exitcode' and 'errormsg' variables that each transfer is reported with
+# in 7.75.0. older versions print a warning in their place, and so a report
+# that can't be read; see renv_download_parallel_curl()
 renv_download_parallel_supported_curl <- function() {
   version <- catch(renv_curl_version())
-  if (!inherits(version, "error") && version >= "7.66.0")
+  if (!inherits(version, "error") && version >= "7.75.0")
     return("curl")
 }
 
@@ -536,13 +540,9 @@ renv_download_parallel_curl <- function(urls, destfiles, types, callback = NULL)
   curl <- renv_curl_exe()
   maxjobs <- 16L
 
-  globalargs <- sprintf("--parallel --parallel-max %d", maxjobs)
-
   # --parallel-immediate starts all connections at once instead of waiting
-  # for the first to establish; available since curl 7.68.0
-  version <- catch(renv_curl_version())
-  if (!inherits(version, "error") && version >= "7.68.0")
-    globalargs <- paste(globalargs, "--parallel-immediate")
+  # for the first to establish
+  globalargs <- sprintf("--parallel --parallel-max %d --parallel-immediate", maxjobs)
 
   # download.file.extra is raw command-line format, so it can't go in the
   # config file; place it on the command line as a global option
@@ -568,10 +568,9 @@ renv_download_parallel_curl <- function(urls, destfiles, types, callback = NULL)
 
   # curl creates the file once data arrives, so a transfer that failed before
   # then left alone what was there, such as an earlier download. only the file
-  # can tell for those, as for a transfer with no exit code: one curl didn't
-  # report, or any with curl older than 7.75.0
+  # can tell for those, as for a transfer that curl didn't report
   failed <- vapply(results[destfiles], function(result) {
-    !is.null(result) && nzchar(result$exitcode) && result$exitcode != "0" && result$size > 0
+    !is.null(result) && result$exitcode != "0" && result$size > 0
   }, logical(1L))
 
   renv_download_parallel_status(urls, destfiles, failed)
@@ -843,12 +842,7 @@ renv_download_parallel_status <- function(urls, destfiles, failed) {
   for (i in which(ok)) {
 
     destfile <- destfiles[[i]]
-    if (renv_archive_type_ext(destfile) == "unknown")
-      next
-
-    # the start of an archive can't always be read in this process, e.g.
-    # when R can't decompress it; tar may still read the archive
-    if (!is.null(renv_archive_type_sniff(destfile)))
+    if (!renv_archive_suspicious(destfile))
       next
 
     status <- renv_download_check_archive(destfile)

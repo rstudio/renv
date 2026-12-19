@@ -2650,6 +2650,11 @@ test_that("a failed download is retried from the repository the package was desc
 
     expect_equal(renv_package_version("saffron"), "1.0.0", info = request)
 
+    # the package is recorded as coming from the repository that supplied it
+    # https://github.com/rstudio/renv/issues/2729
+    record <- renv_snapshot_description(package = "saffron")
+    expect_equal(record$Repository, "SECOND", info = request)
+
   })
 
   # when the second repository can't supply the package either, it isn't

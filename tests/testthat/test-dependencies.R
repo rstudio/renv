@@ -1120,6 +1120,17 @@ test_that("dependencies() infers dbplyr from calls to tbl(), copy_to() and their
 
 })
 
+test_that("dependencies() infers duckdb from calls to arrow::to_duckdb()", {
+
+  # https://github.com/rstudio/renv/issues/2742
+  file <- renv_scope_tempfile("renv-test-", fileext = ".R")
+  writeLines('arrow::to_duckdb(dataset)', con = file)
+
+  deps <- dependencies(file, quiet = TRUE)
+  expect_setequal(deps$Package, c("arrow", "dbplyr", "duckdb"))
+
+})
+
 test_that("using dplyr on the result of a SQL query does not imply dbplyr", {
 
   # https://github.com/rstudio/renv/issues/2677
@@ -2035,5 +2046,38 @@ test_that("a file read from a skipped directory isn't followed without a root", 
 
   # ... so a file read from it isn't followed either
   expect_false("A" %in% dependencies(script, follow = TRUE)$Package)
+
+})
+
+# https://github.com/rstudio/renv/issues/2708
+test_that("the user profile isn't followed, nor are the files it reads", {
+
+  renv_tests_scope()
+
+  home <- renv_scope_tempfile("renv-home-")
+  dir.create(file.path(home, "dotfiles"), recursive = TRUE)
+
+  startup <- file.path(home, "startup.R")
+  writeLines("library(B)", con = startup)
+
+  profile <- file.path(home, "dotfiles/.Rprofile")
+  writeLines(c("library(A)", sprintf('source("%s")', startup)), con = profile)
+
+  # the profile is named by a path that isn't its normalized one, as with a
+  # symlinked dotfile; the project's .Rprofile reads it by that path
+  spelled <- file.path(home, "dotfiles/../dotfiles/.Rprofile")
+  renv_scope_envvars(R_PROFILE_USER = spelled)
+  writeLines(sprintf('source("%s")', spelled), con = ".Rprofile")
+  writeLines("library(C)", con = "script.R")
+
+  # the profile's packages are dependencies only as config$user.profile() says
+  renv_scope_options(renv.config.user.profile = FALSE)
+  deps <- dependencies(follow = TRUE, dev = TRUE)
+  expect_setequal(deps$Package, "C")
+
+  renv_scope_options(renv.config.user.profile = TRUE)
+  deps <- dependencies(follow = TRUE, dev = TRUE)
+  expect_setequal(deps$Package, c("A", "C"))
+  expect_equal(deps$Dev[deps$Package == "A"], TRUE)
 
 })

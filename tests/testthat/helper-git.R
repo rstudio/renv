@@ -147,8 +147,8 @@ renv_tests_git_extend <- function(repo, branch, count) {
 
 }
 
-# resolve the remote 'spec' to a local git remote; renv's remote parser doesn't
-# accept the file URLs that these remotes use
+# resolve the remote 'spec' (e.g. a GitHub spec like 'baker/bread', as named in
+# a package's Remotes field) to a local git remote
 renv_tests_git_scope_spec <- function(spec, remote, scope = parent.frame()) {
 
   # read from the namespace, so that stubs for several specs compose

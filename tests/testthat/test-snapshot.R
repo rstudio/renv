@@ -757,8 +757,13 @@ test_that("snapshot always reports on R version changes", {
 
   R4.1 <- list(R = list(Version = 4.1))
   R4.2 <- list(R = list(Version = 4.2))
+
+  # a lockfile can record its R version as an empty array (#2730)
+  Rempty <- list(R = list(Version = list()))
+
   expect_snapshot({
     renv_snapshot_report_actions(list(), R4.1, R4.2)
+    renv_snapshot_report_actions(list(), Rempty, R4.2)
   })
 })
 
@@ -1048,6 +1053,32 @@ test_that("invalid lockfiles don't prevent calls to snapshot", {
   suppressWarnings(snapshot())
   lockfile <- renv_lockfile_load(project)
   expect_false(is.null(lockfile$Packages$bread))
+
+})
+
+test_that("merge conflicts in renv.lock are reported only by calls that read it (#2710)", {
+
+  skip_on_cran()
+  renv_tests_scope("bread")
+  init()
+  snapshot(lockfile = "other.lock")
+
+  contents <- heredoc('
+    <<<<<<< HEAD
+    {}
+    =======
+    {}
+    >>>>>>> other
+  ')
+
+  writeLines(contents, con = "renv.lock")
+  renv_scope_options(renv.verbose = TRUE, renv.caution.verbose = TRUE)
+
+  output <- capture.output(restore(lockfile = "other.lock"))
+  expect_length(grep("merge conflict markers", output), 0L)
+
+  output <- capture.output(suppressWarnings(snapshot()))
+  expect_length(grep("merge conflict markers", output), 1L)
 
 })
 

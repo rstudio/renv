@@ -72,6 +72,17 @@ renv_archive_type_sniff <- function(archive) {
 
 }
 
+# report whether a file is a suspicious archive: one that is named as an
+# archive, but that doesn't start like one when read in this process.
+# suspicious doesn't mean bad. the file may be something served in an
+# archive's place, such as an error page, or a real archive whose start
+# can't be read here, e.g. because R can't decompress it. only listing the
+# file with tar tells the two apart
+renv_archive_suspicious <- function(archive) {
+  renv_archive_type_ext(archive) != "unknown" &&
+    is.null(renv_archive_type_sniff(archive))
+}
+
 # report whether one of the first 'limit' entries of a tarball has a name
 # matching 'pattern', by reading its headers in this process. that saves
 # starting tar, which is most of the time tar takes to list a small archive;

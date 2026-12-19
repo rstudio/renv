@@ -152,8 +152,9 @@ renv_activate_version_lockfile <- function(project) {
   if (!file.exists(path))
     return(NULL)
 
-  # read the renv record
-  lockfile <- renv_lockfile_read(path)
+  # read the renv record; a lockfile that cannot be read leaves the version
+  # to the methods tried after this one, and is reported by calls that use it
+  lockfile <- quietly(renv_lockfile_read(path))
   records <- renv_lockfile_records(lockfile)
   renv_metadata_version_create(records[["renv"]])
 

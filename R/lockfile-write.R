@@ -81,10 +81,11 @@ renv_lockfile_write_preflight <- function(old, new) {
 renv_lockfile_write <- function(lockfile, file = stdout()) {
 
   # if we're updating an existing lockfile, try to avoid
-  # "unnecessary" diffs that might otherwise be annoying
+  # "unnecessary" diffs that might otherwise be annoying. a lockfile that
+  # cannot be read is replaced without saying why; snapshot() reports it
   old <- NULL
   if (is.character(file) && file.exists(file)) {
-    old <- catch(renv_lockfile_read(file))
+    old <- catch(quietly(renv_lockfile_read(file)))
     if (inherits(old, "error"))
       old <- NULL
   }

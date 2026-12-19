@@ -1244,3 +1244,102 @@ test_that("update() does not wait for binaries unless a project asks", {
   expect_equal(renv_package_version("tzatziki"), "2.0.0")
 
 })
+
+# https://github.com/rstudio/renv/issues/2719
+test_that("update(check = TRUE) holds nothing back when pak is enabled", {
+
+  skip_on_cran()
+  renv_tests_scope()
+  renv_scope_envvars(RENV_PATHS_CACHE = renv_scope_tempfile("renv-cache-"))
+  renv_scope_options(renv.index.enabled = FALSE)
+  init(bare = TRUE)
+
+  type <- if (renv_platform_windows()) "mac.binary.big-sur-arm64" else "win.binary"
+
+  descriptions <- list(
+    heredoc("
+      Package: sumac
+      Version: 1.0.0
+      NeedsCompilation: yes
+    "),
+    heredoc("
+      Package: sumac
+      Version: 2.0.0
+      NeedsCompilation: yes
+    ")
+  )
+
+  renv_tests_scope_repos_custom(descriptions)
+
+  install("sumac@1.0.0")
+  settings$update.filter(type)
+  renv_tests_update_binary_index(type, "Package: sumac\nVersion: 1.0.0")
+  expect_true(update(check = TRUE))
+
+  # update() leaves update.filter to pak when it's enabled, so the check
+  # reports the update that it would install
+  renv_scope_options(renv.config.pak.enabled = TRUE)
+  updates <- update(check = TRUE)
+  expect_identical(names(updates$new), "sumac")
+
+})
+
+# https://github.com/rstudio/renv/issues/2745
+test_that("update() stops when an update needs a version that no repository has", {
+
+  skip_on_cran()
+  renv_tests_scope()
+  renv_scope_envvars(RENV_PATHS_CACHE = renv_scope_tempfile("renv-cache-"))
+  renv_scope_options(renv.index.enabled = FALSE)
+  init(bare = TRUE)
+
+  descriptions <- list(
+    heredoc("
+      Package: tahini
+      Version: 1.0.0
+    "),
+    heredoc("
+      Package: baba
+      Version: 1.0.0
+      Imports: tahini
+    "),
+    heredoc("
+      Package: baba
+      Version: 2.0.0
+      Imports: tahini (>= 2.0.0)
+    "),
+    heredoc("
+      Package: pita
+      Version: 1.0.0
+    "),
+    heredoc("
+      Package: pita
+      Version: 2.0.0
+    ")
+  )
+
+  renv_tests_scope_repos_custom(descriptions)
+  install(c("tahini", "baba@1.0.0", "pita@1.0.0"))
+
+  # the check doesn't look at what the updates require
+  updates <- update(check = TRUE)
+  expect_setequal(names(updates$new), c("baba", "pita"))
+
+  # even when installation isn't transactional, nothing is installed
+  local({
+    renv_scope_options(renv.config.install.transactional = FALSE)
+    expect_error(
+      update(prompt = FALSE),
+      "'baba' requires 'tahini >= 2.0.0', but version 1.0.0 is installed",
+      fixed = TRUE
+    )
+  })
+
+  expect_equal(renv_package_version("baba"), "1.0.0")
+  expect_equal(renv_package_version("pita"), "1.0.0")
+
+  update(exclude = "baba", prompt = FALSE)
+  expect_equal(renv_package_version("baba"), "1.0.0")
+  expect_equal(renv_package_version("pita"), "2.0.0")
+
+})

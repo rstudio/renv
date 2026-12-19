@@ -43,9 +43,11 @@
 #' call `tbl()` or `copy_to()` on a database connection, so renv treats a call
 #' to either function as a use of `dbplyr`. The same goes for functions that
 #' call `dplyr::tbl()` for you: `duckdb::tbl_file()`, `duckdb::tbl_function()`,
-#' `duckdb::tbl_query()` and `arrow::to_duckdb()`. renv can't see a call that
-#' is made indirectly, as in `lapply(connections, dplyr::tbl)`; in that case,
-#' you'll need to declare `dbplyr` yourself.
+#' `duckdb::tbl_query()` and `arrow::to_duckdb()`. `arrow::to_duckdb()` also
+#' opens a `duckdb` connection, so a call to it is a use of `duckdb` too. renv
+#' can't see a call that is made indirectly, as in
+#' `lapply(connections, dplyr::tbl)`; in that case, you'll need to declare
+#' `dbplyr` yourself.
 #'
 #' These rules can be changed with the `renv.dependencies.database` \R option,
 #' which maps a package to some of its functions, and each function to the
@@ -171,7 +173,10 @@
 #' that renv never scans (`packrat`, `renv`, `revdep` and `vendor`), such as
 #' the `renv/activate.R` script that a project's `.Rprofile` reads: those
 #' files aren't your project's code, and the packages they use aren't
-#' dependencies of your project.
+#' dependencies of your project. Your user profile (`~/.Rprofile`, or the file
+#' named by `R_PROFILE_USER`) isn't followed either, nor are the files it
+#' reads: only `config$user.profile()` decides whether the packages it uses
+#' are dependencies (see `dev`).
 #'
 #'
 #' # Errors
@@ -615,13 +620,22 @@ renv_dependencies_discover_follow <- function(paths) {
   scanned <- map_lgl(paths, function(path) !is.null(renv_dependencies_callback(path)))
   paths <- paths[scanned]
 
+  # config$user.profile() alone decides whether the user profile is scanned,
+  # and the files it reads aren't the project's code: neither is followed.
+  # paths are compared normalized, as a dotfile is often a symlink
+  # https://github.com/rstudio/renv/issues/2708
+  profile <- renv_path_normalize(the$paths$r_profile_user)
+
   repeat {
 
     references <- state$unfollowed$data()
     state$unfollowed$clear()
 
+    readers <- map_chr(references, `[[`, "file")
+    references <- references[renv_path_normalize(readers) != profile]
+
     targets <- unique(uapply(references, renv_dependencies_reference_resolve))
-    targets <- setdiff(targets, paths)
+    targets <- setdiff(targets, c(paths, profile))
     if (empty(targets))
       break
 
@@ -2554,13 +2568,14 @@ renv_dependencies_database <- function() {
   db$ggplot2$geom_hex <- "hexbin"
 
   # dplyr loads dbplyr when these are called on a database connection;
-  # the duckdb and arrow functions call dplyr::tbl() on one themselves
+  # the duckdb and arrow functions call dplyr::tbl() on one themselves;
+  # arrow::to_duckdb() connects with duckdb, which arrow only suggests
   db$dplyr$tbl <- "dbplyr"
   db$dplyr$copy_to <- "dbplyr"
   db$duckdb$tbl_file <- "dbplyr"
   db$duckdb$tbl_function <- "dbplyr"
   db$duckdb$tbl_query <- "dbplyr"
-  db$arrow$to_duckdb <- "dbplyr"
+  db$arrow$to_duckdb <- c("dbplyr", "duckdb")
 
   db$testthat$JunitReporter <- "xml2"
 
