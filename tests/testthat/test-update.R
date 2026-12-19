@@ -593,7 +593,10 @@ test_that("the 'binary' filter waits for binaries in repositories activated by r
 
   # a stand-in for Bioconductor, the only repository with binaries
   type <- setdiff(renv_pkgtype_cran(), .Platform$pkgType)[[1L]]
-  renv_tests_scope_repos_custom(list("Package: rye\nVersion: 1.0.0"))
+  renv_tests_scope_repos_custom(list(
+    "Package: rye\nVersion: 1.0.0",
+    "Package: BiocVersion\nVersion: 3.24.0"
+  ))
   renv_tests_update_binary_index(type, "Package: caraway\nVersion: 1.0.0")
   bioc <- getOption("repos")
   local_mocked_bindings(renv_bioconductor_repos = function(...) {
@@ -602,7 +605,8 @@ test_that("the 'binary' filter waits for binaries in repositories activated by r
 
   renv_tests_scope_repos_custom(list(
     "Package: caraway\nVersion: 1.0.0\nNeedsCompilation: yes",
-    "Package: caraway\nVersion: 2.0.0\nNeedsCompilation: yes"
+    "Package: caraway\nVersion: 2.0.0\nNeedsCompilation: yes",
+    "Package: BiocManager\nVersion: 1.30.26"
   ))
 
   repo <- renv_tests_git_init()
@@ -705,7 +709,10 @@ test_that("binaries that a repository activated by resolution doesn't build are 
 
   # a stand-in for Bioconductor, with binaries of its own packages alone
   type <- setdiff(renv_pkgtype_cran(), .Platform$pkgType)[[1L]]
-  renv_tests_scope_repos_custom(list("Package: fennel\nVersion: 1.0.0"))
+  renv_tests_scope_repos_custom(list(
+    "Package: fennel\nVersion: 1.0.0",
+    "Package: BiocVersion\nVersion: 3.24.0"
+  ))
   renv_tests_update_binary_index(type, "Package: fennel\nVersion: 1.0.0")
   bioc <- getOption("repos")
   local_mocked_bindings(renv_bioconductor_repos = function(...) {
@@ -714,7 +721,8 @@ test_that("binaries that a repository activated by resolution doesn't build are 
 
   renv_tests_scope_repos_custom(list(
     "Package: anise\nVersion: 1.0.0\nNeedsCompilation: yes",
-    "Package: anise\nVersion: 2.0.0\nNeedsCompilation: yes"
+    "Package: anise\nVersion: 2.0.0\nNeedsCompilation: yes",
+    "Package: BiocManager\nVersion: 1.30.26"
   ))
 
   repo <- renv_tests_git_init()

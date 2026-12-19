@@ -56,6 +56,10 @@ test_that("attempts to initialize a project with a missing package is okay", {
   renv_tests_scope("missing")
   renv_scope_options(renv.config.synchronized.check = TRUE)
 
+  # whether Bioconductor would be asked about 'missing' depends on the
+  # version of R, through the catalog of its packages, so leave it out
+  renv_scope_options(renv.settings.bioconductor.enabled = FALSE)
+
   # package 'missing' does not exist and so cannot be installed;
   # this should warn but not crash with a vapply error
   expect_snapshot(init())

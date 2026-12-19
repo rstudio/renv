@@ -393,7 +393,13 @@ renv_hydrate_resolve_missing <- function(project, library, remotes, missing) {
 
   # resolve dependency graph and install in parallel waves;
   # renv_graph_install handles error reporting internally
-  descriptions <- renv_graph_init(packages, records = remotes, project = project)
+  descriptions <- renv_graph_init(
+    packages,
+    records     = remotes,
+    project     = project,
+    biocmanager = TRUE
+  )
+
   if (empty(descriptions))
     return()
 

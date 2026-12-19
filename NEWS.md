@@ -92,7 +92,12 @@
   Bioconductor is used for the rest of that installation, and BiocManager
   and BiocVersion are installed too, as for `renv::install("bioc::limma")`.
   The same applies to the missing packages that `renv::hydrate()` and
-  `renv::init()` install. (#2771)
+  `renv::init()` install, and to a package from another source that renv
+  takes to be Bioconductor's, such as a downloaded `limma` tarball or a
+  GitHub package that declares `biocViews`. A name that no Bioconductor
+  release has, such as a typo, is turned away without installing
+  BiocManager, using a list of each release's packages that renv includes,
+  and the error then says that Bioconductor doesn't have it either. (#2771)
 
 * The "Installing packages" vignette now describes how to set up a project's
   repositories so that binary packages are installed on Windows, macOS and

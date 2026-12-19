@@ -4,6 +4,7 @@ renv_graph_init <- function(remotes,
                             project = NULL,
                             excluded = NULL,
                             reuse = FALSE,
+                            biocmanager = FALSE,
                             scope = parent.frame())
 {
 
@@ -61,7 +62,13 @@ renv_graph_init <- function(remotes,
   # package uses Bioconductor for the rest of the caller's install
   # https://github.com/rstudio/renv/issues/2771
   bioproject <- renv_restore_state(key = "project") %||% project
-  usage <- env(project = bioproject, scope = scope, used = FALSE, failed = FALSE)
+  usage <- env(
+    project = bioproject,
+    scope   = scope,
+    used    = FALSE,
+    failed  = FALSE,
+    missing = character()
+  )
   renv_scope_binding(the, "graph_bioconductor", usage)
 
   # phase 1: resolve top-level remotes with extended dependency fields;
@@ -91,8 +98,10 @@ renv_graph_init <- function(remotes,
     identical(source, "bioconductor") || renv_description_bioconductor(desc)
   }))
 
-  if (bioc)
+  if (bioc) {
     renv_scope_bioconductor(project = bioproject, scope = scope)
+    usage$used <- TRUE
+  }
 
   # an upgrade in phase 3 brings in the dependencies and the version
   # requirements of the new version, so phases 2 and 3 are repeated until
@@ -118,10 +127,11 @@ renv_graph_init <- function(remotes,
       queue <- c(queue, as.list(deps))
     }
 
-    # a package that only Bioconductor has was found there above, so install
-    # BiocManager and BiocVersion with it, as for a 'bioc::' request
+    # Bioconductor is in use, so install BiocManager and BiocVersion too, as
+    # install() does for a 'bioc::' request. restore() installs only what the
+    # lockfile records, and so doesn't ask for them
     companions <- setdiff(c("BiocManager", "BiocVersion"), excluded)
-    if (usage$used && !all(companions %in% roots)) {
+    if (biocmanager && usage$used && !all(companions %in% roots)) {
       roots <- union(roots, companions)
       queue <- as.list(setdiff(companions, ls(envir, all.names = TRUE)))
       next
@@ -342,10 +352,18 @@ renv_graph_resolve <- function(remote,
     desc <- catch(renv_graph_description(record, cache = TRUE))
 
   if (inherits(desc, "error")) {
+
+    # say so when Bioconductor was asked too
+    # https://github.com/rstudio/renv/issues/2771
+    message <- conditionMessage(desc)
+    if (package %in% the$graph_bioconductor$missing)
+      message <- paste0(message, "; Bioconductor doesn't have it either")
+
     desc <- structure(list(),
       resolution_failed = TRUE,
-      resolution_error = conditionMessage(desc)
+      resolution_error = message
     )
+
   }
 
   # merge record fields (Source, Remote* fields) into description
@@ -1061,6 +1079,14 @@ renv_graph_bioconductor_use <- function(record, types) {
   if (active || !renv_bioconductor_enabled(project = project))
     return(FALSE)
 
+  # a package that the catalog of Bioconductor's packages renv bundles says
+  # Bioconductor doesn't have, such as a typo, isn't looked for there
+  package <- record$Package
+  if (identical(renv_bioconductor_catalog_has(package, project = project), FALSE)) {
+    usage$missing <- c(usage$missing, package)
+    return(FALSE)
+  }
+
   # look in the repositories Bioconductor would be used with. working those
   # out needs BiocManager, which is installed from the active repositories
   # when the active library doesn't have it; if they don't list it either,
@@ -1071,7 +1097,6 @@ renv_graph_bioconductor_use <- function(record, types) {
 
   # when Bioconductor can't be reached, the package is reported as
   # unavailable, as it was before Bioconductor was asked for it
-  package <- record$Package
   repos <- catch(renv_scope_bioconductor_repos(project = project))
   if (inherits(repos, "error")) {
     usage$failed <- TRUE
@@ -1080,9 +1105,14 @@ renv_graph_bioconductor_use <- function(record, types) {
     return(FALSE)
   }
 
-  # it's Bioconductor's when found in a repository that isn't active already
   entry <- renv_graph_description_repository_entry(package, NULL, repos, NULL, types)
-  if (is.null(entry) || entry$Name %in% names(getOption("repos")))
+  if (is.null(entry)) {
+    usage$missing <- c(usage$missing, package)
+    return(FALSE)
+  }
+
+  # it's Bioconductor's when found in a repository that isn't active already
+  if (entry$Name %in% names(getOption("repos")))
     return(FALSE)
 
   renv_scope_options(repos = repos, scope = usage$scope)
@@ -3667,6 +3697,14 @@ renv_graph_install_reasons <- function(errors, failed, descriptions, external = 
   # packages that failed directly
   reasons <- lapply(errors, `[[`, "message")
   names(reasons) <- map_chr(errors, `[[`, "package")
+
+  # a package that couldn't be described failed for the reason given then,
+  # which install() reports too: e.g. that Bioconductor doesn't have it either
+  for (pkg in names(reasons)) {
+    resolution <- attr(descriptions[[pkg]], "resolution_error", exact = TRUE)
+    if (!is.null(resolution))
+      reasons[[pkg]] <- resolution
+  }
 
   # find packages skipped due to failed dependencies (not in errors themselves);
   # a package may have been waiting on a dependency it only reaches through
