@@ -663,6 +663,9 @@ configuration option).
   nothing for a set of packages whose only system requirement was Rust, which
   is installed by such a command. (#2632)
 
+* `renv::sysreqs()` no longer passes `-y` to `apk add` in the install command
+  it reports for Alpine Linux, as `apk` rejects that option. (#2715)
+
 * `renv::sysreqs()` now reports `yum install` as the install command for
   CentOS, rather than the placeholder `<install>`. (#2632)
 
