@@ -2181,14 +2181,20 @@ test_that("install() installs a package requested from R-Forge with its dependen
   init(bare = TRUE)
 
   # R-Forge isn't one of the repositories. it has lentil, which imports
-  # bread from the repository
+  # bread, and a development version of bread that isn't to be installed
   repos <- getOption("repos")
-  lentil <- heredoc("
-    Package: lentil
-    Version: 1.0.0
-    Imports: bread
-  ")
-  renv_tests_scope_repos_custom(list(lentil))
+  rforgepkgs <- list(
+    heredoc("
+      Package: lentil
+      Version: 1.0.0
+      Imports: bread
+    "),
+    heredoc("
+      Package: bread
+      Version: 2.0.0
+    ")
+  )
+  renv_tests_scope_repos_custom(rforgepkgs)
   rforge <- getOption("repos")[["CRAN"]]
   renv_scope_options(repos = repos)
   local_mocked_bindings(renv_rforge_url = function() rforge)
