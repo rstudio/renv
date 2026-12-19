@@ -195,6 +195,13 @@ renv_record_format_remote <- function(record,
   subdir <- record[["RemoteSubdir"]]
   subdirsep <- if (pak) "/" else ":"
 
+  # older git records have an empty ref, and no commit, for the default branch
+  if (!nzchar(ref %||% ""))
+    ref <- NULL
+
+  if (!nzchar(sha %||% ""))
+    sha <- NULL
+
   # a record needn't name a remote at all, as for a package from the cellar;
   # pak would be asked for it as the GitHub repository 'NULL/NULL'
   # https://github.com/rstudio/renv/issues/2635

@@ -486,6 +486,13 @@ test_that("git remotes are formatted using pkgdepends syntax for pak (#2378)", {
   expect_equal(parsed$subdir, "pkg")
   expect_equal(parsed$ref, record$RemoteSha)
 
+  # as recorded for the default branch, before renv recorded the commit
+  record$RemoteRef <- ""
+  record$RemoteSha <- NULL
+  remote <- renv_record_format_remote(record)
+  expect_equal(remote, "git::https://github.com/kevinushey/skeleton.git:pkg")
+  expect_equal(renv_remotes_parse(remote)$subdir, "pkg")
+
 })
 
 test_that("records which name no remote are formatted for pak (#2635)", {
