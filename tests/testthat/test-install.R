@@ -2155,7 +2155,8 @@ test_that("install() installs a package that only P3M names a version of, with i
 
   fmt <- if (renv_platform_windows()) "file:///%s" else "file://%s"
   url <- sprintf(fmt, renv_path_normalize(p3m))
-  # crandb describes the version that P3M names
+
+  # P3M names tamale 1.0.0, and crandb describes that version
   local_mocked_bindings(
     renv_p3m_database_refresh = function(...) TRUE,
     renv_p3m_database_load = function(...) database,
