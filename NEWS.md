@@ -421,6 +421,18 @@
   `renv::install("<package>@<version>")`, can still be downloaded from
   another repository's package of that version. (#2684)
 
+* Fixed an issue where `renv::install()` could not install a package that a
+  repository listed only as a binary, as some internal repositories do. It
+  failed with the error `zero-length 'path' argument`, or installed an older
+  version of the package from the cellar. (#2716)
+
+* Fixed an issue where `renv::install("<repository>::<package>")` installed
+  another repository's newer binary when the repository named had the
+  package only as source. The version that the repository named supplies is
+  now installed, and downloaded from that repository. When that repository
+  doesn't have the package, the newest version in any repository is
+  installed. (#2718)
+
 ## pak integration
 
 These changes apply when pak integration is enabled (the `pak.enabled`
