@@ -156,9 +156,9 @@ naming them in a call to \code{\link[=install]{install()}}.
 Some requirements are only seen once \code{\link[=update]{update()}} has resolved the updates:
 those of a package that an update adds, and binaries to wait for in a
 repository that an update activates, such as Bioconductor's. When one of
-these holds back a version that an update needs, \code{\link[=update]{update()}} stops without
-installing anything. To install the other updates in the meantime, leave
-that update out with \verb{renv::update(exclude = <...>)}.
+these holds back a version that an update needs, \code{\link[=update]{update()}} stops before
+installing any of the updates. To install the other updates in the
+meantime, leave that update out with \verb{renv::update(exclude = <...>)}.
 
 Only packages updated from package repositories wait for binaries, and not
 packages that an update needs but that are not yet installed.
