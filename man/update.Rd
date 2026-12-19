@@ -76,6 +76,11 @@ package may be available as a binary on one platform before another. Use
 the \code{update.filter} project setting (see \link{settings}) to only update a
 package once binaries of its new version are available for each of those
 platforms.
+
+If an update needs a version of an installed package that none of the
+repositories has, \R could not load the updated package, so \code{update()}
+stops before installing anything. \code{update(check = TRUE)} still lists such
+an update. Use \code{exclude} to install the other updates.
 }
 \examples{
 \dontrun{

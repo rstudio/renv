@@ -93,7 +93,8 @@
   requirement of another package, as that package would fail to load.
   Previously, they reported the unmet requirement and went on to install the
   other packages. An unmet requirement in the project's own `DESCRIPTION` is
-  still only reported. (#2658, #2700)
+  still only reported. To install the other updates, pass the update that
+  can't be installed to `renv::update(exclude = )`. (#2658, #2700, #2745)
 
 * On Linux, a binary package load failure now suggests installing the system
   library that provides the missing shared object. (#1834)
