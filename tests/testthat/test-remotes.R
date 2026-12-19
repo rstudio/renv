@@ -311,11 +311,14 @@ test_that("git URLs with a login, and refs containing '/', are parsed (#2741)", 
   expect_equal(remote$subdir, "pkg")
   expect_equal(remote$ref, "feature/branch")
 
-  # so are URLs with a port, which the scp-like pattern used to read
-  remote <- renv_remotes_parse("git::ssh://git@Git.Example.com:2222/team/repo.git:pkg@main")
-  expect_equal(remote$url, "ssh://git@Git.Example.com:2222/team/repo.git")
-  expect_equal(remote$subdir, "pkg")
-  expect_equal(remote$ref, "main")
+  # so are URLs with a port, which the scp-like pattern reads in full
+  for (host in c("Git.Example.com", "work_git", "example.com.")) {
+    url <- sprintf("ssh://git@%s:2222/team/repo.git", host)
+    remote <- renv_remotes_parse(sprintf("git::%s:pkg@main", url))
+    expect_equal(remote$url, url)
+    expect_equal(remote$subdir, "pkg")
+    expect_equal(remote$ref, "main")
+  }
 
   remote <- renv_remotes_parse("ssh://alice@example.com:2222/team/repo:pkg@main")
   expect_equal(remote$type, "git")

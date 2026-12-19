@@ -204,8 +204,8 @@ renv_remotes_parse_gitssh <- function(spec) {
     "(?:([[:alpha:]][[:alnum:].]*[[:alnum:]])=)?",  # optional package name
     "(?:(git)::)?",                                 # optional git prefix
     "(",                                            # url start
-      "([^@/:]+)@",                                 # user (typically, 'git')
-      "([^/:]+):",                                  # host; as for git, no '/' before the ':'
+      "([^@]+)@",                                   # user (typically, 'git')
+      "([^/:]+):",                                  # host; no '/', so a URL's path isn't read as its host
       "([^:#@]+)",                                  # the rest of the repo url
     ")",                                            # url end
     "(?::([^@#:]+))?",                              # optional sub-directory
@@ -231,9 +231,8 @@ renv_remotes_parse_gitssh <- function(spec) {
 
 renv_remotes_parse_git <- function(spec) {
 
-  # host names are case-insensitive
   hostpattern <- paste0(
-    "((?i)",
+    "(",
       "(?:(?:(?!-))(?:xn--|_{1,1})?[a-z0-9-]{0,61}[a-z0-9]{1,1}\\.)*",
       "(?:xn--)?",
       "(?:[a-z0-9][a-z0-9\\-]{0,60}|[a-z0-9-]{1,30}\\.[a-z]{2,})",
@@ -271,11 +270,7 @@ renv_remotes_parse_git <- function(spec) {
   # If type has not been found & repo looks like a git repo, set it as git
   # (note that this parser also accepts entries which are not truly git
   # references, so we try to "fix up" after the fact)
-  isgit <-
-    "git" %in% c(remote$login, remote$type, remote$ext, remote$protocol) ||
-    identical(remote$protocol, "ssh")
-
-  if (isgit)
+  if ("git" %in% c(remote$login, remote$type, remote$ext, remote$protocol))
     remote$type <- tolower(remote$type %||% "git")
 
   renv_remotes_parse_finalize(remote)

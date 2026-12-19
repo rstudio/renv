@@ -748,14 +748,11 @@ configuration option).
   installed from github.com or gitlab.com when the `github.host` or
   `gitlab.host` setting names another server. (#2741)
 
-* renv now reads these Git remotes correctly: a URL with both a scheme and a
-  login, given with a sub-directory, as in
-  `git::ssh://git@example.com/team/repo.git:pkg`; a ref containing `/`, as
-  in `git::<url>@feature/branch`; a URL whose host name has capital letters;
-  and an `ssh://` URL without a `git::` prefix or `.git` suffix. Previously,
-  the sub-directory was taken as part of the repository's URL, such a ref
-  was rejected or read as part of the URL, and the last two were rejected or
-  read as GitHub remotes. (#2741)
+* renv now reads a Git remote whose URL has both a scheme and a login, given
+  with a sub-directory, as in `git::ssh://git@example.com/team/repo.git:pkg`,
+  and a Git ref containing `/`, as in `git::<url>@feature/branch`.
+  Previously, the sub-directory was taken as part of the repository's URL,
+  and such a ref was rejected or read as part of the URL. (#2741)
 
 # renv 1.3.1
 
