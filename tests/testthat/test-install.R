@@ -2109,6 +2109,59 @@ test_that("install() installs a package that a repository lists only as a binary
 
 })
 
+# https://github.com/rstudio/renv/issues/2758
+test_that("install() installs a package that only P3M names a version of", {
+
+  skip_on_cran()
+  skip_if(identical(.Platform$pkgType, "source"))
+
+  renv_tests_scope()
+  init(bare = TRUE)
+
+  # no repository lists tamale. P3M has a binary of tamale 1.0.0
+  p3m <- renv_scope_tempfile("renv-p3m-")
+  ensure_directory(p3m)
+
+  local({
+    library <- renv_scope_tempfile("renv-library-")
+    ensure_directory(library)
+
+    renv_scope_wd(p3m)
+    ensure_directory("tamale")
+    description <- heredoc("
+      Package: tamale
+      Version: 1.0.0
+    ")
+    writeLines(description, con = "tamale/DESCRIPTION")
+
+    args <- c("CMD", "INSTALL", "--build", "-l", renv_shell_path(library), "tamale")
+    renv_system_exec(R(), args)
+    unlink("tamale", recursive = TRUE)
+  })
+
+  entry <- new.env(parent = emptyenv())
+  entry[["tamale 1.0.0"]] <- as.integer(as.Date("2024-01-15"))
+  attr(entry, "keys") <- "tamale 1.0.0"
+
+  database <- new.env(parent = emptyenv())
+  database[[contrib.url("", type = "binary")]] <- entry
+
+  fmt <- if (renv_platform_windows()) "file:///%s" else "file://%s"
+  url <- sprintf(fmt, renv_path_normalize(p3m))
+  local_mocked_bindings(
+    renv_p3m_database_refresh = function(...) TRUE,
+    renv_p3m_database_load = function(...) database,
+    renv_p3m_url = function(date, suffix) url
+  )
+
+  # describing the package doesn't ask P3M, so it has no version to plan a
+  # download of; sequential retrieval installs it instead
+  renv_scope_options(pkgType = "both", renv.config.ppm.enabled = TRUE)
+  install("tamale")
+  expect_equal(renv_package_version("tamale"), "1.0.0")
+
+})
+
 # https://github.com/rstudio/renv/issues/2614
 test_that("install() takes the newest version of a package in any repository", {
 

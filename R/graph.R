@@ -1778,6 +1778,14 @@ renv_graph_url_repository <- function(desc) {
   package <- desc$Package
   version <- desc$Version
 
+  # a package requested without a version has one only once it's described.
+  # the lookup below can still find a version of one that couldn't be (e.g.
+  # one only P3M names), but has no version to name its download after, so
+  # leave it to sequential retrieval, as for a package with no URL
+  # https://github.com/rstudio/renv/issues/2758
+  if (is.null(version))
+    return(NULL)
+
   # use renv_available_packages_latest to select the best record;
   # this handles binary vs source selection (including P3M),
   # NeedsCompilation checks, and toolchain availability
@@ -1849,7 +1857,7 @@ renv_graph_url_repository <- function(desc) {
   }
 
   # if the latest version matches, use it directly
-  if (is.null(version) || identical(record$Version, version))
+  if (identical(record$Version, version))
     return(renv_graph_url_repository_record(desc, record))
 
   # the latest version doesn't match; try a version-filtered lookup.
