@@ -62,9 +62,10 @@
   packages in the lockfile. (#2418)
 
 * The new `renv::cache_list()` function lists the packages in the renv
-  cache, with their versions. By default, it lists the packages cached for
-  the running version of R and platform; use `all = TRUE` to include those
-  cached for other versions of R and other platforms. (#2163)
+  cache, with their versions and the version of R and platform each was
+  cached for. By default, it lists the packages cached for the running
+  version of R and platform; use `all = TRUE` to include those cached for
+  other versions of R and other platforms. (#2163)
 
 * On Linux, renv now installs binary packages from
   [r-universe](https://r-universe.dev/) repositories where they are
@@ -89,8 +90,10 @@
   it now follows the requirements of that version. This avoids installing
   or updating packages needed only by a newer version. Both functions now
   also stop when an installed dependency they keep does not satisfy a version
-  requirement. Previously, they reported the unmet requirement and went on
-  to install the other packages. (#2658)
+  requirement of another package, as that package would fail to load.
+  Previously, they reported the unmet requirement and went on to install the
+  other packages. An unmet requirement in the project's own `DESCRIPTION` is
+  still only reported. (#2658, #2700)
 
 * On Linux, a binary package load failure now suggests installing the system
   library that provides the missing shared object. (#1834)
@@ -286,6 +289,14 @@
   served in its place, to renv's download cache. Such a file is now
   downloaded again on its own, and rejected. (#2662)
 
+* Fixed an issue where `renv::install()` and `renv::restore()` could install
+  a package from an incomplete download, such as when the server closed the
+  connection early, and keep the incomplete archive in renv's download cache.
+  Such a package is now downloaded again on its own. When renv uses the
+  `curl` program to download packages, this requires curl 7.75.0 or later.
+  With the `libcurl` download method, a failed download also no longer
+  stops the other downloads in progress. (#2701)
+
 * On Windows, renv no longer sets the `TAR` environment variable to
   `internal` for the whole R session. Doing so kept `install.packages()`
   from installing some binary packages, such as those r-universe serves for
@@ -475,12 +486,17 @@ configuration option).
 ## Dependency discovery
 
 * `renv::dependencies()` now infers dbplyr from a call to dplyr's `tbl()` or
-  `copy_to()`, rather than from a project using dplyr together with a DBI
-  backend. A project that only uses dplyr on data frames returned by SQL
+  `copy_to()`, or to a function that calls `tbl()` for you
+  (`duckdb::tbl_file()`, `duckdb::tbl_function()`, `duckdb::tbl_query()` and
+  `arrow::to_duckdb()`), rather than from a project using dplyr together with
+  a DBI backend. A project that only uses dplyr on data frames returned by SQL
   queries is no longer reported as using dbplyr. The
-  `renv.dependencies.implied` R option has no rules by default; a package
-  inferred from a rule that is only met by development dependencies is now
-  itself a development dependency. (#2677)
+  `renv.dependencies.implied` R option has no rules by default, so setting it
+  to an empty list no longer turns this inference off; instead, remove the
+  rules with the `renv.dependencies.database` R option, whose entries now
+  replace renv's own (see `?renv::dependencies`). A package inferred from a
+  `renv.dependencies.implied` rule that is only met by development
+  dependencies is now itself a development dependency. (#2677, #2704)
 
 * `renv::dependencies()` is now substantially faster: about four times
   faster on a project containing the sources of several large packages.
@@ -541,6 +557,11 @@ configuration option).
   call, such as the `dput()` output of a large data frame, on Windows, and
   wherever renv's compiled extensions are unavailable. Previously, the time
   taken grew with the square of the number of arguments in the call. (#2626)
+
+* `renv::dependencies()` no longer fails on deeply nested expressions, such
+  as a formula with thousands of terms, on Windows, and wherever renv's
+  compiled extensions are unavailable. Previously, the file was reported as
+  a problem, and the packages used only in that file were left out. (#2702)
 
 * Setting `renv.config.dependencies.limit` (or
   `RENV_CONFIG_DEPENDENCIES_LIMIT`) to `Inf` now works as documented.
@@ -642,8 +663,25 @@ configuration option).
   nothing for a set of packages whose only system requirement was Rust, which
   is installed by such a command. (#2632)
 
+* `renv::sysreqs()` no longer passes `-y` to `apk add` in the install command
+  it reports for Alpine Linux, as `apk` rejects that option. (#2715)
+
 * `renv::sysreqs()` now reports `yum install` as the install command for
   CentOS, rather than the placeholder `<install>`. (#2632)
+
+* `renv::sysreqs()`, and the check for missing system packages that
+  `renv::install()` and `renv::restore()` run on Linux, now work on Rocky
+  Linux, AlmaLinux, openSUSE and SUSE Linux Enterprise. Previously, these
+  systems' `/etc/os-release` IDs didn't match the names used by the system
+  requirements database, so no system packages were reported for them.
+  (#2714)
+
+* `renv::sysreqs()` now reports system packages for a `distro` given without
+  a version, such as `distro = "ubuntu"`, using the rules that apply to every
+  version of that distribution. Previously, it reported nothing unless a
+  version was given, as in `distro = "ubuntu:24.04"`. Likewise, the check for
+  missing system packages now works on systems whose `/etc/os-release` gives
+  no `VERSION_ID`, such as Debian testing. (#2740)
 
 * Fixed issues where R failed to start with "evaluation nested too deeply"
   when the renv autoloader was disabled: for a project in the user's home
@@ -680,6 +718,10 @@ configuration option).
 * When `renv.lock` contains merge conflict markers, `renv::snapshot()` now
   reports them once, and `renv::restore()` of another lockfile no longer
   reports them. (#2710)
+
+* `renv::snapshot()` now shows the new R version when the lockfile records
+  its R version as an empty array. Previously, it reported that the R version
+  would be updated without saying to what. (#2730)
 
 # renv 1.3.1
 

@@ -119,7 +119,11 @@ the$sysreqs <- NULL
 #' @param distro The name of the Linux distribution for which system requirements
 #'   should be checked -- typical values are "ubuntu", "debian", and "redhat".
 #'   These should match the distribution names used by the R system requirements
-#'   database. A version suffix can be included; for example, "ubuntu:24.04".
+#'   database, though the `ID` used in a system's `/etc/os-release` file (for
+#'   example, "rocky" or "sles") is accepted as well. A version suffix can be
+#'   included; for example, "ubuntu:24.04". Without one, only the rules that
+#'   apply to every version of the distribution are used, so system packages
+#'   needed only on some versions are not reported.
 #'
 #' @examples
 #'
@@ -198,10 +202,10 @@ sysreqs <- function(packages = NULL,
   distro <- distro %||% the$distro
   if (!identical(distro, the$distro)) {
     parts   <- strsplit(distro, ":", fixed = TRUE)[[1L]]
-    distro  <- parts[[1L]]
+    distro  <- renv_platform_distro(parts[[1L]])
     version <- if (length(parts) >= 2L) parts[[2L]]
     renv_scope_binding(the, "os", "linux")
-    renv_scope_binding(the, "distro", parts[[1L]])
+    renv_scope_binding(the, "distro", distro)
     renv_scope_binding(the, "platform", list(VERSION_ID = version))
   }
 
@@ -251,7 +255,7 @@ renv_sysreqs_report <- function(sysdeps, distro, collapse) {
   # generate installation commands
   installer <- renv_sysreqs_installer(distro)
   body <- if (collapse) paste(allpkgs, collapse = " ") else allpkgs
-  message <- renv_sysreqs_sudo(paste(installer, "-y", body))
+  message <- renv_sysreqs_sudo(paste(installer, body))
 
   if (interactive()) {
     preamble <- "The requisite system packages can be installed with:"
@@ -566,9 +570,17 @@ renv_sysreqs_satisfies <- function(constraint) {
 
   if (constraint$os == the$os) {
     if (constraint$distribution == the$distro) {
+
+      # a constraint without versions holds for every version, so also when
+      # the version isn't known: 'sysreqs(distro = "ubuntu")', or a system
+      # whose /etc/os-release has no VERSION_ID (#2197). one that lists
+      # versions is often a special case for older releases (e.g. adding a
+      # PPA), so it holds only for a known version; pkgdepends does the same
+      if (is.null(constraint$versions))
+        return(TRUE)
+
       if (!is.null(the$platform$VERSION_ID)) {
-        versions <- constraint$versions %||% the$platform$VERSION_ID
-        for (version in versions) {
+        for (version in constraint$versions) {
           if (startsWith(the$platform$VERSION_ID, version)) {
             return(TRUE)
           }
@@ -753,16 +765,17 @@ renv_sysreqs_installer <- function(distro) {
   if (!is.null(installer))
     return(installer)
 
+  # apk doesn't prompt, and rejects '-y'
   case(
     distro == "alpine"     ~ "apk add",
-    distro == "centos"     ~ "yum install",
-    distro == "debian"     ~ "apt install",
-    distro == "fedora"     ~ "dnf install",
-    distro == "opensuse"   ~ "zypper install",
-    distro == "redhat"     ~ "dnf install",
-    distro == "rockylinux" ~ "dnf install",
-    distro == "sle"        ~ "zypper install",
-    distro == "ubuntu"     ~ "apt install",
+    distro == "centos"     ~ "yum install -y",
+    distro == "debian"     ~ "apt install -y",
+    distro == "fedora"     ~ "dnf install -y",
+    distro == "opensuse"   ~ "zypper install -y",
+    distro == "redhat"     ~ "dnf install -y",
+    distro == "rockylinux" ~ "dnf install -y",
+    distro == "sle"        ~ "zypper install -y",
+    distro == "ubuntu"     ~ "apt install -y",
     ~ "<install>"
   )
 }

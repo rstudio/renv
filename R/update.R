@@ -357,7 +357,8 @@ update <- function(packages = NULL,
 
   # if users have requested the use of pak, delegate there. checking for
   # updates installs nothing, so that is left to the code below
-  if (config$pak.enabled() && !recursing() && !check) {
+  pak <- config$pak.enabled() && !recursing()
+  if (pak && !check) {
 
     renv_pak_init(project = project)
     result <- renv_pak_install(
@@ -452,7 +453,10 @@ update <- function(packages = NULL,
     for (type in renv_package_pkgtypes())
       available_packages(type = type)
 
-    binaries <- renv_update_binaries_types(project)
+    # the updates that pak installs aren't held back, so checking for them
+    # holds nothing back either
+    if (!pak)
+      binaries <- renv_update_binaries_types(project)
 
   }
 
@@ -483,7 +487,7 @@ update <- function(packages = NULL,
 
   # hold back the updates whose binaries are not yet available for each
   # of the platforms this project waits for
-  held <- renv_update_binaries_held(updates, records, binaries)
+  held <- renv_update_binaries_held(updates, binaries)
   renv_update_binaries_report(held, selected, updates)
   updates <- updates[setdiff(names(updates), names(held))]
 
@@ -631,31 +635,36 @@ renv_update_binaries_check <- function(desc, reqs, installed, types) {
 
 # find the updates to hold back until binaries of each of the given types
 # (from the 'update.filter' project setting) are available. returns what
-# each such update is waiting for; 'installed' holds the installed packages
-renv_update_binaries_held <- function(updates, installed, types) {
+# each such update is waiting for
+renv_update_binaries_held <- function(updates, types) {
 
   if (empty(unlist(types)) || empty(updates))
     return(list())
 
   # installing an update also updates the packages it requires, when the
   # installed ones are too old for it. so the updates of every installed
-  # package are looked at, whether or not they were asked for
+  # package are looked at, whether or not they were asked for: in each
+  # library path, and including those the project ignores, as installation
+  # does (#2699)
+  installed <- renv_snapshot_libpaths(libpaths = renv_libpaths_all())
   others <- installed[setdiff(names(installed), names(updates))]
   others <- lapply(others, renv_update_binaries_candidate)
   candidates <- c(updates, Filter(Negate(is.null), others))
 
   # only package repositories say which binaries they have
   sources <- map_chr(candidates, renv_record_source, normalize = TRUE)
-  candidates <- candidates[sources %in% c("repository", "bioconductor")]
-
-  held <- lapply(candidates, renv_update_binaries_missing, types = types)
+  repository <- candidates[sources %in% c("repository", "bioconductor")]
+  held <- lapply(repository, renv_update_binaries_missing, types = types)
   held <- held[lengths(held) > 0L]
+  if (empty(held))
+    return(list())
 
-  # an update that requires a held-back update has to wait with it;
-  # this can cascade
+  # an update that requires a held-back update has to wait with it, whatever
+  # its source; this can cascade
+  requirements <- lapply(candidates, renv_update_binaries_requirements)
   repeat {
 
-    rest <- candidates[setdiff(names(candidates), names(held))]
+    rest <- requirements[setdiff(names(candidates), names(held))]
     blocked <- lapply(rest, renv_update_binaries_blocked, old = installed, held = names(held))
     blocked <- blocked[lengths(blocked) > 0L]
     if (empty(blocked))
@@ -743,15 +752,30 @@ renv_update_binaries_missing <- function(record, types) {
 
 }
 
-# the requirements of this update, on packages whose updates are held back,
-# that the installed versions of those packages don't satisfy
-renv_update_binaries_blocked <- function(record, old, held) {
+# the strong requirements of an update: as the index of its repository lists
+# them, or for an update from another source, such as a Git repository, as
+# the DESCRIPTION of its new version declares them
+renv_update_binaries_requirements <- function(record) {
 
-  entry <- renv_update_binaries_entry(record)
-  fields <- unlist(entry[c("Depends", "Imports", "LinkingTo")])
+  source <- renv_record_source(record, normalize = TRUE)
+  desc <- if (source %in% c("repository", "bioconductor"))
+    renv_update_binaries_entry(record)
+  else
+    catch(renv_graph_description(record))
+
+  if (inherits(desc, "error"))
+    return(NULL)
+
+  fields <- unlist(desc[c("Depends", "Imports", "LinkingTo")])
   field <- paste(fields[!is.na(fields)], collapse = ", ")
+  renv_description_parse_field(field)
 
-  requirements <- renv_description_parse_field(field)
+}
+
+# the requirements of an update, on packages whose updates are held back,
+# that the installed versions of those packages don't satisfy
+renv_update_binaries_blocked <- function(requirements, old, held) {
+
   if (is.null(requirements))
     return(character())
 
@@ -892,16 +916,41 @@ renv_update_binaries_report <- function(held, old, new) {
 # installs what the project is missing, and a package named without a version
 # need not get the version reported here, so both are given. the records of
 # the updates don't say which came from Bioconductor, where install() only
-# looks when told to; the records of the installed packages do
+# looks when told to; the records of the installed packages do. an update
+# from a Git repository is named by its remote, at the new commit
 renv_update_binaries_install <- function(old, new) {
 
   remotes <- map_chr(names(new), function(package) {
     source <- renv_record_source(old[[package]], normalize = TRUE)
+    if (source %in% c("git", "github", "gitlab", "bitbucket"))
+      return(renv_update_binaries_remote(old[[package]], new[[package]]$RemoteSha))
     prefix <- if (source == "bioconductor") "bioc::" else ""
     paste0(prefix, package, "@", new[[package]]$Version)
   })
 
   sprintf("renv::install(%s)", stringify(unname(remotes)))
+
+}
+
+# the remote that installs the given commit of a package from the Git
+# repository it was installed from. the installed record is used, as the
+# record of a GitHub update has no 'RemoteType' to say which host it is on
+renv_update_binaries_remote <- function(record, sha) {
+
+  # a recorded pkgref needn't name a commit
+  record$RemotePkgRef <- NULL
+  record$RemoteSha <- sha
+
+  source <- renv_record_source(record, normalize = TRUE)
+  if (source != "git")
+    return(renv_record_format_remote(record))
+
+  # renv_record_format_remote() gives a Git remote as its URL alone
+  subdir <- record$RemoteSubdir %||% ""
+  if (nzchar(subdir))
+    subdir <- paste0(":", subdir)
+
+  paste0("git::", record$RemoteUrl, subdir, "@", sha)
 
 }
 

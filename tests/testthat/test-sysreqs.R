@@ -63,6 +63,154 @@ test_that("version constraints are respected", {
 
 })
 
+# https://github.com/rstudio/renv/issues/2740
+test_that("without a version, only rules for every version are used", {
+
+  skip_on_cran()
+
+  project <- renv_tests_scope()
+
+  local({
+    renv_scope_binding(the, "os", "linux")
+    renv_scope_binding(the, "distro", "ubuntu")
+    renv_scope_binding(the, "platform", list())
+
+    sysdep <- renv_sysreqs_resolve("zlib")
+    expect_equal(sysdep$packages, list("zlib1g-dev"))
+
+    # the first rule for gdal is for Ubuntu 14.04 and 16.04, and adds a PPA
+    sysdep <- renv_sysreqs_resolve("gdal")
+    expect_equal(sysdep$packages, list("libgdal-dev", "gdal-bin"))
+    expect_null(sysdep$pre_install)
+
+    # libgit2 has rules for Ubuntu only for the versions they name
+    expect_null(renv_sysreqs_resolve("libgit2"))
+  })
+
+  renv_scope_binding(
+    envir       = asNamespace("renv"),
+    symbol      = "renv_sysreqs_root",
+    replacement = function() FALSE
+  )
+
+  lockfile <- list(
+    R = list(Version = "4.5.0", Repositories = list(CRAN = "https://cloud.r-project.org")),
+    Packages = list(
+      morning = list(
+        Package = "morning",
+        Version = "1.0.0",
+        Source = "Repository",
+        Repository = "CRAN",
+        SystemRequirements = "libxml2"
+      )
+    )
+  )
+
+  renv_json_write(lockfile, file = "renv.lock")
+
+  expected <- c(
+    "debian" = "sudo apt install -y libxml2-dev",
+    "redhat" = "sudo dnf install -y libxml2-devel",
+    "rocky"  = "sudo dnf install -y libxml2-devel",
+    "ubuntu" = "sudo apt install -y libxml2-dev"
+  )
+
+  actual <- map_chr(names(expected), function(distro) {
+    output <- capture.output(
+      sysreqs(
+        "morning",
+        source    = "lockfile",
+        recursive = FALSE,
+        distro    = distro,
+        project   = project
+      )
+    )
+    paste(output, collapse = "\n")
+  })
+
+  expect_equal(actual, expected)
+
+})
+
+# https://github.com/rstudio/renv/issues/2714
+test_that("distributions are matched by their os-release ID", {
+
+  skip_on_cran()
+
+  project <- renv_tests_scope()
+
+  renv_scope_binding(
+    envir       = asNamespace("renv"),
+    symbol      = "renv_sysreqs_root",
+    replacement = function() FALSE
+  )
+
+  lockfile <- list(
+    R = list(Version = "4.5.0", Repositories = list(CRAN = "https://cloud.r-project.org")),
+    Packages = list(
+      morning = list(
+        Package = "morning",
+        Version = "1.0.0",
+        Source = "Repository",
+        Repository = "CRAN",
+        SystemRequirements = "libxml2"
+      ),
+      evening = list(
+        Package = "evening",
+        Version = "1.0.0",
+        Source = "Repository",
+        Repository = "CRAN",
+        SystemRequirements = "Abseil"
+      )
+    )
+  )
+
+  renv_json_write(lockfile, file = "renv.lock")
+
+  # the ID and VERSION_ID fields of each system's /etc/os-release
+  expected <- c(
+    "almalinux:9.5"                = "sudo dnf install -y libxml2-devel",
+    "opensuse-leap:15.6"           = "sudo zypper install -y libxml2-devel",
+    "opensuse-tumbleweed:20241210" = "sudo zypper install -y libxml2-devel",
+    "rhel:9.5"                     = "sudo dnf install -y libxml2-devel",
+    "rocky:9.5"                    = "sudo dnf install -y libxml2-devel",
+    "sles:15.6"                    = "sudo zypper install -y libxml2-devel"
+  )
+
+  actual <- map_chr(names(expected), function(distro) {
+    output <- capture.output(
+      sysreqs(
+        "morning",
+        source    = "lockfile",
+        recursive = FALSE,
+        distro    = distro,
+        project   = project
+      )
+    )
+    paste(output, collapse = "\n")
+  })
+
+  expect_equal(actual, expected)
+
+  # AlmaLinux uses the rules for Rocky Linux, which enable EPEL from the
+  # distribution's own repositories, rather than those for RHEL
+  output <- capture.output(
+    sysreqs(
+      "evening",
+      source    = "lockfile",
+      recursive = FALSE,
+      distro    = "almalinux:9.5",
+      project   = project
+    )
+  )
+
+  expect_equal(output, c(
+    "sudo dnf install -y epel-release",
+    "sudo dnf install -y abseil-cpp-devel"
+  ))
+
+})
+
 test_that("sysreqs() resolves packages from the project lockfile", {
 
   skip_on_cran()
@@ -699,7 +847,25 @@ test_that("the install command for an unknown distribution is not wrapped", {
   sysdeps <- list(list(packages = c("libxml2-devel", "libcurl-devel")))
 
   output <- capture.output(renv_sysreqs_report(sysdeps, "gentoo", TRUE))
-  expect_equal(unname(output), "sudo <install> -y libcurl-devel libxml2-devel")
+  expect_equal(unname(output), "sudo <install> libcurl-devel libxml2-devel")
+
+})
+
+# https://github.com/rstudio/renv/issues/2715
+test_that("the install command for Alpine doesn't pass '-y' to apk", {
+
+  renv_scope_options(renv.sysreqs.installer = NULL)
+
+  renv_scope_binding(
+    envir       = asNamespace("renv"),
+    symbol      = "renv_sysreqs_root",
+    replacement = function() FALSE
+  )
+
+  sysdeps <- list(list(packages = c("libxml2-dev", "curl-dev")))
+
+  output <- capture.output(renv_sysreqs_report(sysdeps, "alpine", TRUE))
+  expect_equal(unname(output), "sudo apk add curl-dev libxml2-dev")
 
 })
 
@@ -743,7 +909,7 @@ test_that("every distribution in the rules database has an installer", {
 
   installers <- map_chr(distros, renv_sysreqs_installer)
   expect_equal(distros[installers == "<install>"], character())
-  expect_equal(renv_sysreqs_installer("centos"), "yum install")
+  expect_equal(renv_sysreqs_installer("centos"), "yum install -y")
 
 })
 

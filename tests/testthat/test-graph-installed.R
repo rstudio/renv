@@ -130,3 +130,38 @@ test_that("only the native installer reuses installed dependency descriptions", 
   expect_equal(renv_graph_init("pie", project = project, reuse = TRUE)$sauce$Version, "1.0.0")
 
 })
+
+# https://github.com/rstudio/renv/issues/2700
+test_that("a project requirement no repository satisfies doesn't stop install() or update()", {
+
+  skip_on_cran()
+  renv_tests_scope()
+  renv_scope_envvars(RENV_PATHS_CACHE = renv_scope_tempfile("renv-cache-"))
+  renv_scope_options(renv.index.enabled = FALSE)
+  init(bare = TRUE)
+
+  renv_tests_scope_repos_custom(list(
+    "Package: xpkg\nVersion: 1.0.0",
+    "Package: ypkg\nVersion: 1.0.0\nImports: xpkg",
+    "Package: pita\nVersion: 1.0.0\nImports: xpkg",
+    "Package: pita\nVersion: 2.0.0\nImports: xpkg"
+  ))
+  install(c("xpkg", "pita@1.0.0"))
+  writeLines(c("Type: Project", "Imports: xpkg (>= 2.0.0), pita"), "DESCRIPTION")
+
+  # R never checks the project's own requirements, so the installed copy
+  # is kept, as no repository has a better one
+  local({
+    renv_scope_options(renv.verbose = TRUE, renv.caution.verbose = TRUE)
+    output <- capture.output(install("ypkg"))
+    message <- "'DESCRIPTION' requires 'xpkg >= 2.0.0', but version 1.0.0 is installed"
+    expect_true(any(grepl(message, output, fixed = TRUE)))
+  })
+  expect_true(renv_package_installed("ypkg"))
+  expect_equal(renv_package_version("xpkg"), "1.0.0")
+
+  update(prompt = FALSE)
+  expect_equal(renv_package_version("pita"), "2.0.0")
+  expect_equal(renv_package_version("xpkg"), "1.0.0")
+
+})

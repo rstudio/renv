@@ -1130,8 +1130,16 @@ renv_snapshot_report_actions <- function(actions, old, new) {
     )
   }
 
+  # a version recorded as an empty array is read as list(); treat it as missing
+  # so that the report shows the placeholder (#2730)
   oldr <- old$R$Version
+  if (empty(oldr))
+    oldr <- NULL
+
   newr <- new$R$Version
+  if (empty(newr))
+    newr <- NULL
+
   # the R version recorded need not be a version number; such versions can
   # only be told apart, not compared (#2696)
   changed <- if (renv_version_valid(oldr) && renv_version_valid(newr))

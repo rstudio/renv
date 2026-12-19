@@ -1086,7 +1086,7 @@ test_that("dependencies() infers dbplyr from dplyr used with a DBI backend", {
 
 })
 
-test_that("dependencies() infers dbplyr from calls to dplyr's tbl() and copy_to()", {
+test_that("dependencies() infers dbplyr from calls to tbl(), copy_to() and their wrappers", {
 
   check <- function(document) {
     file <- renv_scope_tempfile("renv-test-", fileext = ".R")
@@ -1098,6 +1098,13 @@ test_that("dependencies() infers dbplyr from calls to dplyr's tbl() and copy_to(
   expect_true(check('dplyr::tbl(con, "cars")'))
   expect_true(check('copy_to(con, cars)'))
   expect_true(check('con %>% tbl("cars")'))
+
+  # these call dplyr::tbl() on a database connection themselves
+  # https://github.com/rstudio/renv/issues/2704
+  expect_true(check('duckdb::tbl_file(con, "cars.parquet") %>% filter(a == 1)'))
+  expect_true(check('duckdb::tbl_function(con, "read_csv(\'cars.csv\')")'))
+  expect_true(check('duckdb::tbl_query(con, "SELECT * FROM cars")'))
+  expect_true(check('arrow::to_duckdb(dataset)'))
 
   expect_false(check('other::tbl(con, "cars")'))
   expect_false(check('con$tbl("cars")'))
@@ -1127,6 +1134,48 @@ test_that("using dplyr on the result of a SQL query does not imply dbplyr", {
 
   deps <- dependencies(file, quiet = TRUE)
   expect_setequal(deps$Package, c("DBI", "RSQLite", "dplyr"))
+
+})
+
+test_that("renv.dependencies.database entries replace or remove renv's rules", {
+
+  # https://github.com/rstudio/renv/issues/2704
+  renv_scope_options(renv.config.filebacked.cache = TRUE)
+
+  file <- renv_scope_tempfile("renv-test-", fileext = ".R")
+  writeLines('dplyr::tbl(con, "cars")', con = file)
+
+  deps <- dependencies(file, quiet = TRUE)
+  expect_setequal(deps$Package, c("dplyr", "dbplyr"))
+
+  # the option takes effect for a file that was already scanned
+  renv_scope_options(renv.dependencies.database = list(
+    dplyr = list(tbl = "other")
+  ))
+
+  deps <- dependencies(file, quiet = TRUE)
+  expect_setequal(deps$Package, c("dplyr", "other"))
+
+  renv_scope_options(renv.dependencies.database = list(
+    dplyr = list(tbl = NULL)
+  ))
+
+  deps <- dependencies(file, quiet = TRUE)
+  expect_setequal(deps$Package, "dplyr")
+
+  # renv's other rules for dplyr are kept
+  other <- renv_scope_tempfile("renv-test-", fileext = ".R")
+  writeLines('dplyr::copy_to(con, cars)', con = other)
+  deps <- dependencies(other, quiet = TRUE)
+  expect_setequal(deps$Package, c("dplyr", "dbplyr"))
+
+  # also when the package's entries are given as a named vector
+  renv_scope_options(renv.dependencies.database = list(
+    dplyr = c(tbl = "other")
+  ))
+
+  deps <- dependencies(other, quiet = TRUE)
+  expect_setequal(deps$Package, c("dplyr", "dbplyr"))
 
 })
 
@@ -1476,8 +1525,9 @@ test_that("a call with a missing member name doesn't stop discovery", {
 
 test_that("the dependencies database can be customized", {
 
-  db <- list(foo = list(bar = "baz"))
-  renv_scope_binding(the, "dependencies_database", db)
+  renv_scope_options(renv.dependencies.database = list(
+    foo = list(bar = "baz")
+  ))
 
   file <- renv_scope_tempfile("renv-test-", fileext = ".R")
   writeLines(c("bar()", "foo::bar()"), con = file)
@@ -1488,8 +1538,9 @@ test_that("the dependencies database can be customized", {
 
 test_that("unnamed rules in a customized database are ignored", {
 
-  db <- list(foo = list("unused", bar = "baz"))
-  renv_scope_binding(the, "dependencies_database", db)
+  renv_scope_options(renv.dependencies.database = list(
+    foo = list("unused", bar = "baz")
+  ))
 
   file <- renv_scope_tempfile("renv-test-", fileext = ".R")
   writeLines(c("bar()", "library(qux)"), con = file)
@@ -1554,6 +1605,52 @@ test_that("the R recursion scans a call in time linear in its arguments", {
 
   time <- system.time(renv_dependencies_recurse_impl(code, callback))
   expect_equal(count, 1L)
+  expect_lt(time[["elapsed"]], 5)
+
+})
+
+test_that("the R recursion visits calls depth-first, in source order", {
+
+  visited <- list()
+  callback <- function(node) {
+    visited[[length(visited) + 1L]] <<- node
+  }
+
+  code <- quote(f(g(a(), b()), NULL, function(x = d()) e(), h()))
+  renv_dependencies_recurse_impl(code, callback)
+
+  expected <- list(
+    code,
+    quote(g(a(), b())),
+    quote(a()),
+    quote(b()),
+    code[[4L]],
+    quote(d()),
+    quote(e()),
+    quote(h())
+  )
+
+  expect_identical(visited, expected)
+
+})
+
+test_that("the R recursion scans deeply nested expressions", {
+
+  # a long formula, such as 'y ~ x1 + x2 + ... + xn', nests n calls deep.
+  # it's built in an expression, as a parsed file is, since wrapping it in one
+  # afterwards would copy it, and fail on the depth
+  n <- 50000L
+  code <- expression(x)
+  for (i in seq_len(n))
+    code[[1L]] <- call("+", code[[1L]], quote(x))
+
+  count <- 0L
+  callback <- function(node) {
+    count <<- count + 1L
+  }
+
+  time <- system.time(renv_dependencies_recurse_impl(code, callback))
+  expect_equal(count, n)
   expect_lt(time[["elapsed"]], 5)
 
 })
@@ -1938,5 +2035,38 @@ test_that("a file read from a skipped directory isn't followed without a root", 
 
   # ... so a file read from it isn't followed either
   expect_false("A" %in% dependencies(script, follow = TRUE)$Package)
+
+})
+
+# https://github.com/rstudio/renv/issues/2708
+test_that("the user profile isn't followed, nor are the files it reads", {
+
+  renv_tests_scope()
+
+  home <- renv_scope_tempfile("renv-home-")
+  dir.create(file.path(home, "dotfiles"), recursive = TRUE)
+
+  startup <- file.path(home, "startup.R")
+  writeLines("library(B)", con = startup)
+
+  profile <- file.path(home, "dotfiles/.Rprofile")
+  writeLines(c("library(A)", sprintf('source("%s")', startup)), con = profile)
+
+  # the profile is named by a path that isn't its normalized one, as with a
+  # symlinked dotfile; the project's .Rprofile reads it by that path
+  spelled <- file.path(home, "dotfiles/../dotfiles/.Rprofile")
+  renv_scope_envvars(R_PROFILE_USER = spelled)
+  writeLines(sprintf('source("%s")', spelled), con = ".Rprofile")
+  writeLines("library(C)", con = "script.R")
+
+  # the profile's packages are dependencies only as config$user.profile() says
+  renv_scope_options(renv.config.user.profile = FALSE)
+  deps <- dependencies(follow = TRUE, dev = TRUE)
+  expect_setequal(deps$Package, "C")
+
+  renv_scope_options(renv.config.user.profile = TRUE)
+  deps <- dependencies(follow = TRUE, dev = TRUE)
+  expect_setequal(deps$Package, c("A", "C"))
+  expect_equal(deps$Dev[deps$Package == "A"], TRUE)
 
 })
