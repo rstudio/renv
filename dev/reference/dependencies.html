@@ -294,7 +294,10 @@ otherwise exclude it. The exception is a file in one of the directories
 that renv never scans (<code>packrat</code>, <code>renv</code>, <code>revdep</code> and <code>vendor</code>), such as
 the <code>renv/activate.R</code> script that a project's <code>.Rprofile</code> reads: those
 files aren't your project's code, and the packages they use aren't
-dependencies of your project.</p>
+dependencies of your project. Your user profile (<code>~/.Rprofile</code>, or the file
+named by <code>R_PROFILE_USER</code>) isn't followed either, nor are the files it
+reads: only <code>config$user.profile()</code> decides whether the packages it uses
+are dependencies (see <code>dev</code>).</p>
     </div>
     <div class="section level2">
     <h2 id="errors">Errors<a class="anchor" aria-label="anchor" href="#errors"></a></h2>

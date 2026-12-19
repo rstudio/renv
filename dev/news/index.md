@@ -1012,6 +1012,19 @@ configuration option).
   does. Previously, renv used an empty value and warned that it was
   invalid. ([\#2628](https://github.com/rstudio/renv/issues/2628))
 
+- When `renv.lock` contains merge conflict markers,
+  [`renv::snapshot()`](https://rstudio.github.io/renv/dev/reference/snapshot.md)
+  now reports them once, and
+  [`renv::restore()`](https://rstudio.github.io/renv/dev/reference/restore.md)
+  of another lockfile no longer reports them.
+  ([\#2710](https://github.com/rstudio/renv/issues/2710))
+
+- [`renv::snapshot()`](https://rstudio.github.io/renv/dev/reference/snapshot.md)
+  now shows the new R version when the lockfile records its R version as
+  an empty array. Previously, it reported that the R version would be
+  updated without saying to what.
+  ([\#2730](https://github.com/rstudio/renv/issues/2730))
+
 ## renv 1.3.1
 
 CRAN release: 2026-10-06
