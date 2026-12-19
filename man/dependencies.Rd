@@ -225,7 +225,10 @@ otherwise exclude it. The exception is a file in one of the directories
 that renv never scans (\code{packrat}, \code{renv}, \code{revdep} and \code{vendor}), such as
 the \code{renv/activate.R} script that a project's \code{.Rprofile} reads: those
 files aren't your project's code, and the packages they use aren't
-dependencies of your project.
+dependencies of your project. Your user profile (\verb{~/.Rprofile}, or the file
+named by \code{R_PROFILE_USER}) isn't followed either, nor are the files it
+reads: only \code{config$user.profile()} decides whether the packages it uses
+are dependencies (see \code{dev}).
 }
 
 \section{Errors}{
