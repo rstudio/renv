@@ -486,9 +486,18 @@ test_that("git remotes are formatted using pkgdepends syntax for pak (#2378)", {
   expect_equal(parsed$subdir, "pkg")
   expect_equal(parsed$ref, record$RemoteSha)
 
-  # as recorded for the default branch, before renv recorded the commit
-  record$RemoteRef <- ""
+  # as recorded before renv recorded the commit; the ref is used instead
+  record$RemoteRef <- "release"
   record$RemoteSha <- NULL
+  remote <- renv_record_format_remote(record)
+  expect_equal(remote, "git::https://github.com/kevinushey/skeleton.git:pkg@release")
+
+  parsed <- renv_remotes_parse(remote)
+  expect_equal(parsed$subdir, "pkg")
+  expect_equal(parsed$ref, "release")
+
+  # ... and the default branch was recorded as an empty ref
+  record$RemoteRef <- ""
   remote <- renv_record_format_remote(record)
   expect_equal(remote, "git::https://github.com/kevinushey/skeleton.git:pkg")
   expect_equal(renv_remotes_parse(remote)$subdir, "pkg")
