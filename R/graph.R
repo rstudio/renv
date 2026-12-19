@@ -2761,7 +2761,11 @@ renv_graph_install <- function(descriptions) {
           pkgver <- paste(desc$Package, desc$Version)
           writef("%s %s", boo(), format(pkgver, width = the$install_step_width))
         }
-        message <- downloaderrors[[package]] %||% "failed to download"
+        # a package that couldn't be described isn't available for the reason
+        # given then, as install() reports: e.g. that Bioconductor doesn't
+        # have it either
+        resolution <- attr(descriptions[[package]], "resolution_error", exact = TRUE)
+        message <- resolution %||% downloaderrors[[package]] %||% "failed to download"
         errors$push(list(package = package, message = message))
         failed$push(package)
         next
@@ -3697,14 +3701,6 @@ renv_graph_install_reasons <- function(errors, failed, descriptions, external = 
   # packages that failed directly
   reasons <- lapply(errors, `[[`, "message")
   names(reasons) <- map_chr(errors, `[[`, "package")
-
-  # a package that couldn't be described failed for the reason given then,
-  # which install() reports too: e.g. that Bioconductor doesn't have it either
-  for (pkg in names(reasons)) {
-    resolution <- attr(descriptions[[pkg]], "resolution_error", exact = TRUE)
-    if (!is.null(resolution))
-      reasons[[pkg]] <- resolution
-  }
 
   # find packages skipped due to failed dependencies (not in errors themselves);
   # a package may have been waiting on a dependency it only reaches through
