@@ -514,6 +514,47 @@ test_that("the cellar is asked for a package before Bioconductor", {
 
 })
 
+test_that("Bioconductor is asked for a package before the CRAN archive", {
+
+  skip_on_cran()
+  renv_tests_scope()
+  init(bare = TRUE)
+
+  renv_tests_scope_bioconductor_only(list(heredoc('
+    Package: today
+    Version: 1.0.0
+    biocViews: Software
+  ')))
+
+  # the active repository has only an archived version of the package
+  tarball <- file.path(
+    renv_tests_repopath(),
+    "src/contrib/Archive/today/today_0.1.0.tar.gz"
+  )
+
+  archive <- renv_tests_archive_repo(
+    package = "today",
+    version = "0.1.0",
+    tarball = tarball
+  )
+
+  renv_scope_options(
+    repos = c(CRAN = archive$url),
+    renv.config.crandb.enabled = FALSE,
+    renv.install.allowArchivedPackages = TRUE
+  )
+
+  local({
+    renv_scope_options(renv.settings.bioconductor.enabled = FALSE)
+    graph <- renv_graph_init("today")
+    expect_equal(graph$today$Version, "0.1.0")
+  })
+
+  graph <- renv_graph_init("today")
+  expect_equal(graph$today$Version, "1.0.0")
+
+})
+
 test_that("Bioconductor is left alone when it doesn't have the package or is disabled", {
 
   skip_on_cran()
