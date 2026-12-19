@@ -84,9 +84,9 @@
   `file://` URL or an absolute path; for example,
   `renv::install("git::/path/to/repo@main")`. (#2754)
 
-* `renv::install()` now installs a package from Bioconductor when none of
-  the project's repositories provide it, if the package was requested by
-  name alone or is needed by another package. For example,
+* `renv::install()` now installs a package from Bioconductor when neither
+  the project's repositories nor the cellar provide it, if the package was
+  requested by name alone or is needed by another package. For example,
   `renv::install("limma")` and `renv::install("WGCNA")` no longer need the
   `bioc::` prefix or Bioconductor's repositories to be set up first.
   Bioconductor is used for the rest of that installation, and BiocManager

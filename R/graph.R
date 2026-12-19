@@ -459,15 +459,6 @@ renv_graph_description_repository <- function(record, cache = FALSE) {
     lookups <- union(type, renv_graph_url_repository_types())
 
   entry <- renv_graph_description_repository_entry(package, version, repos, prefer, lookups)
-
-  # no active repository lists the package. one requested by name alone may
-  # be a package that only Bioconductor has; Bioconductor is asked before the
-  # fallbacks below, which could supply some other package of that name,
-  # e.g. an old version from the CRAN archive
-  # https://github.com/rstudio/renv/issues/2771
-  if (is.null(entry) && renv_graph_bioconductor_use(record, lookups))
-    entry <- renv_graph_description_repository_entry(package, version, repos, prefer, lookups)
-
   if (!is.null(entry)) {
 
     if (is.null(version))
@@ -490,6 +481,15 @@ renv_graph_description_repository <- function(record, cache = FALSE) {
   cellar <- renv_graph_description_cellar_find(package, pinned)
   if (!is.null(cellar))
     return(as.list(renv_graph_description_cellar(cellar)))
+
+  # neither the repositories nor the cellar have the package. one requested
+  # by name alone may be a package that only Bioconductor has; Bioconductor
+  # is asked before the fallbacks below, which could supply an old version
+  # of it from the CRAN archive. once Bioconductor is in use, the package is
+  # described from its repositories like any other
+  # https://github.com/rstudio/renv/issues/2771
+  if (renv_graph_bioconductor_use(record, lookups))
+    return(renv_graph_description_repository(record, cache))
 
   # try cellar and archive fallback via renv_available_packages_latest;
   # neither is found by renv_available_packages_entry.

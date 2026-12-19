@@ -480,7 +480,7 @@ test_that("a package that the active repositories have comes from them", {
 
 })
 
-test_that("Bioconductor is asked for a package before the cellar", {
+test_that("the cellar is asked for a package before Bioconductor", {
 
   skip_on_cran()
   renv_tests_scope()
@@ -505,8 +505,12 @@ test_that("Bioconductor is asked for a package before the cellar", {
     biocViews: Software
   ')))
 
+  repos <- getOption("repos")
   install("natto")
-  expect_equal(renv_package_version("natto"), "1.0.0")
+
+  expect_equal(renv_package_version("natto"), "0.9.0")
+  expect_false(renv_package_installed("BiocVersion"))
+  expect_identical(getOption("repos"), repos)
 
 })
 
@@ -558,25 +562,11 @@ test_that("Bioconductor is left alone when it doesn't have the package or is dis
 
 })
 
-test_that("a package is installed as before when Bioconductor can't be reached", {
+test_that("a package is reported as unavailable when Bioconductor can't be reached", {
 
   skip_on_cran()
   renv_tests_scope()
   init(bare = TRUE)
-
-  # the cellar has two packages that no repository has
-  cellar <- renv_scope_tempfile("renv-cellar-2771-")
-  ensure_directory(cellar)
-  renv_scope_envvars(RENV_PATHS_CELLAR = cellar)
-
-  old <- renv_tests_scope_repos_custom(list(
-    "Package: udon\nVersion: 1.0.0",
-    "Package: soba\nVersion: 1.0.0"
-  ))
-
-  tarballs <- file.path(old, "src/contrib", c("udon_1.0.0.tar.gz", "soba_1.0.0.tar.gz"))
-  file.copy(tarballs, cellar)
-  renv_tests_scope_repos()
 
   renv_tests_scope_bioconductor_only(list())
 
@@ -586,11 +576,9 @@ test_that("a package is installed as before when Bioconductor can't be reached",
     stop("Bioconductor can't be reached")
   })
 
+  # two packages that no repository has
   repos <- getOption("repos")
-  install(c("udon", "soba"))
-
-  expect_true(renv_package_installed("udon"))
-  expect_true(renv_package_installed("soba"))
+  expect_error(install(c("udon", "soba")), "'udon' is not available")
   expect_false(renv_package_installed("BiocVersion"))
 
   # Bioconductor was only asked once in that install
