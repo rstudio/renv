@@ -433,6 +433,12 @@
   doesn't have the package, the newest version in any repository is
   installed. (#2718)
 
+* Fixed an issue where `renv::install("<package>")` failed with the error
+  `zero-length 'path' argument` on macOS and Windows for a package that no
+  repository lists but that Posit Package Manager has a binary of. That
+  package is now installed, but the packages it depends on are not
+  installed with it. (#2758)
+
 * Fixed an issue where `renv::restore(strict = TRUE)` built an older version
   of a package from the recorded repository's archive when that repository
   listed that version only as a binary. The binary is now installed. (#2759)
