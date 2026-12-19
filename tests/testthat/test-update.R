@@ -270,6 +270,18 @@ test_that("update() waits for binaries of the types a project names", {
       NeedsCompilation: no
     "),
     heredoc("
+      Package: fattoush
+      Version: 1.0.0
+      Imports: baba
+      NeedsCompilation: no
+    "),
+    heredoc("
+      Package: fattoush
+      Version: 2.0.0
+      Imports: baba (>= 2.0.0)
+      NeedsCompilation: no
+    "),
+    heredoc("
       Package: falafel
       Version: 1.0.0
       NeedsCompilation: yes
@@ -286,7 +298,7 @@ test_that("update() waits for binaries of the types a project names", {
   descriptions <- lapply(descriptions, gsub, pattern = "<ostype>", replacement = ostype)
   renv_tests_scope_repos_custom(descriptions)
 
-  install(c("tahini@1.0.0", "hummus@1.0.0", "falafel@1.0.0", "baba@1.0.0"))
+  install(c("tahini@1.0.0", "hummus@1.0.0", "falafel@1.0.0", "baba@1.0.0", "fattoush@1.0.0"))
   settings$update.filter(type)
 
   # the other platform only has a binary of the older tahini
@@ -297,9 +309,10 @@ test_that("update() waits for binaries of the types a project names", {
 
   renv_tests_update_binary_index(type, index)
 
-  # tahini is held back, and so is baba, whose update needs the newer tahini.
-  # hummus has no compiled code and is content with the installed tahini, and
-  # falafel does not support the other platform, so neither has to wait
+  # tahini is held back, and so is baba, whose update needs the newer tahini,
+  # and in turn fattoush, whose update needs the newer baba. hummus has no
+  # compiled code and is content with the installed tahini, and falafel does
+  # not support the other platform, so neither has to wait
   updates <- update(check = TRUE)
   expect_setequal(names(updates$new), c("hummus", "falafel"))
 
@@ -308,9 +321,15 @@ test_that("update() waits for binaries of the types a project names", {
   expect_equal(renv_package_version("tahini"), "1.0.0")
   expect_equal(renv_package_version("baba"), "1.0.0")
 
+  # and fattoush waits for baba
+  update("fattoush")
+  expect_equal(renv_package_version("baba"), "1.0.0")
+  expect_equal(renv_package_version("fattoush"), "1.0.0")
+
   update()
   expect_equal(renv_package_version("tahini"), "1.0.0")
   expect_equal(renv_package_version("baba"), "1.0.0")
+  expect_equal(renv_package_version("fattoush"), "1.0.0")
   expect_equal(renv_package_version("hummus"), "2.0.0")
   expect_equal(renv_package_version("falafel"), "2.0.0")
 
@@ -329,6 +348,7 @@ test_that("update() waits for binaries of the types a project names", {
   update()
   expect_equal(renv_package_version("tahini"), "2.0.0")
   expect_equal(renv_package_version("baba"), "2.0.0")
+  expect_equal(renv_package_version("fattoush"), "2.0.0")
 
   # with nothing left to update, there is nothing to hold back
   expect_true(update(check = TRUE))
