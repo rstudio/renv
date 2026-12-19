@@ -47,6 +47,13 @@ the$install_step_width <- 40L
 #'
 #' will install the latest-available version of Biobase from Bioconductor.
 #'
+#' A package requested by name alone, such as `"Biobase"`, or needed by
+#' another package, is also installed from Bioconductor when neither the
+#' active repositories nor the cellar provide it but Bioconductor does.
+#' Bioconductor is then used for the rest of that installation, as it would
+#' be for `"bioc::Biobase"`. Set the `bioconductor.enabled` project setting
+#' to `FALSE` to turn this off; see [settings] for details.
+#'
 #' renv depends on BiocManager for the installation of packages from
 #' Bioconductor. If BiocManager is not available, renv will attempt to
 #' automatically install it before fulfilling the installation request.

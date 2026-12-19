@@ -56,6 +56,14 @@ renv_graph_init <- function(remotes,
   # requested packages must be installed even if already present.
   state <- renv_restore_state()
 
+  # a package requested by name alone, which none of the active repositories
+  # list, may be one that only Bioconductor has. if so, the lookup of that
+  # package uses Bioconductor for the rest of the caller's install
+  # https://github.com/rstudio/renv/issues/2771
+  bioproject <- renv_restore_state(key = "project") %||% project
+  usage <- env(project = bioproject, scope = scope, used = FALSE, failed = FALSE)
+  renv_scope_binding(the, "graph_bioconductor", usage)
+
   # phase 1: resolve top-level remotes with extended dependency fields;
   # BFS ensures explicit user requests take priority over implicit lookups
   queue <- list()
@@ -76,8 +84,8 @@ renv_graph_init <- function(remotes,
   # if any resolved description indicates Bioconductor is needed (via Source
   # or Bioconductor provenance), activate Bioconductor repos for the rest of
   # resolution -- unless Bioconductor is disabled for this project
-  bioproject <- renv_restore_state(key = "project") %||% project
   resolved <- as.list(envir)
+  roots <- names(resolved)
   bioc <- renv_bioconductor_enabled(project = bioproject) && any(map_lgl(resolved, function(desc) {
     source <- renv_record_source(desc, normalize = TRUE)
     identical(source, "bioconductor") || renv_description_bioconductor(desc)
@@ -110,12 +118,20 @@ renv_graph_init <- function(remotes,
       queue <- c(queue, as.list(deps))
     }
 
+    # a package that only Bioconductor has was found there above, so install
+    # BiocManager and BiocVersion with it, as for a 'bioc::' request
+    companions <- setdiff(c("BiocManager", "BiocVersion"), excluded)
+    if (usage$used && !all(companions %in% roots)) {
+      roots <- union(roots, companions)
+      queue <- as.list(setdiff(companions, ls(envir, all.names = TRUE)))
+      next
+    }
+
     # An upgrade can drop dependencies. Only those still reachable from
     # the original requests contribute requirements or get installed. Keep
     # the others in 'envir' in case a later upgrade needs them again.
     descriptions <- as.list(envir)
     if (reuse && length(upgraded)) {
-      roots <- names(resolved)
       direct <- lapply(descriptions[roots], renv_graph_deps, fields, excluded)
       deps <- renv_graph_deps_expand(unique(unlist(direct)), descriptions)
       descriptions <- keep(descriptions, c(roots, deps))
@@ -442,30 +458,7 @@ renv_graph_description_repository <- function(record, cache = FALSE) {
   if (is.null(the$install_pkg_type))
     lookups <- union(type, renv_graph_url_repository_types())
 
-  entry <- NULL
-  for (lookup in lookups) {
-
-    found <- catch(
-      renv_available_packages_entry(
-        package = package,
-        type    = lookup,
-        filter  = version,
-        repos   = repos,
-        prefer  = prefer
-      )
-    )
-
-    if (inherits(found, "error"))
-      next
-
-    entry <- entry %||% found
-    if (is.null(prefer) || identical(found$Name, prefer)) {
-      entry <- found
-      break
-    }
-
-  }
-
+  entry <- renv_graph_description_repository_entry(package, version, repos, prefer, lookups)
   if (!is.null(entry)) {
 
     if (is.null(version))
@@ -488,6 +481,15 @@ renv_graph_description_repository <- function(record, cache = FALSE) {
   cellar <- renv_graph_description_cellar_find(package, pinned)
   if (!is.null(cellar))
     return(as.list(renv_graph_description_cellar(cellar)))
+
+  # neither the repositories nor the cellar have the package. one requested
+  # by name alone may be a package that only Bioconductor has; Bioconductor
+  # is asked before the fallbacks below, which could supply an old version
+  # of it from the CRAN archive. once Bioconductor is in use, the package is
+  # described from its repositories like any other
+  # https://github.com/rstudio/renv/issues/2771
+  if (renv_graph_bioconductor_use(record, lookups))
+    return(renv_graph_description_repository(record, cache))
 
   # try cellar and archive fallback via renv_available_packages_latest;
   # neither is found by renv_available_packages_entry.
@@ -562,6 +564,42 @@ renv_graph_description_repository <- function(record, cache = FALSE) {
     cache  = cache
   )
 
+}
+
+# the repository entry for a package, or for the version of it requested,
+# taken from the first of the package types in 'lookups' that lists it. when
+# 'prefer' names a repository, an entry from that repository is preferred to
+# one of an earlier type from another repository
+renv_graph_description_repository_entry <- function(package,
+                                                    version,
+                                                    repos,
+                                                    prefer,
+                                                    lookups)
+{
+  entry <- NULL
+  for (lookup in lookups) {
+
+    found <- catch(
+      renv_available_packages_entry(
+        package = package,
+        type    = lookup,
+        filter  = version,
+        repos   = repos,
+        prefer  = prefer
+      )
+    )
+
+    if (inherits(found, "error"))
+      next
+
+    if (is.null(prefer) || identical(found$Name, prefer))
+      return(found)
+
+    entry <- entry %||% found
+
+  }
+
+  entry
 }
 
 # 'entry' describes a package for a request without a version, and is the
@@ -992,6 +1030,82 @@ renv_graph_description_bioconductor_git <- function(record) {
   })
 
   renv_description_read(path)
+
+}
+
+# use Bioconductor for the rest of the install resolved by renv_graph_init()
+# when it has a package that a request by name alone asks for, and that none
+# of the active repositories list. returns whether Bioconductor is now in use
+# https://github.com/rstudio/renv/issues/2771
+renv_graph_bioconductor_use <- function(record, types) {
+
+  # only while resolving a graph, until Bioconductor is in use or unreachable
+  usage <- the$graph_bioconductor
+  if (is.null(usage) || usage$used || usage$failed)
+    return(FALSE)
+
+  # a request naming a version or a repository, such as a lockfile record,
+  # isn't asking for whatever package has that name
+  source <- renv_record_source(record, normalize = TRUE)
+  plain <-
+    identical(source, "repository") &&
+    is.null(record$Version) &&
+    is.null(record$Repository)
+
+  if (!plain)
+    return(FALSE)
+
+  # Bioconductor already in use doesn't have the package either
+  project <- usage$project
+  active <- any(grepl("^BioC", names(getOption("repos"))))
+  if (active || !renv_bioconductor_enabled(project = project))
+    return(FALSE)
+
+  # look in the repositories Bioconductor would be used with. working those
+  # out needs BiocManager, which is installed from the active repositories
+  # when the active library doesn't have it; if they don't list it either,
+  # Bioconductor isn't asked, as the install of BiocManager would fail after
+  # looking for it in Bioconductor in turn
+  if (!renv_graph_bioconductor_ready(types))
+    return(FALSE)
+
+  # when Bioconductor can't be reached, the package is reported as
+  # unavailable, as it was before Bioconductor was asked for it
+  package <- record$Package
+  repos <- catch(renv_scope_bioconductor_repos(project = project))
+  if (inherits(repos, "error")) {
+    usage$failed <- TRUE
+    fmt <- "could not look for package '%s' in Bioconductor: %s"
+    dlog("bioconductor", fmt, package, conditionMessage(repos))
+    return(FALSE)
+  }
+
+  # it's Bioconductor's when found in a repository that isn't active already
+  entry <- renv_graph_description_repository_entry(package, NULL, repos, NULL, types)
+  if (is.null(entry) || entry$Name %in% names(getOption("repos")))
+    return(FALSE)
+
+  renv_scope_options(repos = repos, scope = usage$scope)
+  usage$used <- TRUE
+
+  writef("- Using Bioconductor for package '%s'.", package)
+  TRUE
+
+}
+
+# can renv_bioconductor_repos() work out the Bioconductor repositories without
+# installing BiocManager from repositories that don't have it? mirrors the
+# checks made there and in renv_bioconductor_init()
+renv_graph_bioconductor_ready <- function(types) {
+
+  if (!is.null(getOption("renv.bioconductor.repos")))
+    return(TRUE)
+
+  if (renv_package_installed("BiocManager", lib.loc = renv_libpaths_active()))
+    return(TRUE)
+
+  entry <- renv_graph_description_repository_entry("BiocManager", NULL, NULL, NULL, types)
+  !is.null(entry)
 
 }
 

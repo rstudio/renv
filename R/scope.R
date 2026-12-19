@@ -319,6 +319,13 @@ renv_scope_bioconductor <- function(project = NULL,
                                     version = NULL,
                                     scope = parent.frame())
 {
+  repos <- renv_scope_bioconductor_repos(project = project, version = version)
+  renv_scope_options(repos = repos, scope = scope)
+}
+
+# the repositories that renv_scope_bioconductor() activates
+renv_scope_bioconductor_repos <- function(project = NULL, version = NULL) {
+
   # get current repository
   repos <- getOption("repos")
 
@@ -331,9 +338,8 @@ renv_scope_bioconductor <- function(project = NULL,
 
   # put it all together
   allrepos <- c(repos, biocrepos)
+  renv_vector_unique(allrepos)
 
-  # activate repositories in this context
-  renv_scope_options(repos = renv_vector_unique(allrepos), scope = scope)
 }
 
 renv_scope_lock <- function(path = NULL, scope = parent.frame()) {

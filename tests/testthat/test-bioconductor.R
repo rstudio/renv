@@ -367,3 +367,351 @@ test_that("a Bioconductor release built for another version of R is reported", {
   )
 
 })
+
+# use a repository standing in for Bioconductor, holding the packages described
+# and the BiocManager and BiocVersion packages installed alongside them. the
+# active repositories are left as they were, so Bioconductor isn't in use
+renv_tests_scope_bioconductor_only <- function(descriptions, scope = parent.frame()) {
+
+  repos <- getOption("repos")
+
+  stubs <- list(
+    "Package: BiocManager\nVersion: 1.30.26",
+    "Package: BiocVersion\nVersion: 3.24.0\nRepository: Bioconductor 3.24"
+  )
+
+  renv_tests_scope_repos_custom(c(descriptions, stubs), scope = scope)
+  bioc <- getOption("repos")[["CRAN"]]
+
+  renv_scope_options(
+    repos                     = repos,
+    renv.bioconductor.repos   = c(BioCsoft = bioc),
+    renv.bioconductor.version = "3.24",
+    scope                     = scope
+  )
+
+}
+
+# https://github.com/rstudio/renv/issues/2771
+test_that("install() uses Bioconductor for a package that only it has", {
+
+  skip_on_cran()
+  renv_tests_scope("miso")
+  init(bare = TRUE)
+
+  renv_tests_scope_bioconductor_only(list(heredoc('
+    Package: miso
+    Version: 1.0.0
+    biocViews: Software
+    Repository: Bioconductor 3.24
+  ')))
+
+  repos <- getOption("repos")
+  install("miso")
+
+  expect_equal(renv_package_version("miso"), "1.0.0")
+  expect_true(renv_package_installed("BiocManager"))
+  expect_true(renv_package_installed("BiocVersion"))
+
+  # Bioconductor was used for that install only
+  expect_identical(getOption("repos"), repos)
+
+  # and the lockfile records the package as one from Bioconductor
+  snapshot()
+  lockfile <- renv_lockfile_read("renv.lock")
+  expect_equal(lockfile$Packages$miso$Source, "Bioconductor")
+  expect_equal(lockfile$Bioconductor$Version, "3.24")
+
+})
+
+test_that("install() uses Bioconductor for a dependency that only it has", {
+
+  skip_on_cran()
+  renv_tests_scope()
+  init(bare = TRUE)
+
+  renv_tests_scope_bioconductor_only(list(heredoc('
+    Package: koji
+    Version: 1.0.0
+    biocViews: Software
+  ')))
+
+  renv_tests_scope_repos_custom(list(heredoc('
+    Package: amazake
+    Version: 1.0.0
+    Imports: koji
+  ')))
+
+  install("amazake")
+
+  expect_true(renv_package_installed("amazake"))
+  expect_true(renv_package_installed("koji"))
+  expect_true(renv_package_installed("BiocVersion"))
+
+  # a package excluded from the install is left out of it
+  graph <- renv_graph_init("amazake", excluded = "BiocVersion")
+  expect_setequal(names(graph), c("amazake", "koji", "BiocManager"))
+
+})
+
+test_that("a package that the active repositories have comes from them", {
+
+  skip_on_cran()
+  renv_tests_scope()
+  init(bare = TRUE)
+
+  renv_tests_scope_bioconductor_only(list(heredoc('
+    Package: mirin
+    Version: 1.0.0
+    biocViews: Software
+  ')))
+
+  renv_tests_scope_repos_custom(list(heredoc('
+    Package: mirin
+    Version: 0.9.0
+  ')))
+
+  repos <- getOption("repos")
+  graph <- renv_graph_init("mirin")
+
+  expect_named(graph, "mirin")
+  expect_equal(graph$mirin$Version, "0.9.0")
+  expect_identical(getOption("repos"), repos)
+
+})
+
+test_that("the cellar is asked for a package before Bioconductor", {
+
+  skip_on_cran()
+  renv_tests_scope()
+  init(bare = TRUE)
+
+  # the cellar has an older version of the package
+  cellar <- renv_scope_tempfile("renv-cellar-2771-")
+  ensure_directory(cellar)
+  renv_scope_envvars(RENV_PATHS_CELLAR = cellar)
+
+  old <- renv_tests_scope_repos_custom(list(heredoc('
+    Package: natto
+    Version: 0.9.0
+  ')))
+
+  file.copy(file.path(old, "src/contrib/natto_0.9.0.tar.gz"), cellar)
+  renv_tests_scope_repos()
+
+  renv_tests_scope_bioconductor_only(list(heredoc('
+    Package: natto
+    Version: 1.0.0
+    biocViews: Software
+  ')))
+
+  repos <- getOption("repos")
+  install("natto")
+
+  expect_equal(renv_package_version("natto"), "0.9.0")
+  expect_false(renv_package_installed("BiocVersion"))
+  expect_identical(getOption("repos"), repos)
+
+})
+
+test_that("Bioconductor is asked for a package before the CRAN archive", {
+
+  skip_on_cran()
+  renv_tests_scope()
+  init(bare = TRUE)
+
+  renv_tests_scope_bioconductor_only(list(heredoc('
+    Package: today
+    Version: 1.0.0
+    biocViews: Software
+  ')))
+
+  # the active repository has only an archived version of the package
+  tarball <- file.path(
+    renv_tests_repopath(),
+    "src/contrib/Archive/today/today_0.1.0.tar.gz"
+  )
+
+  archive <- renv_tests_archive_repo(
+    package = "today",
+    version = "0.1.0",
+    tarball = tarball
+  )
+
+  renv_scope_options(
+    repos = c(CRAN = archive$url),
+    renv.config.crandb.enabled = FALSE,
+    renv.install.allowArchivedPackages = TRUE
+  )
+
+  local({
+    renv_scope_options(renv.settings.bioconductor.enabled = FALSE)
+    graph <- renv_graph_init("today")
+    expect_equal(graph$today$Version, "0.1.0")
+  })
+
+  graph <- renv_graph_init("today")
+  expect_equal(graph$today$Version, "1.0.0")
+
+})
+
+test_that("Bioconductor is left alone when it doesn't have the package or is disabled", {
+
+  skip_on_cran()
+  renv_tests_scope()
+  init(bare = TRUE)
+
+  renv_tests_scope_bioconductor_only(list(heredoc('
+    Package: tempeh
+    Version: 1.0.0
+    biocViews: Software
+  ')))
+
+  repos <- getOption("repos")
+  graph <- renv_graph_init("tempe")
+  expect_named(graph, "tempe")
+  expect_identical(getOption("repos"), repos)
+  expect_error(install("tempe"))
+
+  # nor for a request that names a version or a repository
+  for (spec in c("tempeh@1.0.0", "CRAN::tempeh")) {
+    graph <- renv_graph_init(spec)
+    expect_named(graph, "tempeh")
+    expect_identical(getOption("repos"), repos)
+  }
+
+  # nor is it asked when BiocManager would have to be installed from
+  # repositories that don't list it, which the test repository doesn't
+  local({
+
+    calls <- 0L
+    local_mocked_bindings(renv_bioconductor_init = function(...) {
+      calls <<- calls + 1L
+      stop("BiocManager is not available")
+    })
+
+    renv_scope_options(renv.bioconductor.repos = NULL)
+    expect_error(install("tempeh"))
+    expect_equal(calls, 0L)
+
+  })
+
+  settings$bioconductor.enabled(FALSE)
+  expect_error(install("tempeh"))
+  expect_false(renv_package_installed("tempeh"))
+  expect_false(renv_package_installed("BiocVersion"))
+
+})
+
+test_that("a package is reported as unavailable when Bioconductor can't be reached", {
+
+  skip_on_cran()
+  renv_tests_scope()
+  init(bare = TRUE)
+
+  renv_tests_scope_bioconductor_only(list())
+
+  calls <- 0L
+  local_mocked_bindings(renv_bioconductor_repos = function(...) {
+    calls <<- calls + 1L
+    stop("Bioconductor can't be reached")
+  })
+
+  # two packages that no repository has
+  repos <- getOption("repos")
+  expect_error(install(c("udon", "soba")), "'udon' is not available")
+  expect_false(renv_package_installed("BiocVersion"))
+
+  # Bioconductor was only asked once in that install
+  expect_equal(calls, 1L)
+  expect_identical(getOption("repos"), repos)
+
+})
+
+test_that("init() installs a package that only Bioconductor has", {
+
+  skip_on_cran()
+  renv_tests_scope("shoyu")
+
+  renv_tests_scope_bioconductor_only(list(heredoc('
+    Package: shoyu
+    Version: 1.0.0
+    biocViews: Software
+    Repository: Bioconductor 3.24
+  ')))
+
+  init()
+
+  expect_true(renv_package_installed("shoyu"))
+  expect_true(renv_package_installed("BiocVersion"))
+
+  lockfile <- renv_lockfile_read("renv.lock")
+  expect_equal(lockfile$Packages$shoyu$Source, "Bioconductor")
+  expect_equal(lockfile$Bioconductor$Version, "3.24")
+
+})
+
+test_that("the packages installed with one from Bioconductor are asked for once", {
+
+  skip_on_cran()
+  renv_tests_scope()
+  init(bare = TRUE)
+
+  renv_tests_scope_bioconductor_only(list(heredoc('
+    Package: kombu
+    Version: 1.0.0
+  ')))
+
+  # a record that the graph skips, as it's for another operating system
+  altos <- if (renv_platform_unix()) "windows" else "unix"
+  records <- list(
+    BiocVersion = list(
+      Package = "BiocVersion",
+      Version = "3.24.0",
+      Source  = "Repository",
+      OS_type = altos
+    )
+  )
+
+  graph <- renv_graph_init("kombu", records = records)
+  expect_setequal(names(graph), c("kombu", "BiocManager"))
+
+})
+
+test_that("BiocManager is installed without the packages it suggests", {
+
+  skip_on_cran()
+  renv_tests_scope()
+  init(bare = TRUE)
+
+  # Bioconductor, standing in, has the package and BiocVersion ...
+  renv_tests_scope_repos_custom(list(
+    "Package: dashi\nVersion: 1.0.0\nbiocViews: Software",
+    "Package: BiocVersion\nVersion: 3.24.0"
+  ))
+
+  bioc <- getOption("repos")[["CRAN"]]
+
+  # ... and the active repository has BiocManager, which suggests BiocVersion
+  renv_tests_scope_repos_custom(list(heredoc('
+    Package: BiocManager
+    Version: 1.30.26
+    Suggests: BiocVersion
+  ')))
+
+  renv_scope_options(renv.bioconductor.version = "3.24")
+  local_mocked_bindings(renv_bioconductor_repos_biocmanager = function(version) {
+    c(BioCsoft = bioc)
+  })
+
+  # suggested packages are installed too, but BiocManager is installed without
+  # BiocVersion, which only Bioconductor has
+  settings$package.dependency.fields(c("Imports", "Depends", "LinkingTo", "Suggests"))
+
+  install("dashi")
+
+  expect_true(renv_package_installed("dashi"))
+  expect_true(renv_package_installed("BiocManager"))
+  expect_true(renv_package_installed("BiocVersion"))
+
+})

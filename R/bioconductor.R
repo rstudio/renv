@@ -174,8 +174,12 @@ renv_bioconductor_init <- function(library = NULL, lockfile = NULL) {
   # https://github.com/rstudio/renv/issues/1628
   renv_scope_options(renv.config.pak.enabled = FALSE)
 
+  # install only what BiocManager needs, from the regular repositories: it
+  # suggests BiocVersion, which only Bioconductor has, and looking for that
+  # there would install BiocManager again
+  # https://github.com/rstudio/renv/issues/2771
   ensure_directory(library)
-  install(packages, library = library, prompt = FALSE)
+  install(packages, library = library, prompt = FALSE, dependencies = "strong")
 
   TRUE
 
