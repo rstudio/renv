@@ -626,6 +626,11 @@
   repository is installed.
   ([\#2718](https://github.com/rstudio/renv/issues/2718))
 
+- Fixed an issue where `renv::restore(strict = TRUE)` built an older
+  version of a package from the recorded repository’s archive when that
+  repository listed that version only as a binary. The binary is now
+  installed. ([\#2759](https://github.com/rstudio/renv/issues/2759))
+
 ### pak integration
 
 These changes apply when pak integration is enabled (the `pak.enabled`
