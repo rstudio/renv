@@ -421,6 +421,12 @@ renv_graph_description_repository <- function(record, cache = FALSE) {
   package <- record$Package
   version <- record$Version
 
+  # look for a package requested from R-Forge there, as retrieval does. R-Forge
+  # isn't kept for the packages it depends on, as Bioconductor is: it has
+  # development versions of CRAN packages, which would be taken when newer
+  # https://github.com/rstudio/renv/issues/2769
+  renv_scope_rforge(record)
+
   # respect explicitly-requested package type (e.g. install(..., type = "binary"))
   # so that graph resolution finds versions available for the requested type;
   # without this, we always search source packages and may resolve a version
@@ -498,10 +504,16 @@ renv_graph_description_repository <- function(record, cache = FALSE) {
   # for a strict record, crandb and P3M are left out as well: each names a
   # version without knowing whether the recorded repository has it
   # https://github.com/rstudio/renv/issues/2548
+  #
+  # without a version, look for packages of the type the download lookup
+  # looks for (renv_graph_url_repository()), so that P3M is asked here too.
+  # otherwise a package that only P3M has is downloaded without having been
+  # described, and installed without its dependencies
+  # https://github.com/rstudio/renv/issues/2769
   latest <- catch(
     renv_available_packages_latest(
       package = package,
-      type    = type,
+      type    = if (is.null(version)) the$install_pkg_type else type,
       repos   = repos,
       crandb  = is.null(repos),
       p3m     = is.null(repos)

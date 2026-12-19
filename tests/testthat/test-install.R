@@ -2110,7 +2110,8 @@ test_that("install() installs a package that a repository lists only as a binary
 })
 
 # https://github.com/rstudio/renv/issues/2758
-test_that("install() installs a package that only P3M names a version of", {
+# https://github.com/rstudio/renv/issues/2769
+test_that("install() installs a package that only P3M names a version of, with its dependencies", {
 
   skip_on_cran()
   skip_if(identical(.Platform$pkgType, "source"))
@@ -2118,7 +2119,8 @@ test_that("install() installs a package that only P3M names a version of", {
   renv_tests_scope()
   init(bare = TRUE)
 
-  # no repository lists tamale. P3M has a binary of tamale 1.0.0
+  # no repository lists tamale. P3M has a binary of tamale 1.0.0, which
+  # imports bread from the repository
   p3m <- renv_scope_tempfile("renv-p3m-")
   ensure_directory(p3m)
 
@@ -2126,11 +2128,16 @@ test_that("install() installs a package that only P3M names a version of", {
     library <- renv_scope_tempfile("renv-library-")
     ensure_directory(library)
 
+    bread <- renv_tests_path("packages/bread")
+    args <- c("CMD", "INSTALL", "-l", renv_shell_path(library), renv_shell_path(bread))
+    renv_system_exec(R(), args)
+
     renv_scope_wd(p3m)
     ensure_directory("tamale")
     description <- heredoc("
       Package: tamale
       Version: 1.0.0
+      Imports: bread
     ")
     writeLines(description, con = "tamale/DESCRIPTION")
 
@@ -2148,17 +2155,47 @@ test_that("install() installs a package that only P3M names a version of", {
 
   fmt <- if (renv_platform_windows()) "file:///%s" else "file://%s"
   url <- sprintf(fmt, renv_path_normalize(p3m))
+  # crandb describes the version that P3M names
   local_mocked_bindings(
     renv_p3m_database_refresh = function(...) TRUE,
     renv_p3m_database_load = function(...) database,
-    renv_p3m_url = function(date, suffix) url
+    renv_p3m_url = function(date, suffix) url,
+    renv_graph_description_crandb = function(package, version) {
+      if (!identical(package, "tamale"))
+        stop("not on crandb")
+      list(Package = package, Version = version, Imports = "bread")
+    }
   )
 
-  # describing the package doesn't ask P3M, so it has no version to plan a
-  # download of; sequential retrieval installs it instead
   renv_scope_options(pkgType = "both", renv.config.ppm.enabled = TRUE)
   install("tamale")
   expect_equal(renv_package_version("tamale"), "1.0.0")
+  expect_equal(renv_package_version("bread"), "1.0.0")
+
+})
+
+# https://github.com/rstudio/renv/issues/2769
+test_that("install() installs a package requested from R-Forge with its dependencies", {
+
+  renv_tests_scope()
+  init(bare = TRUE)
+
+  # R-Forge isn't one of the repositories. it has lentil, which imports
+  # bread from the repository
+  repos <- getOption("repos")
+  lentil <- heredoc("
+    Package: lentil
+    Version: 1.0.0
+    Imports: bread
+  ")
+  renv_tests_scope_repos_custom(list(lentil))
+  rforge <- getOption("repos")[["CRAN"]]
+  renv_scope_options(repos = repos)
+  local_mocked_bindings(renv_rforge_url = function() rforge)
+
+  install("R-Forge::lentil")
+  expect_equal(renv_package_version("lentil"), "1.0.0")
+  expect_equal(renv_package_version("bread"), "1.0.0")
 
 })
 

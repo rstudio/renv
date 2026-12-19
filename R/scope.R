@@ -336,6 +336,28 @@ renv_scope_bioconductor <- function(project = NULL,
   renv_scope_options(repos = renv_vector_unique(allrepos), scope = scope)
 }
 
+renv_rforge_url <- function() {
+  "https://R-Forge.R-project.org"
+}
+
+# add R-Forge to the repositories for a package requested from there
+# ("R-Forge::<package>"), if they don't have it
+renv_scope_rforge <- function(record, scope = parent.frame()) {
+
+  source <- renv_record_source(record, normalize = TRUE)
+  repository <- record$Repository %||% ""
+  if (!identical(source, "repository") || !tolower(repository) %in% c("rforge", "r-forge"))
+    return(invisible())
+
+  repos <- getOption("repos")
+  if ("R-Forge" %in% names(repos))
+    return(invisible())
+
+  repos[["R-Forge"]] <- renv_rforge_url()
+  renv_scope_options(repos = repos, scope = scope)
+
+}
+
 renv_scope_lock <- function(path = NULL, scope = parent.frame()) {
   renv_lock_acquire(path)
   defer(renv_lock_release(path), scope = scope)

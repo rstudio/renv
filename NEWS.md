@@ -436,8 +436,13 @@
 * Fixed an issue where `renv::install("<package>")` failed with the error
   `zero-length 'path' argument` on macOS and Windows for a package that no
   repository lists but that Posit Package Manager has a binary of. That
-  package is now installed, but the packages it depends on are not
-  installed with it. (#2758)
+  package is now installed, with the packages it depends on. (#2758, #2769)
+
+* Fixed an issue where `renv::install("R-Forge::<package>")` installed the
+  package without the packages it depends on when R-Forge isn't one of the
+  configured repositories. The package failed to install, or a binary of it
+  was installed that couldn't be loaded, unless they were installed already.
+  They are now installed from the configured repositories. (#2769)
 
 * Fixed an issue where `renv::restore(strict = TRUE)` built an older version
   of a package from the recorded repository's archive when that repository
