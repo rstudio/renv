@@ -84,6 +84,16 @@
   `file://` URL or an absolute path; for example,
   `renv::install("git::/path/to/repo@main")`. (#2754)
 
+* `renv::install()` now installs a package from Bioconductor when none of
+  the project's repositories provide it, if the package was requested by
+  name alone or is needed by another package. For example,
+  `renv::install("limma")` and `renv::install("WGCNA")` no longer need the
+  `bioc::` prefix or Bioconductor's repositories to be set up first.
+  Bioconductor is used for the rest of that installation, and BiocManager
+  and BiocVersion are installed too, as for `renv::install("bioc::limma")`.
+  The same applies to the missing packages that `renv::hydrate()` and
+  `renv::init()` install. (#2771)
+
 * The "Installing packages" vignette now describes how to set up a project's
   repositories so that binary packages are installed on Windows, macOS and
   Linux alike. See `vignette("package-install", package = "renv")`. (#1052)

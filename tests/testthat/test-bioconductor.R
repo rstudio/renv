@@ -367,3 +367,153 @@ test_that("a Bioconductor release built for another version of R is reported", {
   )
 
 })
+
+# use a repository standing in for Bioconductor, holding the packages described
+# and the BiocManager and BiocVersion packages installed alongside them. the
+# active repositories are left as they were, so Bioconductor isn't in use
+renv_tests_scope_bioconductor_only <- function(descriptions, scope = parent.frame()) {
+
+  repos <- getOption("repos")
+
+  stubs <- list(
+    "Package: BiocManager\nVersion: 1.30.26",
+    "Package: BiocVersion\nVersion: 3.24.0\nRepository: Bioconductor 3.24"
+  )
+
+  renv_tests_scope_repos_custom(c(descriptions, stubs), scope = scope)
+  bioc <- getOption("repos")[["CRAN"]]
+
+  renv_scope_options(
+    repos                     = repos,
+    renv.bioconductor.repos   = c(BioCsoft = bioc),
+    renv.bioconductor.version = "3.24",
+    scope                     = scope
+  )
+
+}
+
+# https://github.com/rstudio/renv/issues/2771
+test_that("install() uses Bioconductor for a package that only it has", {
+
+  skip_on_cran()
+  renv_tests_scope("miso")
+  init(bare = TRUE)
+
+  renv_tests_scope_bioconductor_only(list(heredoc('
+    Package: miso
+    Version: 1.0.0
+    biocViews: Software
+    Repository: Bioconductor 3.24
+  ')))
+
+  repos <- getOption("repos")
+  install("miso")
+
+  expect_equal(renv_package_version("miso"), "1.0.0")
+  expect_true(renv_package_installed("BiocManager"))
+  expect_true(renv_package_installed("BiocVersion"))
+
+  # Bioconductor was used for that install only
+  expect_identical(getOption("repos"), repos)
+
+  # and the lockfile records the package as one from Bioconductor
+  snapshot()
+  lockfile <- renv_lockfile_read("renv.lock")
+  expect_equal(lockfile$Packages$miso$Source, "Bioconductor")
+  expect_equal(lockfile$Bioconductor$Version, "3.24")
+
+})
+
+test_that("install() uses Bioconductor for a dependency that only it has", {
+
+  skip_on_cran()
+  renv_tests_scope()
+  init(bare = TRUE)
+
+  renv_tests_scope_bioconductor_only(list(heredoc('
+    Package: koji
+    Version: 1.0.0
+    biocViews: Software
+  ')))
+
+  renv_tests_scope_repos_custom(list(heredoc('
+    Package: amazake
+    Version: 1.0.0
+    Imports: koji
+  ')))
+
+  install("amazake")
+
+  expect_true(renv_package_installed("amazake"))
+  expect_true(renv_package_installed("koji"))
+  expect_true(renv_package_installed("BiocVersion"))
+
+})
+
+test_that("Bioconductor is asked for a package before the cellar", {
+
+  skip_on_cran()
+  renv_tests_scope()
+  init(bare = TRUE)
+
+  # the cellar has an older version of the package
+  cellar <- renv_scope_tempfile("renv-cellar-2771-")
+  ensure_directory(cellar)
+  renv_scope_envvars(RENV_PATHS_CELLAR = cellar)
+
+  old <- renv_tests_scope_repos_custom(list(heredoc('
+    Package: natto
+    Version: 0.9.0
+  ')))
+
+  file.copy(file.path(old, "src/contrib/natto_0.9.0.tar.gz"), cellar)
+  renv_tests_scope_repos()
+
+  renv_tests_scope_bioconductor_only(list(heredoc('
+    Package: natto
+    Version: 1.0.0
+    biocViews: Software
+  ')))
+
+  install("natto")
+  expect_equal(renv_package_version("natto"), "1.0.0")
+
+})
+
+test_that("Bioconductor is left alone when it doesn't have the package or is disabled", {
+
+  skip_on_cran()
+  renv_tests_scope()
+  init(bare = TRUE)
+
+  renv_tests_scope_bioconductor_only(list(heredoc('
+    Package: tempeh
+    Version: 1.0.0
+    biocViews: Software
+  ')))
+
+  expect_error(install("tempe"))
+  expect_false(renv_package_installed("BiocVersion"))
+
+  # nor is it asked when BiocManager would have to be installed from
+  # repositories that don't list it, which the test repository doesn't
+  local({
+
+    calls <- 0L
+    local_mocked_bindings(renv_bioconductor_init = function(...) {
+      calls <<- calls + 1L
+      stop("BiocManager is not available")
+    })
+
+    renv_scope_options(renv.bioconductor.repos = NULL)
+    expect_error(install("tempeh"))
+    expect_equal(calls, 0L)
+
+  })
+
+  settings$bioconductor.enabled(FALSE)
+  expect_error(install("tempeh"))
+  expect_false(renv_package_installed("tempeh"))
+  expect_false(renv_package_installed("BiocVersion"))
+
+})

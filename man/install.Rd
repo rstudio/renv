@@ -146,6 +146,13 @@ For example,
 
 will install the latest-available version of Biobase from Bioconductor.
 
+A package requested by name alone, such as \code{"Biobase"}, or needed by
+another package, is also installed from Bioconductor when none of the
+active repositories provide it but Bioconductor does. Bioconductor is
+then used for the rest of that installation, as it would be for
+\code{"bioc::Biobase"}. Set the \code{bioconductor.enabled} project setting to
+\code{FALSE} to turn this off; see \link{settings} for details.
+
 renv depends on BiocManager for the installation of packages from
 Bioconductor. If BiocManager is not available, renv will attempt to
 automatically install it before fulfilling the installation request.
