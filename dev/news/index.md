@@ -340,6 +340,23 @@
   repositories do not have one.
   ([\#2666](https://github.com/rstudio/renv/issues/2666))
 
+- A binary package from the cellar, installed for a version that a
+  repository has only as source, is now recorded as coming from that
+  repository. Previously,
+  [`renv::snapshot()`](https://rstudio.github.io/renv/dev/reference/snapshot.md)
+  recorded the cellar’s path as the package’s repository, so the
+  lockfile held a path specific to one machine, and restoring it
+  elsewhere printed download errors for that path.
+  ([\#2717](https://github.com/rstudio/renv/issues/2717))
+
+- A package that is downloaded again after its first download fails is
+  now installed with `Remote` fields naming the repository it was
+  resolved from. Previously, it had none, and
+  [`renv::snapshot()`](https://rstudio.github.io/renv/dev/reference/snapshot.md)
+  recorded the first repository listing its version, which need not be
+  the one requested with `renv::install("<repository>::<package>")`.
+  ([\#2729](https://github.com/rstudio/renv/issues/2729))
+
 - renv no longer contacts <https://crandb.r-pkg.org> when the
   `renv.config.crandb.enabled` option is set to `FALSE`, and otherwise
   stops querying it for the rest of the R session, with a warning, once
@@ -421,8 +438,10 @@
   [`renv::restore()`](https://rstudio.github.io/renv/dev/reference/restore.md)
   could save a downloaded file that was not a package archive, such as
   an error page served in its place, to renv’s download cache. Such a
-  file is now downloaded again on its own, and rejected.
-  ([\#2662](https://github.com/rstudio/renv/issues/2662))
+  file is now downloaded again on its own, and rejected, and its package
+  is no longer shown as downloaded while it is checked.
+  ([\#2662](https://github.com/rstudio/renv/issues/2662),
+  [\#2706](https://github.com/rstudio/renv/issues/2706))
 
 - Fixed an issue where
   [`renv::install()`](https://rstudio.github.io/renv/dev/reference/install.md)
