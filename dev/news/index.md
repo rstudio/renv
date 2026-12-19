@@ -114,6 +114,21 @@
   `renv::install("git::/path/to/repo@main")`.
   ([\#2754](https://github.com/rstudio/renv/issues/2754))
 
+- [`renv::install()`](https://rstudio.github.io/renv/dev/reference/install.md)
+  now installs a package from Bioconductor when neither the project’s
+  repositories nor the cellar provide it, if the package was requested
+  by name alone or is needed by another package. For example,
+  `renv::install("limma")` and `renv::install("WGCNA")` no longer need
+  the `bioc::` prefix or Bioconductor’s repositories to be set up first.
+  Bioconductor is used for the rest of that installation, and
+  BiocManager and BiocVersion are installed too, as for
+  `renv::install("bioc::limma")`. The same applies to the missing
+  packages that
+  [`renv::hydrate()`](https://rstudio.github.io/renv/dev/reference/hydrate.md)
+  and
+  [`renv::init()`](https://rstudio.github.io/renv/dev/reference/init.md)
+  install. ([\#2771](https://github.com/rstudio/renv/issues/2771))
+
 - The “Installing packages” vignette now describes how to set up a
   project’s repositories so that binary packages are installed on
   Windows, macOS and Linux alike. See

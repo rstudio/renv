@@ -222,6 +222,12 @@ remote (e.g. when the repository name differs from the package name).</p>
 For example,</p>
 <p></p><div class="sourceCode"><pre><code><span id="cb1-1"><a href="#cb1-1" tabindex="-1"></a>renv<span class="sc">::</span><span class="fu">install</span>(<span class="st">"bioc::Biobase"</span>)</span></code></pre><p></p></div>
 <p>will install the latest-available version of Biobase from Bioconductor.</p>
+<p>A package requested by name alone, such as <code>"Biobase"</code>, or needed by
+another package, is also installed from Bioconductor when neither the
+active repositories nor the cellar provide it but Bioconductor does.
+Bioconductor is then used for the rest of that installation, as it would
+be for <code>"bioc::Biobase"</code>. Set the <code>bioconductor.enabled</code> project setting
+to <code>FALSE</code> to turn this off; see <a href="settings.html">settings</a> for details.</p>
 <p>renv depends on BiocManager for the installation of packages from
 Bioconductor. If BiocManager is not available, renv will attempt to
 automatically install it before fulfilling the installation request.</p>
