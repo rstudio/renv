@@ -79,40 +79,21 @@ renv_description_bioconductor <- function(dcf) {
 
 }
 
-# Maps each release of Bioconductor to the version of R it is built for.
+# Maps each release of Bioconductor to the version of R it is built for, as
+# the catalog of its packages records them: renv_bioconductor_catalog_update()
+# copies them from 'r_ver_for_bioc_ver' in https://bioconductor.org/config.yaml.
+# That's a one-to-one mapping, so a release never pairs with more than one
+# version of R -- note that the extra 'future' row reported by
+# BiocManager::.version_map() is BiocManager extrapolating from the newest
+# release, not something Bioconductor publishes.
 #
-# These pairings are transcribed from 'r_ver_for_bioc_ver' in
-# https://bioconductor.org/config.yaml. That's a one-to-one mapping, so a
-# release never pairs with more than one version of R -- note that the extra
-# 'future' row reported by BiocManager::.version_map() is BiocManager
-# extrapolating from the newest release, not something Bioconductor publishes.
-#
-# Record only pairings which appear in that file. renv_bioconductor_validate()
-# says nothing about a release it doesn't recognize, and staying silent about a
-# release we haven't heard of is much cheaper than cautioning someone about a
-# mismatch we only guessed at.
+# Only those pairings are known. renv_bioconductor_validate() says nothing
+# about a release it doesn't recognize, and staying silent about a release we
+# haven't heard of is much cheaper than cautioning someone about a mismatch we
+# only guessed at.
 renv_bioconductor_versions <- function() {
-
-  list(
-    "3.9"  = "3.6",
-    "3.10" = "3.6",
-    "3.11" = "4.0",
-    "3.12" = "4.0",
-    "3.13" = "4.1",
-    "3.14" = "4.1",
-    "3.15" = "4.2",
-    "3.16" = "4.2",
-    "3.17" = "4.3",
-    "3.18" = "4.3",
-    "3.19" = "4.4",
-    "3.20" = "4.4",
-    "3.21" = "4.5",
-    "3.22" = "4.5",
-    "3.23" = "4.6",
-    "3.24" = "4.6",
-    "3.25" = "4.7"
-  )
-
+  catalog <- renv_bioconductor_catalog()
+  as.list(c(catalog$releases, catalog$devel))
 }
 
 renv_bioconductor_validate <- function(version, prompt = interactive()) {
@@ -299,5 +280,206 @@ renv_bioconductor_required <- function(records) {
       return(TRUE)
 
   FALSE
+
+}
+
+# does the Bioconductor release that would be used have a package? this is
+# answered from the catalog of each release's packages that renv bundles, so
+# that a name Bioconductor doesn't have, such as a typo, is turned away without
+# installing BiocManager or downloading Bioconductor's indexes. TRUE or FALSE,
+# or NA when the catalog can't say
+# https://github.com/rstudio/renv/issues/2771
+renv_bioconductor_catalog_has <- function(package, project = NULL) {
+
+  # repositories set by hand may have any package
+  if (!is.null(getOption("renv.bioconductor.repos")))
+    return(NA)
+
+  catalog <- renv_bioconductor_catalog()
+  if (empty(catalog$releases))
+    return(NA)
+
+  release <- renv_bioconductor_catalog_release(project, catalog)
+  if (is.null(release) || !release %in% names(catalog$releases))
+    return(NA)
+
+  # e.g. 'limma 3.8-3.24', or 'graph 3.8-3.12,3.15-3.24'
+  prefix <- paste0(package, " ")
+  line <- catalog$packages[startsWith(catalog$packages, prefix)]
+  if (empty(line))
+    return(FALSE)
+
+  ranges <- strsplit(substring(line[[1L]], nchar(prefix) + 1L), ",", fixed = TRUE)[[1L]]
+  release <- numeric_version(release)
+  for (range in ranges) {
+    bounds <- numeric_version(strsplit(range, "-", fixed = TRUE)[[1L]])
+    if (release >= bounds[[1L]] && release <= bounds[[length(bounds)]])
+      return(TRUE)
+  }
+
+  FALSE
+
+}
+
+# the catalog written by renv_bioconductor_catalog_update(): the version of R
+# each release is for, that of the release in development, and a line for each
+# package naming the releases that have it
+renv_bioconductor_catalog <- function() {
+
+  the$bioconductor_catalog <- the$bioconductor_catalog %||% {
+
+    path <- system.file("bioconductor/packages.txt", package = "renv")
+    lines <- if (nzchar(path)) readLines(path, warn = FALSE)
+    lines <- lines[nzchar(lines) & !startsWith(lines, "#")]
+
+    # package names start with a letter, and releases with a digit
+    isrelease <- grepl("^[0-9]", lines)
+    fields <- strsplit(lines[isrelease], " ", fixed = TRUE)
+    releases <- map_chr(fields, `[[`, 2L)
+    names(releases) <- map_chr(fields, `[[`, 1L)
+    devel <- lengths(fields) > 2L
+
+    list(
+      releases = releases[!devel],
+      devel    = releases[devel],
+      packages = lines[!isrelease]
+    )
+
+  }
+
+}
+
+# the release that renv_bioconductor_version() would use, where it can be told
+# without BiocManager, or NULL
+renv_bioconductor_catalog_release <- function(project, catalog) {
+
+  version <- getOption("renv.bioconductor.version")
+  if (is.null(version))
+    version <- settings$bioconductor.version(project = project)
+
+  # a release named as 'release' or 'devel' isn't one the catalog lists
+  if (length(version)) {
+    version <- catch(format(numeric_version(version)[1L, 1:2]))
+    if (inherits(version, "error"))
+      return(NULL)
+    return(version)
+  }
+
+  # a BiocVersion whose version can't be read leaves the release unknown
+  if (renv_package_available("BiocVersion")) {
+    version <- catch(format(packageVersion("BiocVersion")[1L, 1:2]))
+    if (inherits(version, "error"))
+      return(NULL)
+    return(version)
+  }
+
+  renv_bioconductor_catalog_default(catalog, getRversion())
+
+}
+
+# the release that BiocManager uses with a version of R, which is the newest
+# one for it. that's known once no more releases will be made for that version
+# of R: when the release in development is for a newer one
+renv_bioconductor_catalog_default <- function(catalog, rversion) {
+
+  rversion <- numeric_version(rversion)[1L, 1:2]
+  if (rversion >= numeric_version(catalog$devel))
+    return(NULL)
+
+  releases <- names(catalog$releases)[catalog$releases == format(rversion)]
+  if (length(releases))
+    releases[[length(releases)]]
+
+}
+
+# writes the catalog that renv_bioconductor_catalog() reads. run it from a
+# checkout of renv, as with renv_sysreqs_update(), once a Bioconductor release
+# is out, so that a release of renv knows of it
+renv_bioconductor_catalog_update <- function(from = "3.8") {
+
+  dest <- file.path(getwd(), "inst/bioconductor/packages.txt")
+
+  # the releases, and the version of R each is for
+  config <- renv_yaml_load(readLines("https://bioconductor.org/config.yaml", warn = FALSE))
+  rversions <- unlist(config$r_ver_for_bioc_ver)
+  devel <- config$devel_version
+
+  versions <- numeric_version(names(rversions))
+  keep <- versions >= from & versions <= config$release_version
+  releases <- names(rversions)[keep][order(versions[keep])]
+
+  # the packages in each release, and the releases that have each package
+  packages <- map(releases, renv_bioconductor_catalog_update_packages)
+  lines <- renv_bioconductor_catalog_ranges(releases, packages)
+
+  header <- c(
+    "# The packages in each Bioconductor release, which renv reads to tell that",
+    "# Bioconductor doesn't have a package without asking it. Written by",
+    "# renv:::renv_bioconductor_catalog_update(); not edited by hand.",
+    "#",
+    "# A line for each release gives the version of R it's for. The last one,",
+    "# marked 'devel', is in development, and its packages aren't listed. A line",
+    "# for each package gives the releases that have it.",
+    ""
+  )
+
+  ensure_parent_directory(dest)
+  writeLines(
+    c(
+      header,
+      paste(releases, rversions[releases]),
+      paste(devel, rversions[[devel]], "devel"),
+      "",
+      lines
+    ),
+    con = dest
+  )
+
+}
+
+# the packages in a Bioconductor release, from each of its repositories
+# a line for each package in 'packages', the packages in each of 'releases',
+# naming the runs of consecutive releases that have it: 'limma 3.8-3.24', or
+# 'graph 3.8-3.12,3.15-3.24'
+renv_bioconductor_catalog_ranges <- function(releases, packages) {
+
+  all <- sort(unique(unlist(packages)), method = "radix")
+  present <- vapply(packages, function(names) all %in% names, logical(length(all)))
+  present <- matrix(present, nrow = length(all))
+
+  lines <- character(length(all))
+  for (i in seq_along(all)) {
+    index <- which(present[i, ])
+    runs <- split(index, cumsum(c(1L, diff(index) != 1L)))
+    ranges <- map_chr(runs, function(run) paste(unique(releases[range(run)]), collapse = "-"))
+    lines[[i]] <- paste(all[[i]], paste(ranges, collapse = ","))
+  }
+
+  lines
+
+}
+
+renv_bioconductor_catalog_update_packages <- function(release) {
+
+  # each release has these repositories, and the books from 3.12 on. a
+  # repository that can't be read, or lists no packages, stops the update
+  # rather than leave its packages out of the catalog
+  repos <- c("bioc", "data/annotation", "data/experiment", "workflows")
+  if (numeric_version(release) >= "3.12")
+    repos <- c(repos, "books")
+
+  packages <- character()
+  for (repo in repos) {
+
+    url <- sprintf("https://bioconductor.org/packages/%s/%s/src/contrib/PACKAGES", release, repo)
+    fields <- grep("^Package:", readLines(url, warn = FALSE), value = TRUE)
+    if (empty(fields))
+      stopf("no packages were found in '%s'", url)
+
+    packages <- c(packages, trimws(sub("^Package:", "", fields)))
+
+  }
+
+  sort(unique(packages), method = "radix")
 
 }

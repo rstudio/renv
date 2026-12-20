@@ -449,8 +449,12 @@ test_that("install() uses Bioconductor for a dependency that only it has", {
   expect_true(renv_package_installed("BiocVersion"))
 
   # a package excluded from the install is left out of it
-  graph <- renv_graph_init("amazake", excluded = "BiocVersion")
+  graph <- local(renv_graph_init("amazake", excluded = "BiocVersion", biocmanager = TRUE))
   expect_setequal(names(graph), c("amazake", "koji", "BiocManager"))
+
+  # restore() asks for neither, as it installs only what the lockfile records
+  graph <- local(renv_graph_init("amazake"))
+  expect_setequal(names(graph), c("amazake", "koji"))
 
 })
 
@@ -571,7 +575,12 @@ test_that("Bioconductor is left alone when it doesn't have the package or is dis
   graph <- renv_graph_init("tempe")
   expect_named(graph, "tempe")
   expect_identical(getOption("repos"), repos)
-  expect_error(install("tempe"))
+
+  # the catalog can't speak for repositories set by hand, and a lookup that
+  # misses doesn't show that Bioconductor doesn't have the package: an index
+  # may not have been read, or a type may have been left out
+  error <- expect_error(install("tempe"))
+  expect_false(grepl("Bioconductor", conditionMessage(error)))
 
   # nor for a request that names a version or a repository
   for (spec in c("tempeh@1.0.0", "CRAN::tempeh")) {
@@ -581,7 +590,8 @@ test_that("Bioconductor is left alone when it doesn't have the package or is dis
   }
 
   # nor is it asked when BiocManager would have to be installed from
-  # repositories that don't list it, which the test repository doesn't
+  # repositories that don't list it, which the test repository doesn't,
+  # even for a package that Bioconductor has
   local({
 
     calls <- 0L
@@ -591,13 +601,14 @@ test_that("Bioconductor is left alone when it doesn't have the package or is dis
     })
 
     renv_scope_options(renv.bioconductor.repos = NULL)
-    expect_error(install("tempeh"))
+    expect_error(install("limma"))
     expect_equal(calls, 0L)
 
   })
 
   settings$bioconductor.enabled(FALSE)
-  expect_error(install("tempeh"))
+  error <- expect_error(install("tempeh"))
+  expect_false(grepl("Bioconductor", conditionMessage(error)))
   expect_false(renv_package_installed("tempeh"))
   expect_false(renv_package_installed("BiocVersion"))
 
@@ -673,7 +684,7 @@ test_that("the packages installed with one from Bioconductor are asked for once"
     )
   )
 
-  graph <- renv_graph_init("kombu", records = records)
+  graph <- renv_graph_init("kombu", records = records, biocmanager = TRUE)
   expect_setequal(names(graph), c("kombu", "BiocManager"))
 
 })
@@ -700,9 +711,12 @@ test_that("BiocManager is installed without the packages it suggests", {
   ')))
 
   renv_scope_options(renv.bioconductor.version = "3.24")
-  local_mocked_bindings(renv_bioconductor_repos_biocmanager = function(version) {
-    c(BioCsoft = bioc)
-  })
+  # the stand-in isn't a release that the catalog of Bioconductor's packages
+  # lists
+  local_mocked_bindings(
+    renv_bioconductor_repos_biocmanager = function(version) c(BioCsoft = bioc),
+    renv_bioconductor_catalog_has = function(...) NA
+  )
 
   # suggested packages are installed too, but BiocManager is installed without
   # BiocVersion, which only Bioconductor has
@@ -713,5 +727,231 @@ test_that("BiocManager is installed without the packages it suggests", {
   expect_true(renv_package_installed("dashi"))
   expect_true(renv_package_installed("BiocManager"))
   expect_true(renv_package_installed("BiocVersion"))
+
+})
+
+test_that("the catalog of Bioconductor's packages tells which releases have a package", {
+
+  renv_scope_options(renv.bioconductor.version = "3.20")
+  expect_true(renv_bioconductor_catalog_has("limma"))
+  expect_false(renv_bioconductor_catalog_has("limmma"))
+
+  # a package that Bioconductor 3.20 left out
+  expect_false(renv_bioconductor_catalog_has("AssessORFData"))
+  renv_scope_options(renv.bioconductor.version = "3.19")
+  expect_true(renv_bioconductor_catalog_has("AssessORFData"))
+  renv_scope_options(renv.bioconductor.version = "3.24")
+  expect_true(renv_bioconductor_catalog_has("AssessORFData"))
+
+  # the catalog can't say for a release it doesn't list, nor for
+  # repositories set by hand
+  renv_scope_options(renv.bioconductor.version = "3.7")
+  expect_identical(renv_bioconductor_catalog_has("limma"), NA)
+
+  renv_scope_options(
+    renv.bioconductor.version = "3.20",
+    renv.bioconductor.repos   = c(BioCsoft = "https://bioconductor.example.org")
+  )
+
+  expect_identical(renv_bioconductor_catalog_has("limmma"), NA)
+
+})
+
+test_that("the catalog follows the project's release, then BiocVersion's", {
+
+  skip_on_cran()
+  renv_tests_scope()
+  init(bare = TRUE)
+
+  renv_tests_scope_repos_custom(list("Package: BiocVersion\nVersion: 3.20.0"))
+  install("BiocVersion")
+  renv_scope_options(renv.bioconductor.version = NULL)
+
+  # AssessORFData is in 3.19 and 3.24, but not 3.20
+  settings$bioconductor.version("3.19")
+  expect_true(renv_bioconductor_catalog_has("AssessORFData"))
+
+  settings$bioconductor.version(NULL)
+  expect_false(renv_bioconductor_catalog_has("AssessORFData"))
+
+  # a BiocVersion whose version can't be read leaves the release unknown
+  library <- renv_scope_tempfile("renv-library-")
+  ensure_directory(file.path(library, "BiocVersion"))
+  writeLines(
+    c("Package: BiocVersion", "Version: unknown"),
+    file.path(library, "BiocVersion/DESCRIPTION")
+  )
+
+  renv_scope_libpaths(c(library, .libPaths()))
+  expect_identical(renv_bioconductor_catalog_has("AssessORFData"), NA)
+
+})
+
+test_that("the catalog names the runs of releases that have each package", {
+
+  releases <- c("3.1", "3.2", "3.3", "3.4")
+  packages <- list(c("a", "b"), "a", c("a", "b"), "c")
+
+  lines <- renv_bioconductor_catalog_ranges(releases, packages)
+  expect_equal(lines, c("a 3.1-3.3", "b 3.1,3.3", "c 3.4"))
+
+  # and those are read back as written
+  catalog <- list(
+    releases = c("3.1" = "4.0", "3.2" = "4.0", "3.3" = "4.1", "3.4" = "4.1"),
+    devel    = c("3.5" = "4.2"),
+    packages = lines
+  )
+  renv_scope_binding(the, "bioconductor_catalog", catalog)
+
+  renv_scope_options(renv.bioconductor.version = "3.2")
+  expect_true(renv_bioconductor_catalog_has("a"))
+  expect_false(renv_bioconductor_catalog_has("b"))
+  expect_false(renv_bioconductor_catalog_has("c"))
+
+  renv_scope_options(renv.bioconductor.version = "3.3")
+  expect_true(renv_bioconductor_catalog_has("b"))
+
+  renv_scope_options(renv.bioconductor.version = "3.4")
+  expect_true(renv_bioconductor_catalog_has("c"))
+  expect_false(renv_bioconductor_catalog_has("a"))
+
+  # the releases, and the one in development, name the version of R each is for
+  expect_equal(renv_bioconductor_versions()[["3.3"]], "4.1")
+  expect_equal(renv_bioconductor_versions()[["3.5"]], "4.2")
+
+})
+
+test_that("the release BiocManager uses is known for a version of R it's final for", {
+
+  catalog <- renv_bioconductor_catalog()
+  expect_equal(renv_bioconductor_catalog_default(catalog, "4.5.2"), "3.22")
+  expect_equal(renv_bioconductor_catalog_default(catalog, "4.6.1"), "3.24")
+
+  # more releases are to come for the version of R that the release in
+  # development is for, and there are none in the catalog for R 3.4
+  expect_null(renv_bioconductor_catalog_default(catalog, catalog$devel))
+  expect_null(renv_bioconductor_catalog_default(catalog, "3.4.4"))
+
+  # a release for the version of R that the release in development is for
+  # isn't the last one for it
+  catalog <- list(
+    releases = c("3.22" = "4.5", "3.23" = "4.6"),
+    devel    = c("3.24" = "4.6")
+  )
+  expect_null(renv_bioconductor_catalog_default(catalog, "4.6.1"))
+
+  catalog$devel <- c("3.24" = "4.7")
+  expect_equal(renv_bioconductor_catalog_default(catalog, "4.6.1"), "3.23")
+
+})
+
+test_that("a package that the catalog doesn't list isn't looked for in Bioconductor", {
+
+  skip_on_cran()
+  renv_tests_scope()
+  init(bare = TRUE)
+
+  # the active repository has BiocManager, so that it could be installed to
+  # look in Bioconductor
+  renv_tests_scope_repos_custom(list(heredoc('
+    Package: BiocManager
+    Version: 1.30.26
+  ')))
+
+  renv_scope_options(renv.bioconductor.version = "3.24")
+
+  calls <- 0L
+  local_mocked_bindings(renv_bioconductor_init = function(...) {
+    calls <<- calls + 1L
+    stop("BiocManager is not available")
+  })
+
+  # a name that no Bioconductor release has, such as a typo
+  expect_error(install("limmma"), "Bioconductor 3.24 doesn't have it either")
+
+  # a request naming a version or a repository isn't one Bioconductor would
+  # have been asked about
+  for (spec in c("limmma@1.0.0", "CRAN::limmma")) {
+    error <- expect_error(install(spec))
+    expect_false(grepl("Bioconductor", conditionMessage(error)))
+  }
+  expect_equal(calls, 0L)
+
+  # a package that Bioconductor 3.24 has is looked for there
+  expect_error(install("limma"))
+  expect_equal(calls, 1L)
+
+})
+
+test_that("the catalog doesn't speak for Bioconductor that the project put in use", {
+
+  skip_on_cran()
+  renv_tests_scope()
+  init(bare = TRUE)
+
+  # Bioconductor's repositories, as load() sets them for the release that a
+  # lockfile names, which may not be the release the catalog would take
+  renv_tests_scope_repos_custom(list("Package: tempeh\nVersion: 1.0.0"))
+  bioc <- getOption("repos")[["CRAN"]]
+  renv_scope_options(
+    repos                     = c(getOption("repos"), BioCsoft = bioc),
+    renv.bioconductor.version = "3.24"
+  )
+
+  error <- expect_error(install("limmma"))
+  expect_false(grepl("Bioconductor", conditionMessage(error)))
+
+  # nor once a package that Bioconductor built has put the release the
+  # catalog takes in use too; that only speaks for Bioconductor not in use
+  # when the graph began
+  record <- list(Package = "limmma", Source = "Repository")
+  usage <- env(project = NULL, active = TRUE, used = TRUE)
+  renv_scope_binding(the, "graph_bioconductor", usage)
+  expect_null(renv_graph_bioconductor_lacks(record))
+
+  usage$active <- FALSE
+  expect_equal(renv_graph_bioconductor_lacks(record), "3.24")
+
+})
+
+test_that("a local copy of a Bioconductor package installs BiocManager and BiocVersion too", {
+
+  skip_on_cran()
+  renv_tests_scope()
+  init(bare = TRUE)
+
+  renv_tests_scope_bioconductor_only(list(heredoc('
+    Package: koji
+    Version: 1.0.0
+    biocViews: Software
+  ')))
+
+  # a tarball of a package stamped by Bioconductor
+  old <- renv_tests_scope_repos_custom(list(heredoc('
+    Package: shiso
+    Version: 1.0.0
+    Imports: koji
+    biocViews: Software
+    Repository: Bioconductor 3.24
+  ')))
+
+  tarball <- file.path(old, "src/contrib/shiso_1.0.0.tar.gz")
+  renv_tests_scope_repos()
+
+  install(tarball)
+
+  expect_true(renv_package_installed("shiso"))
+  expect_true(renv_package_installed("koji"))
+  expect_true(renv_package_installed("BiocManager"))
+  expect_true(renv_package_installed("BiocVersion"))
+
+  # restore() installs only what the lockfile records
+  graph <- local(renv_graph_init(tarball))
+  expect_setequal(names(graph), c("shiso", "koji"))
+
+  # and a package the project ignores isn't added
+  settings$ignored.packages("BiocVersion")
+  graph <- local(renv_graph_init(tarball, biocmanager = TRUE))
+  expect_setequal(names(graph), c("shiso", "koji", "BiocManager"))
 
 })

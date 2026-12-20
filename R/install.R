@@ -54,6 +54,14 @@ the$install_step_width <- 40L
 #' be for `"bioc::Biobase"`. Set the `bioconductor.enabled` project setting
 #' to `FALSE` to turn this off; see [settings] for details.
 #'
+#' renv includes a list of the packages in each Bioconductor release, from
+#' 3.8 to the newest release when renv was built, and uses it to tell that
+#' Bioconductor doesn't have a package without installing BiocManager. The
+#' list is used when the Bioconductor release can be told without
+#' BiocManager: from the `bioconductor.version` project setting, an installed
+#' BiocVersion package, or the version of R, when that version of R will have
+#' no more Bioconductor releases.
+#'
 #' renv depends on BiocManager for the installation of packages from
 #' Bioconductor. If BiocManager is not available, renv will attempt to
 #' automatically install it before fulfilling the installation request.
@@ -308,10 +316,11 @@ renv_install_packages <- function(packages,
   # and fetches DESCRIPTION metadata without downloading tarballs
   descriptions <- renv_graph_init(
     packages,
-    records  = records,
-    project  = project,
-    reuse    = TRUE,
-    excluded = exclude
+    records     = records,
+    project     = project,
+    reuse       = TRUE,
+    excluded    = exclude,
+    biocmanager = TRUE
   )
   if (empty(descriptions)) {
     writef("- There are no packages to install.")
