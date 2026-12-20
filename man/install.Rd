@@ -120,6 +120,14 @@ installing the latest versions available from CRAN.
 
 See \code{vignette("package-install")} for more details.
 }
+\section{Missing dependencies}{
+If no repository lists the requested version of a package and renv
+can't read its \code{DESCRIPTION} while planning the installation, a later
+download may still succeed. The binary may then install without the
+dependencies it needs to load. To have renv read the dependencies from
+the package itself, download the archive and pass its path to \code{install()}.
+}
+
 \section{\code{Remotes}}{
 \code{install()} (called without arguments) will respect the \code{Remotes} field
 of the \code{DESCRIPTION} file (if present). This allows you to specify places

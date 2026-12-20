@@ -472,6 +472,12 @@ renv_graph_description_repository <- function(record, cache = FALSE) {
   repos <- renv_restore_strict_repository(record)
   prefer <- if (is.null(repos)) record[["Repository"]]
 
+  # look in R-Forge here too, so that a package found there can be
+  # described before it's retrieved
+  # https://github.com/rstudio/renv/issues/2769
+  if (!is.null(prefer))
+    renv_scope_rforge(record)
+
   # a repository may list a package only as a binary. when binaries may be
   # installed, look for one before asking the cellar. the repository named in
   # the request is looked in for each type before another repository is used
@@ -526,15 +532,12 @@ renv_graph_description_repository <- function(record, cache = FALSE) {
   # without a version, look for packages of the type the download lookup
   # looks for (renv_graph_url_repository()), so that P3M is asked here too.
   # otherwise a package that only P3M has is downloaded without having been
-  # described, and installed without its dependencies. a request that names
-  # a repository is left to retrieval, which adds R-Forge before it looks
-  # for "R-Forge::<package>"
+  # described, and installed without its dependencies
   # https://github.com/rstudio/renv/issues/2769
-  sessiontype <- is.null(version) && is.null(record[["Repository"]])
   latest <- catch(
     renv_available_packages_latest(
       package = package,
-      type    = if (sessiontype) the$install_pkg_type else type,
+      type    = if (is.null(version)) the$install_pkg_type else type,
       repos   = repos,
       crandb  = is.null(repos),
       p3m     = is.null(repos)
@@ -573,6 +576,7 @@ renv_graph_description_repository <- function(record, cache = FALSE) {
           latest[[field]] <- desc[[field]]
 
       attr(latest, "provenance") <- attr(desc, "provenance", exact = TRUE)
+      attr(latest, "download") <- attr(desc, "download", exact = TRUE)
       return(as.list(latest))
 
     }
@@ -782,6 +786,15 @@ renv_graph_description_repository_version <- function(record,
       return(as.list(bioc))
   }
 
+  # P3M may have a binary even when neither crandb nor a source archive
+  # describes this version. read it only when we intend to install it
+  # https://github.com/rstudio/renv/issues/2769
+  if (cache && !is.null(version) && "binary" %in% renv_graph_url_repository_types()) {
+    binary <- catch(renv_graph_description_binary(record))
+    if (!inherits(binary, "error") && !is.null(binary))
+      return(binary)
+  }
+
   # last-resort fallback when crandb is unreachable or lacks the version: use
   # the latest entry's full fields with the requested version substituted. this
   # may report stale dependency constraints if they changed between versions,
@@ -960,6 +973,29 @@ renv_graph_description_cellar <- function(record) {
       record[[field]] <- desc[[field]]
 
   record
+
+}
+
+renv_graph_description_binary <- function(record) {
+
+  info <- renv_graph_url_repository(record)
+  if (!identical(info$pkgtype, "binary"))
+    return(NULL)
+
+  ensure_parent_directory(info$destfile)
+  info$destfile <- renv_retrieve_download(
+    url   = info$url,
+    path  = info$destfile,
+    type  = info$type,
+    quiet = TRUE
+  )
+
+  # only reuse the download if the package and its version match the request
+  desc <- renv_graph_description_url_archive(record, info$destfile)
+  if (!is.null(desc))
+    attr(desc, "download") <- info
+
+  desc
 
 }
 
@@ -2593,10 +2629,14 @@ renv_graph_install <- function(descriptions) {
 
     writef(header("Downloading packages"))
 
-    urlinfo <- renv_graph_urls(descriptions[remaining])
+    # a binary read for its DESCRIPTION has already been downloaded
+    ready <- lapply(descriptions[remaining], attr, "download", exact = TRUE)
+    ready <- Filter(function(info) !is.null(info) && file.exists(info$destfile), ready)
+    pending <- setdiff(remaining, names(ready))
+    urlinfo <- renv_graph_urls(descriptions[pending])
 
     downloadable <- Filter(Negate(is.null), urlinfo)
-    fallbacks <- setdiff(remaining, names(downloadable))
+    fallbacks <- setdiff(pending, names(downloadable))
 
     timer$tick()
     streamed <- character()
@@ -2777,6 +2817,7 @@ renv_graph_install <- function(descriptions) {
     }
 
     # build downloaded records and report any packages not already streamed
+    downloadable <- c(downloadable, ready)
     for (package in sort(remaining)) {
 
       info <- downloadable[[package]]

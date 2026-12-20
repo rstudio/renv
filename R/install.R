@@ -18,6 +18,14 @@ the$install_step_width <- 40L
 #'
 #' See `vignette("package-install")` for more details.
 #'
+#' # Missing dependencies
+#'
+#' If no repository lists the requested version of a package and renv
+#' can't read its `DESCRIPTION` while planning the installation, a later
+#' download may still succeed. The binary may then install without the
+#' dependencies it needs to load. To have renv read the dependencies from
+#' the package itself, download the archive and pass its path to `install()`.
+#'
 #' # `Remotes`
 #'
 #' `install()` (called without arguments) will respect the `Remotes` field

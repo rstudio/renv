@@ -2175,16 +2175,63 @@ test_that("install() installs a package that only P3M names a version of, with i
 
   renv_scope_options(pkgType = "both", renv.config.ppm.enabled = TRUE)
 
-  # a request that names a repository isn't described from P3M. it has no
-  # version to plan a download of, and is left to sequential retrieval,
-  # which doesn't install bread with it
-  install("CRAN::tamale")
-  expect_equal(renv_package_version("tamale"), "1.0.0")
-  expect_false(renv_package_installed("bread"))
+  # there's no download to plan until the version is known (#2758)
+  expect_null(renv_graph_url_repository(renv_remotes_resolve("CRAN::tamale")))
 
   install("tamale")
   expect_equal(renv_package_version("tamale"), "1.0.0")
   expect_equal(renv_package_version("bread"), "1.0.0")
+
+  # without crandb or the cached copy, only the binary describes tamale
+  renv_scope_options(renv.config.crandb.enabled = FALSE)
+
+  # the binary read for its DESCRIPTION isn't downloaded a second time
+  parallel <- renv_download_parallel
+  local_mocked_bindings(renv_download_parallel = function(urls, ...) {
+    expect_false("tamale" %in% names(urls))
+    parallel(urls, ...)
+  })
+
+  # naming a repository that doesn't have tamale, or asking for the
+  # version that only P3M has, also falls back to P3M
+  for (spec in c("CRAN::tamale", "tamale@1.0.0")) local({
+    remove(c("tamale", "bread"))
+    renv_scope_envvars(RENV_PATHS_CACHE = renv_scope_tempfile("renv-cache-"))
+    install(spec)
+    expect_equal(renv_package_version("tamale"), "1.0.0")
+    expect_equal(renv_package_version("bread"), "1.0.0")
+    expect_equal(renv_description_read(package = "tamale")$RemoteReposName, "P3M")
+    path <- renv_cache_find(list(Package = "tamale", Version = "1.0.0"))
+    expect_true(renv_cache_package_validate(path))
+  })
+
+})
+
+# https://github.com/rstudio/renv/issues/2769
+test_that("install() resolves dependencies of a package from R-Forge", {
+
+  renv_tests_scope(isolated = TRUE)
+  init(bare = TRUE)
+
+  # only R-Forge has pretzel. its dependency is in the project's repository
+  repos <- getOption("repos")
+  renv_tests_scope_repos_custom(list("Package: pretzel\nVersion: 1.0.0\nImports: bread"))
+  forge <- getOption("repos")[["CRAN"]]
+  renv_scope_options(repos = repos)
+
+  query <- renv_available_packages_query
+  local_mocked_bindings(renv_available_packages_query = function(type, repos, quiet) {
+    repos[repos == "https://R-Forge.R-project.org"] <- forge
+    query(type, repos, quiet)
+  })
+
+  install("R-Forge::pretzel")
+  expect_equal(renv_package_version("pretzel"), "1.0.0")
+  expect_equal(renv_package_version("bread"), "1.0.0")
+  expect_equal(renv_description_read(package = "pretzel")$RemoteRepos, forge)
+  path <- renv_cache_find(list(Package = "pretzel", Version = "1.0.0"))
+  expect_true(renv_cache_package_validate(path))
+  expect_identical(getOption("repos"), repos)
 
 })
 
