@@ -302,6 +302,15 @@ renv_bioconductor_required <- function(records) {
 
 }
 
+# are Bioconductor's repositories among the active ones? BiocManager names
+# them 'BioCsoft' and so on, but they may be named otherwise or not at all,
+# and their URLs end as on bioconductor.org, as with P3M or a mirror. a CRAN
+# mirror can share a host with Bioconductor, so the host alone doesn't tell
+renv_bioconductor_active <- function(repos = getOption("repos")) {
+  any(grepl("^bioc", names(repos), ignore.case = TRUE)) ||
+    any(grepl("/packages/[0-9]+[.][0-9]+/bioc/?$", repos))
+}
+
 # does the Bioconductor release that would be used have a package? this is
 # answered from the catalog of each release's packages that renv bundles, so
 # that a name Bioconductor doesn't have, such as a typo, is turned away without

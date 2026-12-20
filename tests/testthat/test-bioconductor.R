@@ -798,6 +798,17 @@ test_that("the release BiocManager uses is known for a version of R it's final f
   expect_null(renv_bioconductor_catalog_default(catalog, catalog$devel))
   expect_null(renv_bioconductor_catalog_default(catalog, "3.4.4"))
 
+  # a release for the version of R that the release in development is for
+  # isn't the last one for it
+  catalog <- list(
+    releases = c("3.22" = "4.5", "3.23" = "4.6"),
+    devel    = c("3.24" = "4.6")
+  )
+  expect_null(renv_bioconductor_catalog_default(catalog, "4.6.1"))
+
+  catalog$devel <- c("3.24" = "4.7")
+  expect_equal(renv_bioconductor_catalog_default(catalog, "4.6.1"), "3.23")
+
 })
 
 test_that("a package that the catalog doesn't list isn't looked for in Bioconductor", {
@@ -835,6 +846,20 @@ test_that("a package that the catalog doesn't list isn't looked for in Bioconduc
   # a package that Bioconductor 3.24 has is looked for there
   expect_error(install("limma"))
   expect_equal(calls, 1L)
+
+})
+
+test_that("Bioconductor's repositories are recognized by their names or their URLs", {
+
+  expect_true(renv_bioconductor_active(c(BioCsoft = "https://example.org")))
+  expect_true(renv_bioconductor_active(c(Bioconductor = "https://example.org")))
+  expect_true(renv_bioconductor_active("https://bioconductor.org/packages/3.19/bioc"))
+  expect_true(renv_bioconductor_active(c(PPM = "https://p3m.dev/bioconductor/packages/3.19/bioc")))
+
+  # a CRAN mirror on a host that also serves Bioconductor
+  cran <- "https://bioconductor.statistik.tu-dortmund.de/cran"
+  expect_false(renv_bioconductor_active(c(CRAN = cran)))
+  expect_false(renv_bioconductor_active(character()))
 
 })
 
