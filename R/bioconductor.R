@@ -79,20 +79,18 @@ renv_description_bioconductor <- function(dcf) {
 
 }
 
-# Maps each release of Bioconductor to the version of R it is built for.
+# Maps each release of Bioconductor to the version of R it is built for, as
+# the catalog of its packages records them: renv_bioconductor_catalog_update()
+# copies them from 'r_ver_for_bioc_ver' in https://bioconductor.org/config.yaml.
+# That's a one-to-one mapping, so a release never pairs with more than one
+# version of R -- note that the extra 'future' row reported by
+# BiocManager::.version_map() is BiocManager extrapolating from the newest
+# release, not something Bioconductor publishes.
 #
-# These pairings are transcribed from 'r_ver_for_bioc_ver' in
-# https://bioconductor.org/config.yaml. That's a one-to-one mapping, so a
-# release never pairs with more than one version of R -- note that the extra
-# 'future' row reported by BiocManager::.version_map() is BiocManager
-# extrapolating from the newest release, not something Bioconductor publishes.
-#
-# Record only pairings which appear in that file. renv_bioconductor_validate()
-# says nothing about a release it doesn't recognize, and staying silent about a
-# release we haven't heard of is much cheaper than cautioning someone about a
-# mismatch we only guessed at.
-# the version of R that each Bioconductor release is for, as the catalog of
-# its packages that renv_bioconductor_catalog_update() writes records them
+# Only those pairings are known. renv_bioconductor_validate() says nothing
+# about a release it doesn't recognize, and staying silent about a release we
+# haven't heard of is much cheaper than cautioning someone about a mismatch we
+# only guessed at.
 renv_bioconductor_versions <- function() {
   catalog <- renv_bioconductor_catalog()
   as.list(c(catalog$releases, catalog$devel))
