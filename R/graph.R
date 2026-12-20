@@ -65,7 +65,7 @@ renv_graph_init <- function(remotes,
   usage <- env(
     project = bioproject,
     scope   = scope,
-    active  = renv_bioconductor_active(),
+    active  = any(grepl("^BioC", names(getOption("repos")))),
     used    = FALSE,
     failed  = FALSE
   )
@@ -357,8 +357,9 @@ renv_graph_resolve <- function(remote,
     # the package either, as for a typo
     # https://github.com/rstudio/renv/issues/2771
     message <- conditionMessage(desc)
-    if (renv_graph_bioconductor_lacks(record))
-      message <- paste0(message, "; Bioconductor doesn't have it either")
+    release <- renv_graph_bioconductor_lacks(record)
+    if (!is.null(release))
+      message <- sprintf("%s; Bioconductor %s doesn't have it either", message, release)
 
     desc <- structure(list(),
       resolution_failed = TRUE,
@@ -1109,26 +1110,29 @@ renv_graph_bioconductor_use <- function(record, types) {
 
 }
 
-# does the catalog of Bioconductor's packages say that Bioconductor doesn't
-# have a package asked for by name, as for a typo? a lookup that misses can't
-# say so: an index may not have been read, or a type may have been left out
+# the Bioconductor release that the catalog of its packages says doesn't have
+# a package asked for by name, as for a typo, or NULL. a lookup that misses
+# can't say so: an index may not have been read, or a type may have been left
+# out. the release is named, as the project's repositories may hold another
 renv_graph_bioconductor_lacks <- function(record) {
 
-  # the catalog takes the release that this graph would put in use, but one
-  # the project had in use already may be another, such as the release that
-  # load() takes from a lockfile
+  # the catalog takes the release that this graph would put in use; one the
+  # project had in use already, such as the release that load() takes from a
+  # lockfile, may be another
   usage <- the$graph_bioconductor
   if (is.null(usage) || usage$active)
-    return(FALSE)
+    return(NULL)
 
-  if (!renv_bioconductor_enabled(project = usage$project))
-    return(FALSE)
+  project <- usage$project
+  if (!renv_bioconductor_enabled(project = project))
+    return(NULL)
 
   if (!renv_graph_bioconductor_plain(record))
-    return(FALSE)
+    return(NULL)
 
-  has <- renv_bioconductor_catalog_has(record$Package, project = usage$project)
-  identical(has, FALSE)
+  has <- renv_bioconductor_catalog_has(record$Package, project = project)
+  if (identical(has, FALSE))
+    renv_bioconductor_catalog_release(project, renv_bioconductor_catalog())
 
 }
 

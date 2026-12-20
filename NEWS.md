@@ -97,7 +97,7 @@
   GitHub package that declares `biocViews`. A name that the Bioconductor
   release in use doesn't have, such as a typo, is turned away without
   installing BiocManager, using a list of each release's packages that renv
-  includes, and the error then says that Bioconductor doesn't have it
+  includes, and the error then says that this release doesn't have it
   either. (#2771)
 
 * The "Installing packages" vignette now describes how to set up a project's

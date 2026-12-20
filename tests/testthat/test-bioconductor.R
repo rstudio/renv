@@ -833,7 +833,7 @@ test_that("a package that the catalog doesn't list isn't looked for in Bioconduc
   })
 
   # a name that no Bioconductor release has, such as a typo
-  expect_error(install("limmma"), "Bioconductor doesn't have it either")
+  expect_error(install("limmma"), "Bioconductor 3.24 doesn't have it either")
 
   # a request naming a version or a repository isn't one Bioconductor would
   # have been asked about
@@ -846,22 +846,6 @@ test_that("a package that the catalog doesn't list isn't looked for in Bioconduc
   # a package that Bioconductor 3.24 has is looked for there
   expect_error(install("limma"))
   expect_equal(calls, 1L)
-
-})
-
-test_that("Bioconductor's repositories are recognized by their names or their URLs", {
-
-  expect_true(renv_bioconductor_active(c(BioCsoft = "https://example.org")))
-  expect_true(renv_bioconductor_active(c(Bioconductor = "https://example.org")))
-  expect_true(renv_bioconductor_active("https://bioconductor.org/packages/3.19/bioc"))
-  expect_true(renv_bioconductor_active(c(PPM = "https://p3m.dev/bioconductor/packages/3.19/bioc")))
-  expect_true(renv_bioconductor_active("https://p3m.dev/bioconductor/packages/3.19/__linux__/jammy/bioc"))
-  expect_true(renv_bioconductor_active("https://bioconductor.org/packages/3.19/data/annotation"))
-
-  # a CRAN mirror on a host that also serves Bioconductor
-  cran <- "https://bioconductor.statistik.tu-dortmund.de/cran"
-  expect_false(renv_bioconductor_active(c(CRAN = cran)))
-  expect_false(renv_bioconductor_active(character()))
 
 })
 
@@ -889,10 +873,10 @@ test_that("the catalog doesn't speak for Bioconductor that the project put in us
   record <- list(Package = "limmma", Source = "Repository")
   usage <- env(project = NULL, active = TRUE, used = TRUE)
   renv_scope_binding(the, "graph_bioconductor", usage)
-  expect_false(renv_graph_bioconductor_lacks(record))
+  expect_null(renv_graph_bioconductor_lacks(record))
 
   usage$active <- FALSE
-  expect_true(renv_graph_bioconductor_lacks(record))
+  expect_equal(renv_graph_bioconductor_lacks(record), "3.24")
 
 })
 
