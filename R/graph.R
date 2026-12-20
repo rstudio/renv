@@ -62,7 +62,13 @@ renv_graph_init <- function(remotes,
   # package uses Bioconductor for the rest of the caller's install
   # https://github.com/rstudio/renv/issues/2771
   bioproject <- renv_restore_state(key = "project") %||% project
-  usage <- env(project = bioproject, scope = scope, used = FALSE, failed = FALSE)
+  usage <- env(
+    project = bioproject,
+    scope   = scope,
+    active  = any(grepl("^BioC", names(getOption("repos")))),
+    used    = FALSE,
+    failed  = FALSE
+  )
   renv_scope_binding(the, "graph_bioconductor", usage)
 
   # phase 1: resolve top-level remotes with extended dependency fields;
@@ -1057,15 +1063,7 @@ renv_graph_bioconductor_use <- function(record, types) {
   if (is.null(usage) || usage$used || usage$failed)
     return(FALSE)
 
-  # a request naming a version or a repository, such as a lockfile record,
-  # isn't asking for whatever package has that name
-  source <- renv_record_source(record, normalize = TRUE)
-  plain <-
-    identical(source, "repository") &&
-    is.null(record$Version) &&
-    is.null(record$Repository)
-
-  if (!plain)
+  if (!renv_graph_bioconductor_plain(record))
     return(FALSE)
 
   # Bioconductor already in use doesn't have the package either
@@ -1116,23 +1114,33 @@ renv_graph_bioconductor_use <- function(record, types) {
 # say so: an index may not have been read, or a type may have been left out
 renv_graph_bioconductor_lacks <- function(record) {
 
-  usage <- the$graph_bioconductor
-  if (is.null(usage) || !renv_bioconductor_enabled(project = usage$project))
-    return(FALSE)
-
   # the catalog takes the release that this graph would put in use, but one
-  # the project put in use already may be another, such as the release that
+  # the project had in use already may be another, such as the release that
   # load() takes from a lockfile
-  active <- any(grepl("^BioC", names(getOption("repos"))))
-  if (active && !usage$used)
+  usage <- the$graph_bioconductor
+  if (is.null(usage) || usage$active)
     return(FALSE)
 
-  source <- renv_record_source(record, normalize = TRUE)
-  if (!identical(source, "repository"))
+  if (!renv_bioconductor_enabled(project = usage$project))
+    return(FALSE)
+
+  if (!renv_graph_bioconductor_plain(record))
     return(FALSE)
 
   has <- renv_bioconductor_catalog_has(record$Package, project = usage$project)
   identical(has, FALSE)
+
+}
+
+# a request naming a version or a repository, such as a lockfile record,
+# isn't asking for whatever package has that name
+renv_graph_bioconductor_plain <- function(record) {
+
+  source <- renv_record_source(record, normalize = TRUE)
+
+  identical(source, "repository") &&
+    is.null(record$Version) &&
+    is.null(record$Repository)
 
 }
 

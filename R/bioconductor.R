@@ -384,8 +384,13 @@ renv_bioconductor_catalog_release <- function(project, catalog) {
     return(version)
   }
 
-  if (renv_package_available("BiocVersion"))
-    return(format(packageVersion("BiocVersion")[1L, 1:2]))
+  # a BiocVersion whose version can't be read leaves the release unknown
+  if (renv_package_available("BiocVersion")) {
+    version <- catch(format(packageVersion("BiocVersion")[1L, 1:2]))
+    if (inherits(version, "error"))
+      return(NULL)
+    return(version)
+  }
 
   renv_bioconductor_catalog_default(catalog, getRversion())
 

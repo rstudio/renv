@@ -740,6 +740,8 @@ test_that("the catalog of Bioconductor's packages tells which releases have a pa
   expect_false(renv_bioconductor_catalog_has("AssessORFData"))
   renv_scope_options(renv.bioconductor.version = "3.19")
   expect_true(renv_bioconductor_catalog_has("AssessORFData"))
+  renv_scope_options(renv.bioconductor.version = "3.24")
+  expect_true(renv_bioconductor_catalog_has("AssessORFData"))
 
   # the catalog can't say for a release it doesn't list, nor for
   # repositories set by hand
@@ -771,6 +773,17 @@ test_that("the catalog follows the project's release, then BiocVersion's", {
 
   settings$bioconductor.version(NULL)
   expect_false(renv_bioconductor_catalog_has("AssessORFData"))
+
+  # a BiocVersion whose version can't be read leaves the release unknown
+  library <- renv_scope_tempfile("renv-library-")
+  ensure_directory(file.path(library, "BiocVersion"))
+  writeLines(
+    c("Package: BiocVersion", "Version: unknown"),
+    file.path(library, "BiocVersion/DESCRIPTION")
+  )
+
+  renv_scope_libpaths(c(library, .libPaths()))
+  expect_identical(renv_bioconductor_catalog_has("AssessORFData"), NA)
 
 })
 
@@ -810,6 +823,13 @@ test_that("a package that the catalog doesn't list isn't looked for in Bioconduc
 
   # a name that no Bioconductor release has, such as a typo
   expect_error(install("limmma"), "Bioconductor doesn't have it either")
+
+  # a request naming a version or a repository isn't one Bioconductor would
+  # have been asked about
+  for (spec in c("limmma@1.0.0", "CRAN::limmma")) {
+    error <- expect_error(install(spec))
+    expect_false(grepl("Bioconductor", conditionMessage(error)))
+  }
   expect_equal(calls, 0L)
 
   # a package that Bioconductor 3.24 has is looked for there
@@ -835,6 +855,17 @@ test_that("the catalog doesn't speak for Bioconductor that the project put in us
 
   error <- expect_error(install("limmma"))
   expect_false(grepl("Bioconductor", conditionMessage(error)))
+
+  # nor once a package that Bioconductor built has put the release the
+  # catalog takes in use too; that only speaks for Bioconductor not in use
+  # when the graph began
+  record <- list(Package = "limmma", Source = "Repository")
+  usage <- env(project = NULL, active = TRUE, used = TRUE)
+  renv_scope_binding(the, "graph_bioconductor", usage)
+  expect_false(renv_graph_bioconductor_lacks(record))
+
+  usage$active <- FALSE
+  expect_true(renv_graph_bioconductor_lacks(record))
 
 })
 
