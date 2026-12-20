@@ -196,6 +196,14 @@ to `FALSE` to turn this off; see
 [settings](https://rstudio.github.io/renv/dev/reference/settings.md) for
 details.
 
+renv includes a list of the packages in each Bioconductor release, from
+3.8 to the newest release when renv was built, and uses it to tell that
+Bioconductor doesn't have a package without installing BiocManager. The
+list is used when the Bioconductor release can be told without
+BiocManager: from the `bioconductor.version` project setting, an
+installed BiocVersion package, or the version of R, when that version of
+R will have no more Bioconductor releases.
+
 renv depends on BiocManager for the installation of packages from
 Bioconductor. If BiocManager is not available, renv will attempt to
 automatically install it before fulfilling the installation request.

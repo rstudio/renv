@@ -228,6 +228,13 @@ active repositories nor the cellar provide it but Bioconductor does.
 Bioconductor is then used for the rest of that installation, as it would
 be for <code>"bioc::Biobase"</code>. Set the <code>bioconductor.enabled</code> project setting
 to <code>FALSE</code> to turn this off; see <a href="settings.html">settings</a> for details.</p>
+<p>renv includes a list of the packages in each Bioconductor release, from
+3.8 to the newest release when renv was built, and uses it to tell that
+Bioconductor doesn't have a package without installing BiocManager. The
+list is used when the Bioconductor release can be told without
+BiocManager: from the <code>bioconductor.version</code> project setting, an installed
+BiocVersion package, or the version of R, when that version of R will have
+no more Bioconductor releases.</p>
 <p>renv depends on BiocManager for the installation of packages from
 Bioconductor. If BiocManager is not available, renv will attempt to
 automatically install it before fulfilling the installation request.</p>
