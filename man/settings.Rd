@@ -153,13 +153,14 @@ well, even an update from another source, such as GitHub. Packages that
 are held back are reported by \code{\link[=update]{update()}}, and can still be updated by
 naming them in a call to \code{\link[=install]{install()}}.
 
-Some of this is only known once \code{\link[=update]{update()}} has resolved the updates: the
-requirements of a package that an update adds, the versions that the
-project's own \code{DESCRIPTION} file asks for, and the binaries in a repository
-that an update activates, such as Bioconductor's. When resolving selects a
-version that is held back, \code{\link[=update]{update()}} stops before installing any of the
-updates. To install the other updates in the meantime, leave out the update
-that leads to that version with \verb{renv::update(exclude = <...>)}.
+If renv discovers a missing binary only while resolving dependencies,
+\code{update(check = TRUE)} can list the update and \code{\link[=update]{update()}} stops before
+installing any updates. This can happen when a new dependency or the
+project's \code{DESCRIPTION} requires a version that is held back, or when an
+update activates a repository such as Bioconductor's that has binaries
+only for an older version. For example, if \code{bread} needs a version of
+\code{anise} that is waiting for a binary, use
+\code{renv::update(exclude = c("bread", "anise"))} to install the other updates.
 
 Only packages updated from package repositories wait for binaries, and not
 packages that an update needs but that are not yet installed.

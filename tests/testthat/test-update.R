@@ -770,6 +770,7 @@ test_that("binaries that a repository activated by resolution doesn't build are 
 
 })
 
+# https://github.com/rstudio/renv/issues/2728
 test_that("updates are checked for the binaries of a repository activated by resolution", {
 
   skip_on_cran()
@@ -792,6 +793,8 @@ test_that("updates are checked for the binaries of a repository activated by res
 
   # the project's repository has binaries of the same type, but none of anise
   renv_tests_scope_repos_custom(list(
+    "Package: dill\nVersion: 1.0.0",
+    "Package: dill\nVersion: 2.0.0",
     "Package: anise\nVersion: 1.0.0\nNeedsCompilation: yes",
     "Package: anise\nVersion: 2.0.0\nNeedsCompilation: yes",
     "Package: cumin\nVersion: 1.0.0\nNeedsCompilation: yes"
@@ -802,7 +805,7 @@ test_that("updates are checked for the binaries of a repository activated by res
   url <- paste0("file://", renv_path_normalize(repo))
   renv_tests_git_scope_spec("baker/bread", list(url = url, repo = "bread"))
   renv_tests_git_commit(repo, "1.0.0", depends = "anise")
-  install(c("baker/bread", "anise@1.0.0"))
+  install(c("baker/bread", "anise@1.0.0", "dill@1.0.0"))
 
   renv_tests_git_commit(repo, "2.0.0", depends = "anise (>= 2.0.0)")
   local({
@@ -814,6 +817,9 @@ test_that("updates are checked for the binaries of a repository activated by res
   # update() finds the update of anise while no repository has a binary of
   # it. The binary it has to wait for is only seen once the update of
   # bread has activated Bioconductor.
+  updates <- update(check = TRUE)
+  expect_setequal(names(updates$new), c("anise", "bread", "dill"))
+
   expected <- sprintf(
     "'bread' requires 'anise >= 2.0.0', but 'update.filter' is holding back 'anise 2.0.0' (waiting for %s)",
     type
@@ -822,6 +828,12 @@ test_that("updates are checked for the binaries of a repository activated by res
   expect_error(update(prompt = FALSE), expected, fixed = TRUE)
   expect_equal(renv_package_version("bread"), "1.0.0")
   expect_equal(renv_package_version("anise"), "1.0.0")
+  expect_equal(renv_package_version("dill"), "1.0.0")
+
+  update(exclude = c("bread", "anise"), prompt = FALSE)
+  expect_equal(renv_package_version("bread"), "1.0.0")
+  expect_equal(renv_package_version("anise"), "1.0.0")
+  expect_equal(renv_package_version("dill"), "2.0.0")
 
 })
 
