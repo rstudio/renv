@@ -157,6 +157,12 @@
   active package repositories. This lets a restore succeed from the cache
   when the repositories are unavailable. (#1902)
 
+* When renv activates a Bioconductor release, for example to restore a
+  package recorded from another release, it now replaces the Bioconductor
+  repositories already in use, rather than keeping them ahead of the new
+  release's. Activating Bioconductor also no longer drops package
+  repositories given without names. (#2774)
+
 * Fixed several issues where `renv::restore(strict = TRUE)` could install a
   package from somewhere other than the repository recorded for it (another
   configured repository, Posit Package Manager, or the package's sources on

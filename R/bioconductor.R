@@ -259,6 +259,25 @@ renv_bioconductor_repos <- function(project = NULL, version = NULL) {
 
 }
 
+# which of 'repos' are Bioconductor's, as BiocManager adds them? they have
+# the names it gives them (see BiocManager:::.repositories_bioc()), or URLs
+# that end as Bioconductor lays them out: the release, then the repository
+# ('3.20/bioc', '3.20/data/annotation'), on bioconductor.org, a mirror or P3M,
+# however the repository is named. other names that start with or contain
+# 'BioC' ('BioChem', 'my-Bioc-mirror') don't tell, nor does the host, as a host
+# that mirrors Bioconductor may serve CRAN too
+renv_bioconductor_repos_which <- function(repos) {
+
+  names <- names(repos) %||% character(length(repos))
+  urls <- renv_ppm_normalize(as.character(repos))
+
+  known <- "^BioC(soft|ann|exp|workflows|books|containers)$"
+  layout <- "/[0-9]+[.][0-9]+/(bioc|data/annotation|data/experiment|workflows|books)/?$"
+
+  grepl(known, names) | grepl(layout, urls)
+
+}
+
 renv_bioconductor_repos_biocmanager <- function(version) {
 
   BiocManager <- renv_scope_biocmanager()
