@@ -330,7 +330,7 @@ renv_scope_bioconductor_repos <- function(project = NULL, version = NULL) {
   repos <- getOption("repos")
 
   # remove old / stale bioc repositories
-  stale <- grepl("Bioc", names(repos))
+  stale <- renv_bioconductor_repos_which(repos)
   repos <- repos[!stale]
 
   # retrieve bioconductor repositories appropriate for this project
