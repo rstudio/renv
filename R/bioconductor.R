@@ -91,28 +91,11 @@ renv_description_bioconductor <- function(dcf) {
 # says nothing about a release it doesn't recognize, and staying silent about a
 # release we haven't heard of is much cheaper than cautioning someone about a
 # mismatch we only guessed at.
+# the version of R that each Bioconductor release is for, as the catalog of
+# its packages that renv_bioconductor_catalog_update() writes records them
 renv_bioconductor_versions <- function() {
-
-  list(
-    "3.9"  = "3.6",
-    "3.10" = "3.6",
-    "3.11" = "4.0",
-    "3.12" = "4.0",
-    "3.13" = "4.1",
-    "3.14" = "4.1",
-    "3.15" = "4.2",
-    "3.16" = "4.2",
-    "3.17" = "4.3",
-    "3.18" = "4.3",
-    "3.19" = "4.4",
-    "3.20" = "4.4",
-    "3.21" = "4.5",
-    "3.22" = "4.5",
-    "3.23" = "4.6",
-    "3.24" = "4.6",
-    "3.25" = "4.7"
-  )
-
+  catalog <- renv_bioconductor_catalog()
+  as.list(c(catalog$releases, catalog$devel))
 }
 
 renv_bioconductor_validate <- function(version, prompt = interactive()) {
@@ -429,16 +412,7 @@ renv_bioconductor_catalog_update <- function(from = "3.8") {
 
   # the packages in each release, and the releases that have each package
   packages <- map(releases, renv_bioconductor_catalog_update_packages)
-  all <- sort(unique(unlist(packages)), method = "radix")
-  present <- vapply(packages, function(names) all %in% names, logical(length(all)))
-
-  lines <- character(length(all))
-  for (i in seq_along(all)) {
-    index <- which(present[i, ])
-    runs <- split(index, cumsum(c(1L, diff(index) != 1L)))
-    ranges <- map_chr(runs, function(run) paste(unique(releases[range(run)]), collapse = "-"))
-    lines[[i]] <- paste(all[[i]], paste(ranges, collapse = ","))
-  }
+  lines <- renv_bioconductor_catalog_ranges(releases, packages)
 
   header <- c(
     "# The packages in each Bioconductor release, which renv reads to tell that",
@@ -466,6 +440,27 @@ renv_bioconductor_catalog_update <- function(from = "3.8") {
 }
 
 # the packages in a Bioconductor release, from each of its repositories
+# a line for each package in 'packages', the packages in each of 'releases',
+# naming the runs of consecutive releases that have it: 'limma 3.8-3.24', or
+# 'graph 3.8-3.12,3.15-3.24'
+renv_bioconductor_catalog_ranges <- function(releases, packages) {
+
+  all <- sort(unique(unlist(packages)), method = "radix")
+  present <- vapply(packages, function(names) all %in% names, logical(length(all)))
+  present <- matrix(present, nrow = length(all))
+
+  lines <- character(length(all))
+  for (i in seq_along(all)) {
+    index <- which(present[i, ])
+    runs <- split(index, cumsum(c(1L, diff(index) != 1L)))
+    ranges <- map_chr(runs, function(run) paste(unique(releases[range(run)]), collapse = "-"))
+    lines[[i]] <- paste(all[[i]], paste(ranges, collapse = ","))
+  }
+
+  lines
+
+}
+
 renv_bioconductor_catalog_update_packages <- function(release) {
 
   # each release has these repositories, and the books from 3.12 on. a

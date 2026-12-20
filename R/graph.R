@@ -128,9 +128,11 @@ renv_graph_init <- function(remotes,
     }
 
     # Bioconductor is in use, so install BiocManager and BiocVersion too, as
-    # install() does for a 'bioc::' request. restore() installs only what the
-    # lockfile records, and so doesn't ask for them
-    companions <- setdiff(c("BiocManager", "BiocVersion"), excluded)
+    # install() does for a 'bioc::' request, unless left out or ignored by the
+    # project. restore() installs only what the lockfile records, and so
+    # doesn't ask for them
+    ignored <- renv_project_ignored_packages(project = bioproject)
+    companions <- setdiff(c("BiocManager", "BiocVersion"), c(excluded, ignored))
     if (biocmanager && usage$used && !all(companions %in% roots)) {
       roots <- union(roots, companions)
       queue <- as.list(setdiff(companions, ls(envir, all.names = TRUE)))

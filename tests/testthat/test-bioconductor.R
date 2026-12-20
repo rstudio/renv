@@ -787,6 +787,40 @@ test_that("the catalog follows the project's release, then BiocVersion's", {
 
 })
 
+test_that("the catalog names the runs of releases that have each package", {
+
+  releases <- c("3.1", "3.2", "3.3", "3.4")
+  packages <- list(c("a", "b"), "a", c("a", "b"), "c")
+
+  lines <- renv_bioconductor_catalog_ranges(releases, packages)
+  expect_equal(lines, c("a 3.1-3.3", "b 3.1,3.3", "c 3.4"))
+
+  # and those are read back as written
+  catalog <- list(
+    releases = c("3.1" = "4.0", "3.2" = "4.0", "3.3" = "4.1", "3.4" = "4.1"),
+    devel    = c("3.5" = "4.2"),
+    packages = lines
+  )
+  renv_scope_binding(the, "bioconductor_catalog", catalog)
+
+  renv_scope_options(renv.bioconductor.version = "3.2")
+  expect_true(renv_bioconductor_catalog_has("a"))
+  expect_false(renv_bioconductor_catalog_has("b"))
+  expect_false(renv_bioconductor_catalog_has("c"))
+
+  renv_scope_options(renv.bioconductor.version = "3.3")
+  expect_true(renv_bioconductor_catalog_has("b"))
+
+  renv_scope_options(renv.bioconductor.version = "3.4")
+  expect_true(renv_bioconductor_catalog_has("c"))
+  expect_false(renv_bioconductor_catalog_has("a"))
+
+  # the releases, and the one in development, name the version of R each is for
+  expect_equal(renv_bioconductor_versions()[["3.3"]], "4.1")
+  expect_equal(renv_bioconductor_versions()[["3.5"]], "4.2")
+
+})
+
 test_that("the release BiocManager uses is known for a version of R it's final for", {
 
   catalog <- renv_bioconductor_catalog()
@@ -912,7 +946,12 @@ test_that("a local copy of a Bioconductor package installs BiocManager and BiocV
   expect_true(renv_package_installed("BiocVersion"))
 
   # restore() installs only what the lockfile records
-  graph <- renv_graph_init(tarball)
+  graph <- local(renv_graph_init(tarball))
   expect_setequal(names(graph), c("shiso", "koji"))
+
+  # and a package the project ignores isn't added
+  settings$ignored.packages("BiocVersion")
+  graph <- local(renv_graph_init(tarball, biocmanager = TRUE))
+  expect_setequal(names(graph), c("shiso", "koji", "BiocManager"))
 
 })
