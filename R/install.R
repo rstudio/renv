@@ -282,12 +282,6 @@ renv_install_packages <- function(packages,
     return(invisible(list()))
   }
 
-  # an earlier request may itself need a package only R-Forge has
-  # https://github.com/rstudio/renv/issues/2769
-  for (record in remotes[packages])
-    if (identical(record$Source, "Repository"))
-      renv_scope_rforge(record)
-
   # add bioconductor packages if necessary; scope bioconductor repos
   # so they're available for transitive dependency resolution in graph_init
   if (renv_bioconductor_enabled(project = project) && renv_bioconductor_required(remotes)) {
@@ -326,8 +320,16 @@ renv_install_packages <- function(packages,
     recursive = FALSE
   )
 
-  # build dependency graph; this resolves transitive dependencies
-  # and fetches DESCRIPTION metadata without downloading tarballs
+  # an earlier request may itself need a package only R-Forge has.
+  # include requests from the project, leaving unselected remotes lazy
+  # https://github.com/rstudio/renv/issues/2769
+  for (package in intersect(packages, names(records))) {
+    record <- records[[package]] <- resolve(records[[package]])
+    if (identical(record$Source, "Repository"))
+      renv_scope_rforge(record)
+  }
+
+  # build the dependency graph, including transitive dependencies
   descriptions <- renv_graph_init(
     packages,
     records     = records,

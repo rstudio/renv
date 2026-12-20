@@ -2278,9 +2278,9 @@ test_that("install() resolves dependencies of a package from R-Forge", {
   # asking for salt explicitly, before or after pretzel, must also
   # resolve its dependency on bread
   both <- c("salt@1.0.0", "R-Forge::pretzel")
-  for (spec in list("R-Forge::pretzel", both, rev(both))) {
+  check <- function(spec = NULL) {
     renv_scope_envvars(RENV_PATHS_CACHE = renv_scope_tempfile("renv-cache-"))
-    install(spec)
+    if (is.null(spec)) install() else install(spec)
     expect_equal(renv_package_version("pretzel"), "1.0.0")
     expect_equal(renv_package_version("bread"), "1.0.0")
     expect_equal(renv_package_version("salt"), "1.0.0")
@@ -2289,6 +2289,22 @@ test_that("install() resolves dependencies of a package from R-Forge", {
     expect_true(renv_cache_package_validate(path))
     expect_identical(getOption("repos"), repos)
     remove(c("pretzel", "salt", "bread"))
+  }
+
+  check("R-Forge::pretzel")
+  check(both)
+  check(rev(both))
+
+  # install() also takes requests from the project's DESCRIPTION
+  imports <- c("salt (== 1.0.0)", "pretzel")
+  for (deps in list(imports, rev(imports))) {
+    writeLines(c(
+      "Package: breakfast",
+      "Version: 1.0.0",
+      paste("Imports:", paste(deps, collapse = ", ")),
+      "Remotes: R-Forge::pretzel"
+    ), "DESCRIPTION")
+    check()
   }
 
 })
