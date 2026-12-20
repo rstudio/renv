@@ -123,19 +123,20 @@ test_that("we can restore a lockfile using multiple Bioconductor releases", {
 
 test_that("activating a Bioconductor release replaces the one in use", {
 
-  # Bioconductor's repositories are known by names that start as BiocManager
-  # names them, or by their URLs, here on a mirror and on P3M for Linux. a
-  # CRAN mirror on a host that mirrors Bioconductor too, or named for it, is
-  # kept
+  # Bioconductor's repositories are known by the names BiocManager gives
+  # them, or by their URLs, here on a mirror and on P3M for Linux. other
+  # repositories are kept, whether their names start with or contain 'BioC',
+  # or their host mirrors Bioconductor too
   renv_scope_options(
     repos = c(
       CRAN             = "https://cran.example.org",
       BioCsoft         = "https://bioconductor.example.org/3.20/software",
-      Bioconductor     = "https://bioconductor.example.org/3.20/mirror",
+      BioCcontainers   = "https://bioconductor.example.org/3.20/containers",
       mirror           = "https://mirror.example.org/packages/3.20/data/annotation",
       P3M              = "https://p3m.example.org/bioconductor/packages/3.20/__linux__/jammy/bioc",
       cranmirror       = "https://bioconductor.mirror.example.org/cran",
-      "my-bioc-mirror" = "https://my-bioc-mirror.example.org/cran"
+      BioChem          = "https://biochem.example.org/cran",
+      "my-Bioc-mirror" = "https://my-bioc-mirror.example.org/cran"
     ),
     renv.bioconductor.repos = c(
       BioCsoft = "https://bioconductor.example.org/3.19/bioc"
@@ -145,7 +146,8 @@ test_that("activating a Bioconductor release replaces the one in use", {
   expected <- c(
     CRAN             = "https://cran.example.org",
     cranmirror       = "https://bioconductor.mirror.example.org/cran",
-    "my-bioc-mirror" = "https://my-bioc-mirror.example.org/cran",
+    BioChem          = "https://biochem.example.org/cran",
+    "my-Bioc-mirror" = "https://my-bioc-mirror.example.org/cran",
     BioCsoft         = "https://bioconductor.example.org/3.19/bioc"
   )
 
