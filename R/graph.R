@@ -1068,7 +1068,8 @@ renv_graph_bioconductor_use <- function(record, types) {
 
   # Bioconductor already in use doesn't have the package either
   project <- usage$project
-  if (renv_bioconductor_active() || !renv_bioconductor_enabled(project = project))
+  active <- any(grepl("^BioC", names(getOption("repos"))))
+  if (active || !renv_bioconductor_enabled(project = project))
     return(FALSE)
 
   # a package that the catalog of Bioconductor's packages renv bundles says
