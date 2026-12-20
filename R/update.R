@@ -544,6 +544,8 @@ update <- function(packages = NULL,
     )
   }
 
+  # the packages left out stay out of the install too, such as BiocVersion,
+  # which comes with an update that Bioconductor built
   renv_install_packages(
     packages = updates,
     libpaths = library,
@@ -551,6 +553,7 @@ update <- function(packages = NULL,
     rebuild  = rebuild,
     prompt   = FALSE,
     lock     = lock,
+    exclude  = exclude,
     validate = validate
   )
 

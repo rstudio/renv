@@ -646,12 +646,13 @@ test_that("the 'binary' filter waits for binaries in repositories activated by r
   expect_false(renv_package_installed("BiocManager"))
   expect_false(renv_package_installed("BiocVersion"))
 
-  # the commit declares biocViews, and so is taken to be Bioconductor's
-  update("bread", prompt = FALSE)
+  # the commit declares biocViews, and so is taken to be Bioconductor's;
+  # BiocManager comes with it, but not BiocVersion, which is left out
+  update("bread", exclude = "BiocVersion", prompt = FALSE)
   expect_equal(renv_package_version("bread"), "2.0.0")
   expect_equal(renv_package_version("caraway"), "2.0.0")
   expect_true(renv_package_installed("BiocManager"))
-  expect_true(renv_package_installed("BiocVersion"))
+  expect_false(renv_package_installed("BiocVersion"))
 
 })
 
@@ -753,11 +754,17 @@ test_that("binaries that a repository activated by resolution doesn't build are 
       renv_system_exec("git", c("commit", "--quiet", "-am", "bioc"), action = "git commit")
     })
 
+    expect_false(renv_package_installed("BiocManager"))
+    expect_false(renv_package_installed("BiocVersion"))
+
     update(packages, prompt = FALSE)
     expect_equal(renv_package_version("bread"), "2.0.0")
     expect_equal(renv_package_version("anise"), "2.0.0")
     expect_true(renv_package_installed("BiocManager"))
     expect_true(renv_package_installed("BiocVersion"))
+
+    # for the next round
+    remove(c("BiocManager", "BiocVersion"))
 
   }
 
