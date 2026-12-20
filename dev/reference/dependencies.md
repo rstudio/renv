@@ -251,10 +251,12 @@ otherwise exclude it. The exception is a file in one of the directories
 that renv never scans (`packrat`, `renv`, `revdep` and `vendor`), such
 as the `renv/activate.R` script that a project's `.Rprofile` reads:
 those files aren't your project's code, and the packages they use aren't
-dependencies of your project. Your user profile (`~/.Rprofile`, or the
-file named by `R_PROFILE_USER`) isn't followed either, nor are the files
-it reads: only `config$user.profile()` decides whether the packages it
-uses are dependencies (see `dev`).
+dependencies of your project. Only such directories below the project
+root count; when there is no project root, the directory of the file
+doing the reading stands in for it. Your user profile (`~/.Rprofile`, or
+the file named by `R_PROFILE_USER`) isn't followed either, nor are the
+files it reads: only `config$user.profile()` decides whether the
+packages it uses are dependencies (see `dev`).
 
 ## Errors
 

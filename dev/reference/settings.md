@@ -152,6 +152,17 @@ that are held back are reported by
 and can still be updated by naming them in a call to
 [`install()`](https://rstudio.github.io/renv/dev/reference/install.md).
 
+Some of this is only known once
+[`update()`](https://rstudio.github.io/renv/dev/reference/update.md) has
+resolved the updates: the requirements of a package that an update adds,
+the versions that the project's own `DESCRIPTION` file asks for, and the
+binaries in a repository that an update activates, such as
+Bioconductor's. When resolving selects a version that is held back,
+[`update()`](https://rstudio.github.io/renv/dev/reference/update.md)
+stops before installing any of the updates. To install the other updates
+in the meantime, leave out the update that leads to that version with
+`renv::update(exclude = <...>)`.
+
 Only packages updated from package repositories wait for binaries, and
 not packages that an update needs but that are not yet installed. It is
 not used when pak is enabled. By default, no filter is set, and

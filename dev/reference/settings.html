@@ -161,6 +161,13 @@ version of a held-back package than the one installed is held back as
 well, even an update from another source, such as GitHub. Packages that
 are held back are reported by update(), and can still be updated by
 naming them in a call to install().
+Some of this is only known once update() has resolved the updates: the
+requirements of a package that an update adds, the versions that the
+project's own DESCRIPTION file asks for, and the binaries in a repository
+that an update activates, such as Bioconductor's. When resolving selects a
+version that is held back, update() stops before installing any of the
+updates. To install the other updates in the meantime, leave out the update
+that leads to that version with renv::update(exclude = &amp;lt;...&amp;gt;).
 Only packages updated from package repositories wait for binaries, and not
 packages that an update needs but that are not yet installed.
 It is not used when pak is enabled. By default, no filter is set, and
@@ -374,6 +381,13 @@ version of a held-back package than the one installed is held back as
 well, even an update from another source, such as GitHub. Packages that
 are held back are reported by update(), and can still be updated by
 naming them in a call to install().
+Some of this is only known once update() has resolved the updates: the
+requirements of a package that an update adds, the versions that the
+project's own DESCRIPTION file asks for, and the binaries in a repository
+that an update activates, such as Bioconductor's. When resolving selects a
+version that is held back, update() stops before installing any of the
+updates. To install the other updates in the meantime, leave out the update
+that leads to that version with renv::update(exclude = &amp;lt;...&amp;gt;).
 Only packages updated from package repositories wait for binaries, and not
 packages that an update needs but that are not yet installed.
 It is not used when pak is enabled. By default, no filter is set, and
@@ -638,6 +652,13 @@ version of a held-back package than the one installed is held back as
 well, even an update from another source, such as GitHub. Packages that
 are held back are reported by <code><a href="update.html">update()</a></code>, and can still be updated by
 naming them in a call to <code><a href="install.html">install()</a></code>.</p>
+<p>Some of this is only known once <code><a href="update.html">update()</a></code> has resolved the updates: the
+requirements of a package that an update adds, the versions that the
+project's own <code>DESCRIPTION</code> file asks for, and the binaries in a repository
+that an update activates, such as Bioconductor's. When resolving selects a
+version that is held back, <code><a href="update.html">update()</a></code> stops before installing any of the
+updates. To install the other updates in the meantime, leave out the update
+that leads to that version with <code>renv::update(exclude = &lt;...&gt;)</code>.</p>
 <p>Only packages updated from package repositories wait for binaries, and not
 packages that an update needs but that are not yet installed.
 It is not used when pak is enabled. By default, no filter is set, and
