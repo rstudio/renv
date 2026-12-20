@@ -855,6 +855,8 @@ test_that("Bioconductor's repositories are recognized by their names or their UR
   expect_true(renv_bioconductor_active(c(Bioconductor = "https://example.org")))
   expect_true(renv_bioconductor_active("https://bioconductor.org/packages/3.19/bioc"))
   expect_true(renv_bioconductor_active(c(PPM = "https://p3m.dev/bioconductor/packages/3.19/bioc")))
+  expect_true(renv_bioconductor_active("https://p3m.dev/bioconductor/packages/3.19/__linux__/jammy/bioc"))
+  expect_true(renv_bioconductor_active("https://bioconductor.org/packages/3.19/data/annotation"))
 
   # a CRAN mirror on a host that also serves Bioconductor
   cran <- "https://bioconductor.statistik.tu-dortmund.de/cran"

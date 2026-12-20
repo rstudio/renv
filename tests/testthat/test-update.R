@@ -643,9 +643,15 @@ test_that("the 'binary' filter waits for binaries in repositories activated by r
     renv_tests_update_binary_index(type, "Package: caraway\nVersion: 2.0.0")
   })
 
+  expect_false(renv_package_installed("BiocManager"))
+  expect_false(renv_package_installed("BiocVersion"))
+
+  # the commit declares biocViews, and so is taken to be Bioconductor's
   update("bread", prompt = FALSE)
   expect_equal(renv_package_version("bread"), "2.0.0")
   expect_equal(renv_package_version("caraway"), "2.0.0")
+  expect_true(renv_package_installed("BiocManager"))
+  expect_true(renv_package_installed("BiocVersion"))
 
 })
 
@@ -750,6 +756,8 @@ test_that("binaries that a repository activated by resolution doesn't build are 
     update(packages, prompt = FALSE)
     expect_equal(renv_package_version("bread"), "2.0.0")
     expect_equal(renv_package_version("anise"), "2.0.0")
+    expect_true(renv_package_installed("BiocManager"))
+    expect_true(renv_package_installed("BiocVersion"))
 
   }
 
