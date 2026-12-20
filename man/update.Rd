@@ -77,9 +77,10 @@ the \code{update.filter} project setting (see \link{settings}) to only update a
 package once binaries of its new version are available for each of those
 platforms.
 
-If an update requires a newer version of an installed dependency and
-renv can't find a newer version to install, \code{update()} stops before
-installing anything, even when \code{install.transactional} is \code{FALSE}.
+If an update needs a newer version of an installed package, and renv keeps
+the installed version because it has no newer one to install, \code{update()}
+stops before installing anything, even when \code{install.transactional} is
+\code{FALSE}.
 \code{update(check = TRUE)} still lists the update. To install the other
 updates, use \code{exclude} to leave out that update and any update that
 needs it.

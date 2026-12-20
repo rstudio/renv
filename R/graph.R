@@ -13,6 +13,7 @@ renv_graph_init <- function(remotes,
   # repositories and may pin packages to a binary PPM URL even when the user
   # requested type = "source" (#2303)
   renv_graph_scope_setup(scope = scope)
+  renv_scope_binding(the, "graph_scope", scope)
 
   # create an environment to track resolved descriptions (avoids cycles/dupes)
   project <- project %||% renv_project_resolve()
@@ -472,11 +473,11 @@ renv_graph_description_repository <- function(record, cache = FALSE) {
   repos <- renv_restore_strict_repository(record)
   prefer <- if (is.null(repos)) record[["Repository"]]
 
-  # look in R-Forge here too, so that a package found there can be
-  # described before it's retrieved
+  # keep R-Forge available for the package's dependencies, too, and
+  # for the checks and downloads that follow resolution
   # https://github.com/rstudio/renv/issues/2769
   if (!is.null(prefer))
-    renv_scope_rforge(record)
+    renv_scope_rforge(record, scope = the$graph_scope %||% environment())
 
   # a repository may list a package only as a binary. when binaries may be
   # installed, look for one before asking the cellar. the repository named in
@@ -978,17 +979,19 @@ renv_graph_description_cellar <- function(record) {
 
 renv_graph_description_binary <- function(record) {
 
+  scope <- the$graph_scope
+  if (is.null(scope))
+    return(NULL)
+
   info <- renv_graph_url_repository(record)
   if (!identical(info$pkgtype, "binary"))
     return(NULL)
 
-  ensure_parent_directory(info$destfile)
-  info$destfile <- renv_retrieve_download(
-    url   = info$url,
-    path  = info$destfile,
-    type  = info$type,
-    quiet = TRUE
-  )
+  # keep the build we describe until installation finishes. a concurrent
+  # install may replace the shared file with another build of this version
+  ext <- fileext(info$destfile)
+  path <- renv_scope_tempfile("renv-binary-", fileext = ext, scope = scope)
+  info$destfile <- download(info$url, path, type = info$type, quiet = TRUE)
 
   # only reuse the download if the package and its version match the request
   desc <- renv_graph_description_url_archive(record, info$destfile)

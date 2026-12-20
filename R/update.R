@@ -289,9 +289,10 @@ renv_update_find <- function(records) {
 #' package once binaries of its new version are available for each of those
 #' platforms.
 #'
-#' If an update requires a newer version of an installed dependency and
-#' renv can't find a newer version to install, `update()` stops before
-#' installing anything, even when `install.transactional` is `FALSE`.
+#' If an update needs a newer version of an installed package, and renv keeps
+#' the installed version because it has no newer one to install, `update()`
+#' stops before installing anything, even when `install.transactional` is
+#' `FALSE`.
 #' `update(check = TRUE)` still lists the update. To install the other
 #' updates, use `exclude` to leave out that update and any update that
 #' needs it.

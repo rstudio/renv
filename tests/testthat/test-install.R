@@ -2121,7 +2121,7 @@ test_that("install() installs a package that only P3M names a version of, with i
   skip_on_cran()
   skip_if(identical(.Platform$pkgType, "source"))
 
-  renv_tests_scope()
+  renv_tests_scope(isolated = TRUE)
   init(bare = TRUE)
 
   # no repository lists tamale. P3M has a binary of tamale 1.0.0, which
@@ -2185,25 +2185,47 @@ test_that("install() installs a package that only P3M names a version of, with i
   # without crandb or the cached copy, only the binary describes tamale
   renv_scope_options(renv.config.crandb.enabled = FALSE)
 
-  # the binary read for its DESCRIPTION isn't downloaded a second time
-  parallel <- renv_download_parallel
-  local_mocked_bindings(renv_download_parallel = function(urls, ...) {
-    expect_false("tamale" %in% names(urls))
-    parallel(urls, ...)
-  })
+  # count both individual and batched downloads of the binary
+  fetch <- download
+  perform <- renv_graph_install
+  record <- renv_remotes_resolve("tamale@1.0.0")
+  binary <- file.path(url, renv_retrieve_name(record, "binary"))
+  local_mocked_bindings(
+    renv_download_parallel_method = function() "sequential",
+    download = function(url, ...) {
+      if (url == binary)
+        requests <<- requests + 1L
+      fetch(url, ...)
+    },
+    renv_graph_install = function(descriptions) {
+      info <- attr(descriptions$tamale, "download", exact = TRUE)
+      expect_true(file.exists(info$destfile))
+      if (scenario == "replace") {
+        shared <- renv_retrieve_path(descriptions$tamale, type = "binary")
+        ensure_parent_directory(shared)
+        writeLines("another build", shared)
+      } else if (scenario == "missing") {
+        unlink(info$destfile)
+      }
+      perform(descriptions)
+    }
+  )
 
-  # naming a repository that doesn't have tamale, or asking for the
-  # version that only P3M has, also falls back to P3M
-  for (spec in c("CRAN::tamale", "tamale@1.0.0")) local({
+  # only a missing download should need to be fetched again, even if
+  # another install has replaced the shared copy in the meantime
+  for (scenario in c("normal", "replace", "missing")) {
+    requests <- 0L
     remove(c("tamale", "bread"))
     renv_scope_envvars(RENV_PATHS_CACHE = renv_scope_tempfile("renv-cache-"))
+    spec <- if (scenario == "normal") "CRAN::tamale" else "tamale@1.0.0"
     install(spec)
+    expect_equal(requests, if (scenario == "missing") 2L else 1L)
     expect_equal(renv_package_version("tamale"), "1.0.0")
     expect_equal(renv_package_version("bread"), "1.0.0")
     expect_equal(renv_description_read(package = "tamale")$RemoteReposName, "P3M")
     path <- renv_cache_find(list(Package = "tamale", Version = "1.0.0"))
     expect_true(renv_cache_package_validate(path))
-  })
+  }
 
 })
 
@@ -2213,9 +2235,12 @@ test_that("install() resolves dependencies of a package from R-Forge", {
   renv_tests_scope(isolated = TRUE)
   init(bare = TRUE)
 
-  # only R-Forge has pretzel. its dependency is in the project's repository
+  # only R-Forge has pretzel and salt. the project repository has bread
   repos <- getOption("repos")
-  renv_tests_scope_repos_custom(list("Package: pretzel\nVersion: 1.0.0\nImports: bread"))
+  renv_tests_scope_repos_custom(list(
+    "Package: pretzel\nVersion: 1.0.0\nImports: bread, salt",
+    "Package: salt\nVersion: 1.0.0"
+  ))
   forge <- getOption("repos")[["CRAN"]]
   renv_scope_options(repos = repos)
 
@@ -2228,6 +2253,7 @@ test_that("install() resolves dependencies of a package from R-Forge", {
   install("R-Forge::pretzel")
   expect_equal(renv_package_version("pretzel"), "1.0.0")
   expect_equal(renv_package_version("bread"), "1.0.0")
+  expect_equal(renv_package_version("salt"), "1.0.0")
   expect_equal(renv_description_read(package = "pretzel")$RemoteRepos, forge)
   path <- renv_cache_find(list(Package = "pretzel", Version = "1.0.0"))
   expect_true(renv_cache_package_validate(path))
