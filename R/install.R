@@ -1137,11 +1137,6 @@ renv_install_preflight_binaries_type <- function(record, project = NULL) {
   if (!is.null(renv_graph_install_cache_find(record, project)))
     return("none")
 
-  # resolution may already have downloaded a binary, before other
-  # repositories were added to the search
-  if (!is.null(renv_graph_downloaded_binary(record)))
-    return("none")
-
   package <- record$Package
   version <- record$Version
   source <- renv_record_source(record, normalize = TRUE)

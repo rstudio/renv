@@ -2208,7 +2208,7 @@ test_that("install() installs a package that only P3M names a version of, with i
       }
       expect_true(file.exists(info$destfile))
       if (scenario == "replace") {
-        shared <- renv_retrieve_path(descriptions$tamale, type = "binary")
+        shared <<- renv_retrieve_path(descriptions$tamale, type = "binary")
         ensure_parent_directory(shared)
         writeLines("another build", shared)
       } else if (scenario == "missing") {
@@ -2220,12 +2220,15 @@ test_that("install() installs a package that only P3M names a version of, with i
 
   # only a missing download should need to be fetched again, even if
   # another install has replaced the shared copy in the meantime
+  shared <- NULL
   for (scenario in c("normal", "replace", "missing")) {
     requests <- 0L
     remove(c("tamale", "bread"))
     renv_scope_envvars(RENV_PATHS_CACHE = renv_scope_tempfile("renv-cache-"))
     spec <- if (scenario == "normal") "CRAN::tamale" else "tamale@1.0.0"
     installed <- install(spec)
+    if (scenario == "replace")
+      expect_identical(readLines(shared, n = 1L, warn = FALSE), "another build")
     expect_equal(requests, if (scenario == "missing") 2L else 1L)
     expect_true(file.exists(installed$tamale$Path))
     expect_null(attr(installed$tamale, "download", exact = TRUE))

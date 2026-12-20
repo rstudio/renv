@@ -936,6 +936,35 @@ test_that("sequential retrieval keeps the version approved by update.filter", {
 
 })
 
+test_that("update.filter checks the binary already read during resolution", {
+
+  skip_on_cran()
+  renv_tests_scope(isolated = TRUE)
+  renv_scope_options(renv.index.enabled = FALSE)
+  init(bare = TRUE)
+
+  type <- setdiff(renv_pkgtype_cran(), .Platform$pkgType)[[1L]]
+  renv_tests_scope_repos_custom(list("Package: spice\nVersion: 1.0.0"))
+  install("spice")
+
+  # the inspected binary needs compilation. another repository activated
+  # later offers the same version without compiled code
+  desc <- renv_remotes_resolve("spice@2.0.0")
+  attr(desc, "record") <- desc
+  desc$NeedsCompilation <- "yes"
+  path <- renv_scope_tempfile()
+  file.create(path)
+  attr(desc, "download") <- list(pkgtype = "binary", destfile = path, repourl = "P3M")
+  renv_tests_scope_repos_custom(list("Package: spice\nVersion: 2.0.0\nNeedsCompilation: no"))
+  renv_tests_update_binary_index(type, "Package: spice\nVersion: 1.0.0")
+
+  check <- function() renv_update_binaries_check(desc, NULL, list(), list(always = type))
+  expect_error(check(), "update.filter", fixed = TRUE)
+  unlink(path)
+  expect_identical(check()$Version, "2.0.0")
+
+})
+
 test_that("update.filter checks the download repository even on fallback", {
 
   skip_on_cran()

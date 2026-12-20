@@ -990,7 +990,6 @@ renv_graph_description_binary <- function(record) {
   # install may replace the shared file with another build of this version
   ext <- fileext(info$destfile)
   path <- renv_scope_tempfile("renv-binary-", fileext = ext, scope = scope)
-  info$target <- info$destfile
   info$destfile <- download(info$url, path, type = info$type, quiet = TRUE)
 
   # only reuse the download if the package and its version match the request
@@ -1999,6 +1998,12 @@ renv_graph_url_bioconductor <- function(desc) {
 }
 
 renv_graph_url_repository <- function(desc) {
+
+  # preflight and update.filter must see the same build as installation,
+  # even if another repository was activated after we read the binary
+  info <- renv_graph_downloaded_binary(desc)
+  if (!is.null(info))
+    return(info)
 
   package <- desc$Package
   version <- desc$Version
@@ -3702,16 +3707,16 @@ renv_graph_install <- function(descriptions) {
   # report errors
   renv_graph_install_errors(errors$data(), failed$data(), descriptions, external)
 
-  # the inspected binary can be shared now that installation is complete.
-  # don't return a path that will disappear when the caller exits
+  # retain installed binaries for this session, without overwriting
+  # another install's build of the same version in shared storage
   for (pkg in names(all)) {
     info <- attr(all[[pkg]], "download", exact = TRUE)
     if (is.null(info))
       next
     attr(all[[pkg]], "download") <- NULL
     if (identical(all[[pkg]]$Path, info$destfile)) {
-      path <- catch(renv_retrieve_path_publish(info$destfile, info$target, "binary"))
-      all[[pkg]]$Path <- if (!inherits(path, "error")) path
+      path <- tempfile("renv-binary-", fileext = fileext(info$destfile))
+      all[[pkg]]$Path <- if (renv_file_rename(info$destfile, path)) path
     }
   }
 

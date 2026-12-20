@@ -708,6 +708,11 @@ renv_update_binaries_candidate <- function(record) {
 # what the version requires. empty when the repositories don't have it
 renv_update_binaries_entry <- function(record) {
 
+  # the inspected binary describes the build that will be installed.
+  # another repository's sources of that version can differ
+  if (!is.null(renv_graph_downloaded_binary(record)))
+    return(record)
+
   entry <- catch(
     renv_available_packages_entry(
       package = record$Package,
