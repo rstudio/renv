@@ -473,8 +473,7 @@ renv_graph_description_repository <- function(record, cache = FALSE) {
   repos <- renv_restore_strict_repository(record)
   prefer <- if (is.null(repos)) record[["Repository"]]
 
-  # keep R-Forge available for the package's dependencies, too, and
-  # for the checks and downloads that follow resolution
+  # a package's Remotes may also request R-Forge during resolution
   # https://github.com/rstudio/renv/issues/2769
   if (!is.null(prefer))
     renv_scope_rforge(record, scope = the$graph_scope %||% environment())
@@ -991,6 +990,7 @@ renv_graph_description_binary <- function(record) {
   # install may replace the shared file with another build of this version
   ext <- fileext(info$destfile)
   path <- renv_scope_tempfile("renv-binary-", fileext = ext, scope = scope)
+  info$target <- info$destfile
   info$destfile <- download(info$url, path, type = info$type, quiet = TRUE)
 
   # only reuse the download if the package and its version match the request
@@ -1000,6 +1000,12 @@ renv_graph_description_binary <- function(record) {
 
   desc
 
+}
+
+renv_graph_downloaded_binary <- function(desc) {
+  info <- attr(desc, "download", exact = TRUE)
+  if (!is.null(info) && file.exists(info$destfile))
+    info
 }
 
 renv_graph_description_archive_enrich <- function(record) {
@@ -2633,8 +2639,8 @@ renv_graph_install <- function(descriptions) {
     writef(header("Downloading packages"))
 
     # a binary read for its DESCRIPTION has already been downloaded
-    ready <- lapply(descriptions[remaining], attr, "download", exact = TRUE)
-    ready <- Filter(function(info) !is.null(info) && file.exists(info$destfile), ready)
+    ready <- lapply(descriptions[remaining], renv_graph_downloaded_binary)
+    ready <- Filter(Negate(is.null), ready)
     pending <- setdiff(remaining, names(ready))
     urlinfo <- renv_graph_urls(descriptions[pending])
 
@@ -3695,6 +3701,19 @@ renv_graph_install <- function(descriptions) {
 
   # report errors
   renv_graph_install_errors(errors$data(), failed$data(), descriptions, external)
+
+  # the inspected binary can be shared now that installation is complete.
+  # don't return a path that will disappear when the caller exits
+  for (pkg in names(all)) {
+    info <- attr(all[[pkg]], "download", exact = TRUE)
+    if (is.null(info))
+      next
+    attr(all[[pkg]], "download") <- NULL
+    if (identical(all[[pkg]]$Path, info$destfile)) {
+      path <- catch(renv_retrieve_path_publish(info$destfile, info$target, "binary"))
+      all[[pkg]]$Path <- if (!inherits(path, "error")) path
+    }
+  }
 
   invisible(all)
 

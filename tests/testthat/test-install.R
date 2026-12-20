@@ -2193,12 +2193,19 @@ test_that("install() installs a package that only P3M names a version of, with i
   local_mocked_bindings(
     renv_download_parallel_method = function() "sequential",
     download = function(url, ...) {
-      if (url == binary)
+      if (url == binary) {
         requests <<- requests + 1L
+        if (scenario == "failed" && requests == 1L)
+          stop("inspection download failed")
+      }
       fetch(url, ...)
     },
     renv_graph_install = function(descriptions) {
       info <- attr(descriptions$tamale, "download", exact = TRUE)
+      if (scenario == "failed") {
+        expect_null(info)
+        return(perform(descriptions))
+      }
       expect_true(file.exists(info$destfile))
       if (scenario == "replace") {
         shared <- renv_retrieve_path(descriptions$tamale, type = "binary")
@@ -2218,14 +2225,32 @@ test_that("install() installs a package that only P3M names a version of, with i
     remove(c("tamale", "bread"))
     renv_scope_envvars(RENV_PATHS_CACHE = renv_scope_tempfile("renv-cache-"))
     spec <- if (scenario == "normal") "CRAN::tamale" else "tamale@1.0.0"
-    install(spec)
+    installed <- install(spec)
     expect_equal(requests, if (scenario == "missing") 2L else 1L)
+    expect_true(file.exists(installed$tamale$Path))
+    expect_null(attr(installed$tamale, "download", exact = TRUE))
     expect_equal(renv_package_version("tamale"), "1.0.0")
     expect_equal(renv_package_version("bread"), "1.0.0")
     expect_equal(renv_description_read(package = "tamale")$RemoteReposName, "P3M")
     path <- renv_cache_find(list(Package = "tamale", Version = "1.0.0"))
     expect_true(renv_cache_package_validate(path))
   }
+
+  # when inspection fails but retrieval succeeds, the downloaded archive
+  # can be installed by path to have its dependencies read
+  scenario <- "failed"
+  requests <- 0L
+  remove(c("tamale", "bread"))
+  renv_scope_envvars(RENV_PATHS_CACHE = renv_scope_tempfile("renv-cache-"))
+  installed <- install("CRAN::tamale")
+  expect_equal(requests, 2L)
+  expect_equal(renv_package_version("tamale"), "1.0.0")
+  expect_false(renv_package_installed("bread"))
+
+  remove("tamale")
+  install(installed$tamale$Path)
+  expect_equal(renv_package_version("tamale"), "1.0.0")
+  expect_equal(renv_package_version("bread"), "1.0.0")
 
 })
 
@@ -2238,8 +2263,8 @@ test_that("install() resolves dependencies of a package from R-Forge", {
   # only R-Forge has pretzel and salt. the project repository has bread
   repos <- getOption("repos")
   renv_tests_scope_repos_custom(list(
-    "Package: pretzel\nVersion: 1.0.0\nImports: bread, salt",
-    "Package: salt\nVersion: 1.0.0"
+    "Package: pretzel\nVersion: 1.0.0\nImports: salt",
+    "Package: salt\nVersion: 1.0.0\nImports: bread"
   ))
   forge <- getOption("repos")[["CRAN"]]
   renv_scope_options(repos = repos)
@@ -2250,14 +2275,21 @@ test_that("install() resolves dependencies of a package from R-Forge", {
     query(type, repos, quiet)
   })
 
-  install("R-Forge::pretzel")
-  expect_equal(renv_package_version("pretzel"), "1.0.0")
-  expect_equal(renv_package_version("bread"), "1.0.0")
-  expect_equal(renv_package_version("salt"), "1.0.0")
-  expect_equal(renv_description_read(package = "pretzel")$RemoteRepos, forge)
-  path <- renv_cache_find(list(Package = "pretzel", Version = "1.0.0"))
-  expect_true(renv_cache_package_validate(path))
-  expect_identical(getOption("repos"), repos)
+  # asking for salt explicitly, before or after pretzel, must also
+  # resolve its dependency on bread
+  both <- c("salt@1.0.0", "R-Forge::pretzel")
+  for (spec in list("R-Forge::pretzel", both, rev(both))) {
+    renv_scope_envvars(RENV_PATHS_CACHE = renv_scope_tempfile("renv-cache-"))
+    install(spec)
+    expect_equal(renv_package_version("pretzel"), "1.0.0")
+    expect_equal(renv_package_version("bread"), "1.0.0")
+    expect_equal(renv_package_version("salt"), "1.0.0")
+    expect_equal(renv_description_read(package = "pretzel")$RemoteRepos, forge)
+    path <- renv_cache_find(list(Package = "pretzel", Version = "1.0.0"))
+    expect_true(renv_cache_package_validate(path))
+    expect_identical(getOption("repos"), repos)
+    remove(c("pretzel", "salt", "bread"))
+  }
 
 })
 

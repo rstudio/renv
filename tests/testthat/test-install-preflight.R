@@ -81,6 +81,15 @@ test_that("the resolver decides whether a binary will be used", {
   resolved <- list(pkgtype = "source")
   expect_equal(renv_install_preflight_binaries_type(bread), "compiled")
 
+  # a repository activated after resolution may now list only a source
+  # build, but installation will reuse a binary already read if it can
+  path <- renv_scope_tempfile()
+  file.create(path)
+  attr(bread, "download") <- list(pkgtype = "binary", destfile = path)
+  expect_equal(renv_install_preflight_binaries_type(bread), "none")
+  unlink(path)
+  expect_equal(renv_install_preflight_binaries_type(bread), "compiled")
+
   # a record the resolver can't place is retrieved sequentially; assume a build
   resolved <- NULL
   expect_equal(renv_install_preflight_binaries_type(bread), "compiled")

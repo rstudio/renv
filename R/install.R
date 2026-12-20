@@ -282,6 +282,12 @@ renv_install_packages <- function(packages,
     return(invisible(list()))
   }
 
+  # an earlier request may itself need a package only R-Forge has
+  # https://github.com/rstudio/renv/issues/2769
+  for (record in remotes[packages])
+    if (identical(record$Source, "Repository"))
+      renv_scope_rforge(record)
+
   # add bioconductor packages if necessary; scope bioconductor repos
   # so they're available for transitive dependency resolution in graph_init
   if (renv_bioconductor_enabled(project = project) && renv_bioconductor_required(remotes)) {
@@ -1127,6 +1133,11 @@ renv_install_preflight_binaries_type <- function(record, project = NULL) {
   # an already-built copy in the cache is reused as-is, unless the installer
   # is going to ignore it (cache disabled, or a rebuild was requested)
   if (!is.null(renv_graph_install_cache_find(record, project)))
+    return("none")
+
+  # resolution may already have downloaded a binary, before other
+  # repositories were added to the search
+  if (!is.null(renv_graph_downloaded_binary(record)))
     return("none")
 
   package <- record$Package
