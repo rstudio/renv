@@ -1003,12 +1003,6 @@ renv_graph_description_binary <- function(record) {
 
 }
 
-renv_graph_downloaded_binary <- function(desc) {
-  info <- attr(desc, "download", exact = TRUE)
-  if (!is.null(info) && file.exists(info$destfile))
-    info
-}
-
 renv_graph_description_archive_enrich <- function(record) {
 
   # archive indexes only name package versions; read the package DESCRIPTION
@@ -2003,7 +1997,7 @@ renv_graph_url_repository <- function(desc) {
 
   # preflight and update.filter must see the same build as installation,
   # even if another repository was activated after we read the binary
-  info <- renv_graph_downloaded_binary(desc)
+  info <- attr(desc, "download", exact = TRUE)
   if (!is.null(info))
     return(info)
 
@@ -2646,14 +2640,23 @@ renv_graph_install <- function(descriptions) {
     writef(header("Downloading packages"))
 
     # a binary read for its DESCRIPTION has already been downloaded.
-    # if it disappeared, fetch the same build from its original URL
+    # if it disappeared, retry only its original URL. report failures
+    # alongside other download errors so unrelated installs can proceed
+    downloaderrors <- list()
     ready <- lapply(descriptions[remaining], attr, "download", exact = TRUE)
     ready <- Filter(Negate(is.null), ready)
-    for (info in ready)
-      if (!file.exists(info$destfile))
-        download(info$url, info$destfile, type = info$type, quiet = TRUE)
-
     pending <- setdiff(remaining, names(ready))
+    for (pkg in names(ready)) {
+      info <- ready[[pkg]]
+      if (file.exists(info$destfile))
+        next
+      path <- catch(download(info$url, info$destfile, type = info$type, quiet = TRUE))
+      if (inherits(path, "error")) {
+        downloaderrors[[pkg]] <- conditionMessage(path)
+        ready[[pkg]] <- NULL
+      }
+    }
+
     urlinfo <- renv_graph_urls(descriptions[pending])
 
     downloadable <- Filter(Negate(is.null), urlinfo)
@@ -2778,7 +2781,6 @@ renv_graph_install <- function(descriptions) {
     # sequential fallback for unsupported sources or failed parallel downloads;
     # remember why each retrieval failed, so the reason can be reported
     # https://github.com/rstudio/renv/issues/2340
-    downloaderrors <- list()
     for (pkg in fallbacks) {
 
       # sequential retrieval publishes the archive itself

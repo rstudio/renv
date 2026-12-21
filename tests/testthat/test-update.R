@@ -961,6 +961,8 @@ test_that("update.filter checks the binary already read during resolution", {
   check <- function() renv_update_binaries_check(desc, NULL, list(), list(always = type))
   expect_error(check(), "update.filter", fixed = TRUE)
   unlink(path)
+  expect_error(check(), "update.filter", fixed = TRUE)
+  attr(desc, "download") <- NULL
   expect_identical(check()$Version, "2.0.0")
 
 })

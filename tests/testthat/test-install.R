@@ -2199,12 +2199,14 @@ test_that("install() installs a package that only P3M names a version of, with i
         requests <<- requests + 1L
         if (scenario == "failed" && requests == 1L)
           stop("inspection download failed")
+        if (scenario == "unavailable" && requests == 2L)
+          stop("recovery download failed")
       }
       fetch(url, ...)
     },
     renv_graph_install = function(descriptions) {
       info <- attr(descriptions$tamale, "download", exact = TRUE)
-      if (scenario == "failed") {
+      if (scenario == "failed" || identical(descriptions$tamale$Version, "9.9.9")) {
         expect_null(info)
         return(perform(descriptions))
       }
@@ -2213,7 +2215,7 @@ test_that("install() installs a package that only P3M names a version of, with i
         shared <<- renv_retrieve_path(descriptions$tamale, type = "binary")
         ensure_parent_directory(shared)
         writeLines("another build", shared)
-      } else if (scenario == "missing") {
+      } else if (scenario %in% c("missing", "unavailable")) {
         unlink(info$destfile)
       }
       if (scenario %in% c("cached", "missing")) {
@@ -2258,6 +2260,18 @@ test_that("install() installs a package that only P3M names a version of, with i
       expect_identical(renv_description_read(path)$NeedsCompilation, "yes")
   }
 
+  # restore should keep the binary inspected while retrying a failed package
+  scenario <- "retry"
+  requests <- 0L
+  remove(c("tamale", "bread"))
+  renv_scope_envvars(RENV_PATHS_CACHE = renv_scope_tempfile("renv-cache-"))
+  snapshot()
+  record("tamale@9.9.9", enrich = FALSE)
+  restore(retry = TRUE)
+  expect_equal(requests, 1L)
+  expect_equal(renv_package_version("tamale"), "1.0.0")
+  expect_equal(renv_package_version("bread"), "1.0.0")
+
   # when inspection fails but retrieval succeeds, the downloaded archive
   # can be installed by path to have its dependencies read
   scenario <- "failed"
@@ -2290,6 +2304,19 @@ test_that("install() installs a package that only P3M names a version of, with i
   expect_equal(renv_package_version("tamale"), "1.0.0")
   expect_equal(renv_package_version("bread"), "1.0.0")
   expect_false(renv_package_installed("dill"))
+
+  # failure to recover a missing binary shouldn't stop unrelated installs
+  scenario <- "unavailable"
+  requests <- 0L
+  remove(c("tamale", "bread"))
+  renv_scope_envvars(RENV_PATHS_CACHE = renv_scope_tempfile("renv-cache-"))
+  expect_error(
+    install(c("tamale@1.0.0", "dill"), transactional = FALSE),
+    "package installation failed.*recovery download failed"
+  )
+  expect_equal(requests, 2L)
+  expect_false(renv_package_installed("tamale"))
+  expect_equal(renv_package_version("dill"), "1.0.0")
 
 })
 

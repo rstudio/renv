@@ -710,7 +710,7 @@ renv_update_binaries_entry <- function(record) {
 
   # the inspected binary describes the build that will be installed.
   # another repository's sources of that version can differ
-  if (!is.null(renv_graph_downloaded_binary(record)))
+  if (!is.null(attr(record, "download", exact = TRUE)))
     return(record)
 
   entry <- catch(
