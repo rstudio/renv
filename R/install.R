@@ -18,6 +18,21 @@ the$install_step_width <- 40L
 #'
 #' See `vignette("package-install")` for more details.
 #'
+#' # Missing dependencies
+#'
+#' If renv can't determine a binary package's dependencies while planning
+#' an installation, it may install the binary without the packages it needs.
+#' To have renv read the dependencies from the archive, download it and
+#' pass its path to `install()`.
+#'
+#' For R-Forge, include the repository in `repos` so renv can find the
+#' package while resolving dependencies.
+#'
+#' ```
+#' repos <- c(getOption("repos"), "R-Forge" = "https://R-Forge.R-project.org")
+#' renv::install("R-Forge::mypkg", repos = repos)
+#' ```
+#'
 #' # `Remotes`
 #'
 #' `install()` (called without arguments) will respect the `Remotes` field

@@ -458,7 +458,9 @@
 * Fixed an issue where `renv::install("<package>")` failed with the error
   `zero-length 'path' argument` on macOS and Windows for a package that no
   repository lists but that Posit Package Manager has a binary of. That
-  package is now installed, with the packages it depends on. (#2758, #2769)
+  package is now installed with its dependencies when renv can determine
+  them. This also works when naming a configured repository, as in
+  `renv::install("CRAN::<package>")`. (#2758, #2769)
 
 * Fixed an issue where `renv::restore(strict = TRUE)` built an older version
   of a package from the recorded repository's archive when that repository

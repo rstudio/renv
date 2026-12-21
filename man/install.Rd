@@ -120,6 +120,20 @@ installing the latest versions available from CRAN.
 
 See \code{vignette("package-install")} for more details.
 }
+\section{Missing dependencies}{
+If renv can't determine a binary package's dependencies while planning
+an installation, it may install the binary without the packages it needs.
+To have renv read the dependencies from the archive, download it and
+pass its path to \code{install()}.
+
+For R-Forge, include the repository in \code{repos} so renv can find the
+package while resolving dependencies.
+
+\if{html}{\out{<div class="sourceCode">}}\preformatted{repos <- c(getOption("repos"), "R-Forge" = "https://R-Forge.R-project.org")
+renv::install("R-Forge::mypkg", repos = repos)
+}\if{html}{\out{</div>}}
+}
+
 \section{\code{Remotes}}{
 \code{install()} (called without arguments) will respect the \code{Remotes} field
 of the \code{DESCRIPTION} file (if present). This allows you to specify places

@@ -2121,7 +2121,7 @@ test_that("install() installs a package that only P3M names a version of, with i
   skip_on_cran()
   skip_if(identical(.Platform$pkgType, "source"))
 
-  renv_tests_scope()
+  renv_tests_scope(isolated = TRUE)
   init(bare = TRUE)
 
   # no repository lists tamale. P3M has a binary of tamale 1.0.0, which
@@ -2175,13 +2175,16 @@ test_that("install() installs a package that only P3M names a version of, with i
 
   renv_scope_options(pkgType = "both", renv.config.ppm.enabled = TRUE)
 
-  # a request that names a repository isn't described from P3M. it has no
-  # version to plan a download of, and is left to sequential retrieval,
-  # which doesn't install bread with it
+  # there's no download to plan until the version is known (#2758)
+  expect_null(renv_graph_url_repository(renv_remotes_resolve("CRAN::tamale")))
+
+  # naming a configured repository still lets P3M supply the version
   install("CRAN::tamale")
   expect_equal(renv_package_version("tamale"), "1.0.0")
-  expect_false(renv_package_installed("bread"))
+  expect_equal(renv_package_version("bread"), "1.0.0")
 
+  remove(c("tamale", "bread"))
+  renv_scope_envvars(RENV_PATHS_CACHE = renv_scope_tempfile("renv-cache-"))
   install("tamale")
   expect_equal(renv_package_version("tamale"), "1.0.0")
   expect_equal(renv_package_version("bread"), "1.0.0")
