@@ -204,6 +204,17 @@ directory is used instead.</p></dd>
     <p>A named list of package records which were installed by renv.</p>
     </div>
     <div class="section level2">
+    <h2 id="missing-dependencies">Missing dependencies<a class="anchor" aria-label="anchor" href="#missing-dependencies"></a></h2>
+    <p>If renv can't determine a binary package's dependencies while planning
+an installation, it may install the binary without the packages it needs.
+To have renv read the dependencies from the archive, download it and
+pass its path to <code>install()</code>.</p>
+<p>For R-Forge, include the repository in <code>repos</code> so renv can find the
+package while resolving dependencies.</p>
+<p></p><div class="sourceCode"><pre><code><span id="cb1-1"><a href="#cb1-1" tabindex="-1"></a>repos <span class="ot">&lt;-</span> <span class="fu">c</span>(<span class="fu">getOption</span>(<span class="st">"repos"</span>), <span class="st">"R-Forge"</span> <span class="ot">=</span> <span class="st">"https://R-Forge.R-project.org"</span>)</span>
+<span id="cb1-2"><a href="#cb1-2" tabindex="-1"></a>renv<span class="sc">::</span><span class="fu">install</span>(<span class="st">"R-Forge::mypkg"</span>, <span class="at">repos =</span> repos)</span></code></pre><p></p></div>
+    </div>
+    <div class="section level2">
     <h2 id="remotes"><code>Remotes</code><a class="anchor" aria-label="anchor" href="#remotes"></a></h2>
     <p><code>install()</code> (called without arguments) will respect the <code>Remotes</code> field
 of the <code>DESCRIPTION</code> file (if present). This allows you to specify places
