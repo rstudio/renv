@@ -89,11 +89,19 @@ renv_graph_init <- function(remotes,
     queue <- c(queue, as.list(deps))
   }
 
+  resolved <- as.list(envir)
+  roots <- names(resolved)
+
+  # a later root's Remotes may have replaced an earlier root. drop the
+  # old build's dependencies from the queue, preserving resolution order
+  if (length(sources) && any(roots %in% names(sources))) {
+    direct <- lapply(resolved, renv_graph_deps, fields, excluded)
+    queue <- as.list(intersect(unlist(queue), unlist(direct)))
+  }
+
   # if any resolved description indicates Bioconductor is needed (via Source
   # or Bioconductor provenance), activate Bioconductor repos for the rest of
   # resolution -- unless Bioconductor is disabled for this project
-  resolved <- as.list(envir)
-  roots <- names(resolved)
   bioc <- renv_bioconductor_enabled(project = bioproject) && any(map_lgl(resolved, function(desc) {
     source <- renv_record_source(desc, normalize = TRUE)
     identical(source, "bioconductor") || renv_description_bioconductor(desc)
@@ -980,8 +988,10 @@ renv_graph_description_binary <- function(record) {
   if (is.null(scope))
     return(NULL)
 
+  # upgrades selected from the P3M database carry its name even when
+  # P3M isn't a configured repository
   named <- record[["Repository"]]
-  if (!is.null(named) && !named %in% names(getOption("repos")))
+  if (!is.null(named) && !named %in% c("P3M", names(getOption("repos"))))
     return(NULL)
 
   info <- renv_graph_url_repository(record)
@@ -2894,16 +2904,26 @@ renv_graph_install <- function(descriptions) {
   writef(header("Installing packages"))
   timer$tick()
 
+  # Loading a retained or cached package still needs its runtime imports.
+  # Headers are only needed when the package itself is being built.
+  retained <- packages[map_lgl(descriptions, function(desc) {
+    isTRUE(attr(desc, "installed", exact = TRUE))
+  })]
+  external <- descriptions[union(names(cachehits), retained)]
+  for (pkg in names(external))
+    external[[pkg]]$LinkingTo <- NULL
+
   # block dependents before linking from the cache or dropping failed
   # downloads from the install graph
   # https://github.com/rstudio/renv/issues/2682
   if (!failed$empty()) {
     pending <- c(remaining, names(cachehits))
-    graph <- renv_graph_adjacency(descriptions[pending])
+    graph <- renv_graph_adjacency(descriptions[pending], external = external[retained])
     waiting <- setdiff(pending, failed$data())
     blocked <- renv_graph_blocked(graph$revadj, failed$data(), waiting)
     for (pkg in blocked) failed$push(pkg)
     cachehits[blocked] <- NULL
+    external[blocked] <- NULL
   }
 
   # install packages from the cache
@@ -3022,13 +3042,6 @@ renv_graph_install <- function(descriptions) {
       failed$push(pkg)
     }
   }
-
-  # Loading a retained or cached package still needs its runtime imports.
-  # Headers are only needed when the package itself is being built.
-  retained <- map_lgl(descriptions, function(desc) isTRUE(attr(desc, "installed", exact = TRUE)))
-  external <- descriptions[union(names(cachehits), packages[retained])]
-  for (pkg in names(external))
-    external[[pkg]]$LinkingTo <- NULL
 
   if (getRversion() >= "4.0") {
 
