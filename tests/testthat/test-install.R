@@ -2366,7 +2366,8 @@ test_that("install() resolves dependencies of a package from R-Forge", {
   check(both)
   check(rev(both))
 
-  # a request by name must see the same newest version in either order
+  # a request by name must see the same newest version in either order.
+  # a cached package of the same version can also have different imports
   local({
     renv_tests_scope_repos_custom(list(
       "Package: salt\nVersion: 0.5.0\nImports: dill",
@@ -2379,6 +2380,14 @@ test_that("install() resolves dependencies of a package from R-Forge", {
       check(spec)
       expect_false(renv_package_installed("dill"))
     }
+
+    install("pretzel")
+    remove(c("pretzel", "dill"))
+    install("R-Forge::pretzel")
+    expect_equal(renv_description_read(package = "pretzel")$Imports, "salt")
+    expect_true(renv_package_installed("bread"))
+    expect_false(renv_package_installed("dill"))
+    remove(c("pretzel", "salt", "bread"))
   })
 
   # a different version in the project repository can supply provisional

@@ -3801,10 +3801,19 @@ renv_graph_install_cache_find <- function(record, project) {
     return(NULL)
 
   path <- renv_cache_find(record)
-  if (renv_cache_package_validate(path))
-    return(path)
+  if (!renv_cache_package_validate(path))
+    return(NULL)
 
-  NULL
+  # CRAN and R-Forge can have builds of one version with different
+  # dependencies. the cached build must agree with the selected one
+  origin <- attr(record, "provenance", exact = TRUE)
+  if (!is.null(origin) && "R-Forge" %in% names(getOption("repos"))) {
+    compatible <- catch(renv_graph_dependencies_equal(record, renv_description_read(path)))
+    if (!isTRUE(compatible))
+      return(NULL)
+  }
+
+  path
 
 }
 
