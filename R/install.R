@@ -320,15 +320,6 @@ renv_install_packages <- function(packages,
     recursive = FALSE
   )
 
-  # an earlier request may itself need a package only R-Forge has.
-  # include requests from the project, leaving unselected remotes lazy
-  # https://github.com/rstudio/renv/issues/2769
-  for (package in intersect(packages, names(records))) {
-    record <- records[[package]] <- resolve(records[[package]])
-    if (identical(record$Source, "Repository"))
-      renv_scope_rforge(record)
-  }
-
   # build the dependency graph, including transitive dependencies
   descriptions <- renv_graph_init(
     packages,

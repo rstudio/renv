@@ -50,6 +50,18 @@ renv_graph_init <- function(remotes,
         records[[name]] <- projrecords[[name]]
   }
 
+  # any root may need a package only R-Forge has. look at the selected
+  # remotes before traversing them, leaving ordinary project records lazy:
+  # resolving those here would pin the version inferred from the library
+  # https://github.com/rstudio/renv/issues/2769
+  for (name in intersect(names(records), remotes)) {
+    record <- records[[name]]
+    if (is.function(record) && name %in% pinned)
+      record <- records[[name]] <- record()
+    if (is.list(record) && identical(record$Source, "Repository"))
+      renv_scope_rforge(record, scope = scope)
+  }
+
   # a dependency's Remotes shouldn't replace a pinned package, nor one with
   # an exact version requirement in the project
   fixed <- union(pinned, exact)

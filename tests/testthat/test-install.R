@@ -1310,6 +1310,13 @@ test_that("install() keeps the installed version of a package the project depend
   install()
   expect_equal(renv_package_version("bread"), "0.1.0")
 
+  # the inferred version isn't a pin. an explicit request still is
+  writeLines(c("Package: myproject", "Imports: bread (>= 1.0.0)"), "DESCRIPTION")
+  install("bread@0.1.0")
+  expect_equal(renv_package_version("bread"), "0.1.0")
+  install()
+  expect_equal(renv_package_version("bread"), "1.0.0")
+
 })
 
 test_that("the remotes field in a package's DESCRIPTION is honoured", {
@@ -2300,7 +2307,10 @@ test_that("install() resolves dependencies of a package from R-Forge", {
 
   # install() also takes requests from the project's DESCRIPTION
   imports <- c("salt (== 1.0.0)", "pretzel")
-  for (deps in list(imports, rev(imports))) {
+  for (deps in list(imports, rev(imports), imports[1L])) {
+    # a root can also be discovered in R code, outside the DESCRIPTION
+    if (!"pretzel" %in% deps)
+      writeLines("library(pretzel)", "requests.R")
     writeLines(c(
       "Package: breakfast",
       "Version: 1.0.0",
