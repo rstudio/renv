@@ -315,23 +315,6 @@ renv_scope_git_auth <- function(scope = parent.frame()) {
 
 }
 
-renv_scope_rforge <- function(record, scope = parent.frame()) {
-
-  repository <- record[["Repository"]] %||% ""
-  if (!tolower(repository) %in% c("rforge", "r-forge"))
-    return()
-
-  repos <- getOption("repos")
-  if (!"R-Forge" %in% names(repos)) {
-    repos[["R-Forge"]] <- "https://R-Forge.R-project.org"
-    renv_scope_options(repos = repos, scope = scope)
-    return(TRUE)
-  }
-
-  FALSE
-
-}
-
 renv_scope_bioconductor <- function(project = NULL,
                                     version = NULL,
                                     scope = parent.frame())

@@ -20,6 +20,20 @@ the$install_step_width <- 40L
 #'
 #' # Missing dependencies
 #'
+#' If R-Forge isn't in `getOption("repos")`, a request such as
+#' `install("R-Forge::mypkg")` can find the package only after renv has
+#' finished resolving dependencies. To include R-Forge during resolution,
+#' supply it in `repos` for the call.
+#'
+#' ```
+#' repos <- c(getOption("repos"), "R-Forge" = "https://R-Forge.R-project.org")
+#' renv::install("R-Forge::mypkg", repos = repos)
+#' ```
+#'
+#' If repositories provide different builds under the same package name
+#' and version, a cached build can have different dependencies. To install
+#' a specific source archive, pass its path to `install()` with `rebuild = TRUE`.
+#'
 #' If no repository lists the requested version of a package and renv
 #' can't read its `DESCRIPTION` while planning the installation, a later
 #' download may still succeed. The binary may then install without the

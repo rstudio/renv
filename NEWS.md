@@ -460,11 +460,7 @@
   repository lists but that Posit Package Manager has a binary of. That
   package is now installed with its dependencies, even when renv has to
   read them from the binary itself. This also works when the request names
-  a repository that doesn't have the package. (#2758, #2769)
-
-* `renv::install("R-Forge::<package>")` now looks in R-Forge when resolving
-  dependencies. Previously, renv could find the package only at download
-  time and try to install it without its dependencies. (#2769)
+  a configured repository that doesn't have the package. (#2758, #2769)
 
 * Fixed an issue where `renv::restore(strict = TRUE)` built an older version
   of a package from the recorded repository's archive when that repository

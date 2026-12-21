@@ -13,42 +13,7 @@ renv_graph_init <- function(remotes,
   # repositories and may pin packages to a binary PPM URL even when the user
   # requested type = "source" (#2303)
   renv_graph_scope_setup(scope = scope)
-  resolution <- env(scope = scope, downloads = new.env(parent = emptyenv()))
-  renv_scope_binding(the, "graph_resolution", resolution)
-
-  # a selected remote may bring R-Forge into use after other packages
-  # were described. resolve once more with it available from the start,
-  # discarding earlier version choices and their Remotes together
-  # https://github.com/rstudio/renv/issues/2769
-  repos <- getOption("repos")
-  resolve <- function() {
-    renv_graph_init_impl(
-      remotes,
-      records,
-      project,
-      excluded,
-      reuse,
-      biocmanager,
-      scope
-    )
-  }
-
-  withRestarts(resolve(), renv_graph_rforge = function() {
-    repos[["R-Forge"]] <- getOption("repos")[["R-Forge"]]
-    renv_scope_options(repos = repos, scope = scope)
-    resolve()
-  })
-
-}
-
-renv_graph_init_impl <- function(remotes,
-                                 records,
-                                 project,
-                                 excluded,
-                                 reuse,
-                                 biocmanager,
-                                 scope)
-{
+  renv_scope_binding(the, "graph_scope", scope)
 
   # create an environment to track resolved descriptions (avoids cycles/dupes)
   project <- project %||% renv_project_resolve()
@@ -270,13 +235,6 @@ renv_graph_init_impl <- function(remotes,
     if (length(upgraded) == count)
       break
 
-  }
-
-  # warn only about fallback descriptions still in use after retries
-  for (desc in descriptions) {
-    message <- attr(desc, "resolution_warning", exact = TRUE)
-    if (!is.null(message))
-      warning(message, call. = FALSE)
   }
 
   # warn about any remaining unsatisfied version requirements
@@ -515,17 +473,6 @@ renv_graph_description_repository <- function(record, cache = FALSE) {
   repos <- renv_restore_strict_repository(record)
   prefer <- if (is.null(repos)) record[["Repository"]]
 
-  # a package's Remotes may also request R-Forge during resolution
-  # https://github.com/rstudio/renv/issues/2769
-  if (!is.null(prefer)) {
-    scope <- the$graph_resolution$scope %||% environment()
-    if (isTRUE(renv_scope_rforge(record, scope))) {
-      restart <- findRestart("renv_graph_rforge")
-      if (!is.null(restart))
-        invokeRestart(restart)
-    }
-  }
-
   # a repository may list a package only as a binary. when binaries may be
   # installed, look for one before asking the cellar. the repository named in
   # the request is looked in for each type before another repository is used
@@ -580,12 +527,15 @@ renv_graph_description_repository <- function(record, cache = FALSE) {
   # without a version, look for packages of the type the download lookup
   # looks for (renv_graph_url_repository()), so that P3M is asked here too.
   # otherwise a package that only P3M has is downloaded without having been
-  # described, and installed without its dependencies
+  # described, and installed without its dependencies. leave a repository
+  # not in 'repos' to retrieval, which can add R-Forge before looking
   # https://github.com/rstudio/renv/issues/2769
+  named <- record[["Repository"]]
+  sessiontype <- is.null(version) && (is.null(named) || named %in% names(getOption("repos")))
   latest <- catch(
     renv_available_packages_latest(
       package = package,
-      type    = if (is.null(version)) the$install_pkg_type else type,
+      type    = if (sessiontype) the$install_pkg_type else type,
       repos   = repos,
       crandb  = is.null(repos),
       p3m     = is.null(repos)
@@ -863,12 +813,8 @@ renv_graph_description_repository_version <- function(record,
 
     if (!inherits(full, "error")) {
       fmt <- "could not resolve dependencies for %s %s; using dependencies from the latest version (%s) instead"
+      warningf(fmt, package, version, full$Version)
       desc <- as.list(full)
-      message <- sprintf(fmt, package, version, full$Version)
-      if (is.null(the$graph_resolution))
-        warning(message, call. = FALSE)
-      else
-        attr(desc, "resolution_warning") <- message
       desc$Version <- version
 
       # 'File' names the archive of the latest version, not the requested one
@@ -1030,24 +976,23 @@ renv_graph_description_cellar <- function(record) {
 
 renv_graph_description_binary <- function(record) {
 
-  resolution <- the$graph_resolution
-  if (is.null(resolution))
+  scope <- the$graph_scope
+  if (is.null(scope))
+    return(NULL)
+
+  named <- record[["Repository"]]
+  if (!is.null(named) && !named %in% names(getOption("repos")))
     return(NULL)
 
   info <- renv_graph_url_repository(record)
-  if (!identical(info$pkgtype, "binary"))
+  if (!identical(info$pkgtype, "binary") || !identical(info$reponame, "P3M"))
     return(NULL)
 
   # keep the build we describe until installation finishes. a concurrent
   # install may replace the shared file with another build of this version
-  path <- resolution$downloads[[info$url]]
-  if (is.null(path) || !file.exists(path)) {
-    ext <- fileext(info$destfile)
-    path <- renv_scope_tempfile("renv-binary-", fileext = ext, scope = resolution$scope)
-    path <- download(info$url, path, type = info$type, quiet = TRUE)
-    resolution$downloads[[info$url]] <- path
-  }
-  info$destfile <- path
+  ext <- fileext(info$destfile)
+  path <- renv_scope_tempfile("renv-binary-", fileext = ext, scope = scope)
+  info$destfile <- download(info$url, path, type = info$type, quiet = TRUE)
 
   # only reuse the download if the package and its version match the request
   desc <- renv_graph_description_url_archive(record, info$destfile)
@@ -3801,19 +3746,10 @@ renv_graph_install_cache_find <- function(record, project) {
     return(NULL)
 
   path <- renv_cache_find(record)
-  if (!renv_cache_package_validate(path))
-    return(NULL)
+  if (renv_cache_package_validate(path))
+    return(path)
 
-  # CRAN and R-Forge can have builds of one version with different
-  # dependencies. the cached build must agree with the selected one
-  origin <- attr(record, "provenance", exact = TRUE)
-  if (!is.null(origin) && "R-Forge" %in% names(getOption("repos"))) {
-    compatible <- catch(renv_graph_dependencies_equal(record, renv_description_read(path)))
-    if (!isTRUE(compatible))
-      return(NULL)
-  }
-
-  path
+  NULL
 
 }
 

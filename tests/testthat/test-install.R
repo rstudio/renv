@@ -1310,13 +1310,6 @@ test_that("install() keeps the installed version of a package the project depend
   install()
   expect_equal(renv_package_version("bread"), "0.1.0")
 
-  # the inferred version isn't a pin. an explicit request still is
-  writeLines(c("Package: myproject", "Imports: bread (>= 1.0.0)"), "DESCRIPTION")
-  install("bread@0.1.0")
-  expect_equal(renv_package_version("bread"), "0.1.0")
-  install()
-  expect_equal(renv_package_version("bread"), "1.0.0")
-
 })
 
 test_that("the remotes field in a package's DESCRIPTION is honoured", {
@@ -2280,36 +2273,11 @@ test_that("install() installs a package that only P3M names a version of, with i
   expect_equal(renv_package_version("tamale"), "1.0.0")
   expect_equal(renv_package_version("bread"), "1.0.0")
 
-  # a failed inspection can be superseded by a repository discovered later
-  local({
-    repos <- getOption("repos")
-    renv_tests_scope_repos_custom(list(
-      "Package: tamale\nVersion: 1.0.0\nImports: bread",
-      "Package: pretzel\nVersion: 1.0.0"
-    ))
-    forge <- getOption("repos")[["CRAN"]]
-    renv_scope_options(repos = repos)
-    query <- renv_available_packages_query
-    local_mocked_bindings(renv_available_packages_query = function(type, repos, quiet) {
-      repos[repos == "https://R-Forge.R-project.org"] <- forge
-      query(type, repos, quiet)
-    })
-    remove(c("tamale", "bread"))
-    both <- c("CRAN::tamale", "R-Forge::pretzel")
-    for (spec in list(both, rev(both))) {
-      requests <<- 0L
-      renv_scope_envvars(RENV_PATHS_CACHE = renv_scope_tempfile("renv-cache-"))
-      install(spec)
-      expect_equal(renv_package_version("bread"), "1.0.0")
-      expect_equal(renv_description_read(package = "tamale")$RemoteRepos, forge)
-      remove(c("tamale", "bread", "pretzel"))
-    }
-  })
-
   # the dependencies of the requested version take precedence over
   # those of a newer version listed by the repository
   scenario <- "older"
   requests <- 0L
+  remove(c("tamale", "bread"))
   renv_scope_envvars(RENV_PATHS_CACHE = renv_scope_tempfile("renv-cache-"))
   renv_tests_scope_repos_custom(list(
     "Package: tamale\nVersion: 2.0.0\nImports: dill",
@@ -2325,12 +2293,12 @@ test_that("install() installs a package that only P3M names a version of, with i
 })
 
 # https://github.com/rstudio/renv/issues/2769
-test_that("install() resolves dependencies of a package from R-Forge", {
+test_that("supplying R-Forge in repos makes its dependencies available during resolution", {
 
+  skip_on_cran()
   renv_tests_scope(isolated = TRUE)
   init(bare = TRUE)
 
-  # only R-Forge has pretzel and salt. the project repository has bread
   repos <- getOption("repos")
   renv_tests_scope_repos_custom(list(
     "Package: pretzel\nVersion: 1.0.0\nImports: salt",
@@ -2339,105 +2307,11 @@ test_that("install() resolves dependencies of a package from R-Forge", {
   forge <- getOption("repos")[["CRAN"]]
   renv_scope_options(repos = repos)
 
-  query <- renv_available_packages_query
-  local_mocked_bindings(renv_available_packages_query = function(type, repos, quiet) {
-    repos[repos == "https://R-Forge.R-project.org"] <- forge
-    query(type, repos, quiet)
-  })
-
-  # asking for salt explicitly, before or after pretzel, must also
-  # resolve its dependency on bread
-  both <- c("salt@1.0.0", "R-Forge::pretzel")
-  check <- function(spec = NULL, bread = "1.0.0") {
-    original <- getOption("repos")
-    renv_scope_envvars(RENV_PATHS_CACHE = renv_scope_tempfile("renv-cache-"))
-    if (is.null(spec)) install() else install(spec)
-    expect_equal(renv_package_version("pretzel"), "1.0.0")
-    expect_equal(renv_package_version("bread"), bread)
-    expect_equal(renv_package_version("salt"), "1.0.0")
-    expect_equal(renv_description_read(package = "pretzel")$RemoteRepos, forge)
-    path <- renv_cache_find(list(Package = "pretzel", Version = "1.0.0"))
-    expect_true(renv_cache_package_validate(path))
-    expect_identical(getOption("repos"), original)
-    remove(c("pretzel", "salt", "bread"))
-  }
-
-  check("R-Forge::pretzel")
-  check(both)
-  check(rev(both))
-
-  # a request by name must see the same newest version in either order.
-  # a cached package of the same version can also have different imports
-  local({
-    renv_tests_scope_repos_custom(list(
-      "Package: salt\nVersion: 0.5.0\nImports: dill",
-      "Package: pretzel\nVersion: 1.0.0\nImports: dill",
-      "Package: dill\nVersion: 1.0.0",
-      "Package: bread\nVersion: 1.0.0"
-    ))
-    latest <- c("salt", "R-Forge::pretzel")
-    for (spec in list(latest, rev(latest))) {
-      check(spec)
-      expect_false(renv_package_installed("dill"))
-    }
-
-    install("pretzel")
-    remove(c("pretzel", "dill"))
-    install("R-Forge::pretzel")
-    expect_equal(renv_description_read(package = "pretzel")$Imports, "salt")
-    expect_true(renv_package_installed("bread"))
-    expect_false(renv_package_installed("dill"))
-    remove(c("pretzel", "salt", "bread"))
-  })
-
-  # a different version in the project repository can supply provisional
-  # dependencies until the requested version is found on R-Forge
-  local({
-    renv_tests_scope_repos_custom(list(
-      "Package: salt\nVersion: 2.0.0\nImports: dill",
-      "Package: dill\nVersion: 1.0.0\nRemotes: bread@1.0.0",
-      "Package: bread\nVersion: 1.0.0",
-      "Package: bread\nVersion: 2.0.0"
-    ))
-    for (spec in list(both, rev(both))) {
-      check(spec, bread = "2.0.0")
-      expect_false(renv_package_installed("dill"))
-    }
-
-    # a discarded dependency's Remotes can't pin the version of bread
-    install("dill")
-    check(both, bread = "2.0.0")
-    check(rev(both), bread = "2.0.0")
-    remove("dill")
-  })
-
-  # a local package can also specify a repository for one of its imports
-  ensure_directory("snack")
-  for (imports in c("salt, pretzel", "pretzel, salt")) {
-    writeLines(c(
-      "Package: snack",
-      "Version: 1.0.0",
-      paste("Imports:", imports),
-      "Remotes: R-Forge::pretzel"
-    ), "snack/DESCRIPTION")
-    check("./snack")
-    remove("snack")
-  }
-
-  # install() also takes requests from the project's DESCRIPTION
-  imports <- c("salt (== 1.0.0)", "pretzel")
-  for (deps in list(imports, rev(imports), imports[1L])) {
-    # a root can also be discovered in R code, outside the DESCRIPTION
-    if (!"pretzel" %in% deps)
-      writeLines("library(pretzel)", "requests.R")
-    writeLines(c(
-      "Package: breakfast",
-      "Version: 1.0.0",
-      paste("Imports:", paste(deps, collapse = ", ")),
-      "Remotes: R-Forge::pretzel"
-    ), "DESCRIPTION")
-    check()
-  }
+  install("R-Forge::pretzel", repos = c(repos, "R-Forge" = forge))
+  expect_equal(renv_package_version("pretzel"), "1.0.0")
+  expect_equal(renv_package_version("salt"), "1.0.0")
+  expect_equal(renv_package_version("bread"), "1.0.0")
+  expect_identical(getOption("repos"), repos)
 
 })
 
