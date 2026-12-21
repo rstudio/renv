@@ -88,6 +88,7 @@ renv_graph_init <- function(remotes,
   # phase 1: resolve top-level remotes with extended dependency fields;
   # BFS ensures explicit user requests take priority over implicit lookups
   rforge <- "R-Forge" %in% names(getOption("repos"))
+  replaced <- FALSE
   queue <- list()
   for (remote in remotes) {
     installed <- reuse && !is.null(state) && !remote %in% state$packages
@@ -127,21 +128,23 @@ renv_graph_init <- function(remotes,
     }
 
     # a selected remote can activate R-Forge after a sibling failed to
-    # resolve. retry those lookups once, with their original requests and
-    # dependency fields, before checking version requirements
+    # resolve or borrowed another version's dependencies. retry those
+    # lookups once with their original requests and dependency fields
     # https://github.com/rstudio/renv/issues/2769
     if (!rforge && "R-Forge" %in% names(getOption("repos"))) {
       rforge <- TRUE
       queue <- list()
       for (name in ls(envir, all.names = TRUE)) {
         desc <- envir[[name]]
-        if (!isTRUE(attr(desc, "resolution_failed", exact = TRUE)))
+        failed <- isTRUE(attr(desc, "resolution_failed", exact = TRUE))
+        if (!failed && is.null(attr(desc, "resolution_warning", exact = TRUE)))
           next
         record <- attr(desc, "record", exact = TRUE)
         if (!identical(renv_record_source(record, normalize = TRUE), "repository"))
           next
         rm(list = name, envir = envir)
         deps <- resolve(record, attr(desc, "dependency_fields", exact = TRUE))
+        replaced <- TRUE
         queue <- c(queue, as.list(deps))
       }
       if (length(queue))
@@ -160,11 +163,11 @@ renv_graph_init <- function(remotes,
       next
     }
 
-    # An upgrade can drop dependencies. Only those still reachable from
-    # the original requests contribute requirements or get installed. Keep
-    # the others in 'envir' in case a later upgrade needs them again.
+    # an upgrade or corrected description can drop dependencies. only
+    # packages reachable from the original requests contribute requirements
+    # or get installed. keep the others in 'envir' for later upgrades
     descriptions <- as.list(envir)
-    if (reuse && length(upgraded)) {
+    if (replaced || (reuse && length(upgraded))) {
       direct <- lapply(descriptions[roots], renv_graph_deps, fields, excluded)
       deps <- renv_graph_deps_expand(unique(unlist(direct)), descriptions)
       descriptions <- keep(descriptions, c(roots, deps))
@@ -247,6 +250,13 @@ renv_graph_init <- function(remotes,
     if (length(upgraded) == count)
       break
 
+  }
+
+  # warn only about fallback descriptions still in use after retries
+  for (desc in descriptions) {
+    message <- attr(desc, "resolution_warning", exact = TRUE)
+    if (!is.null(message))
+      warning(message, call. = FALSE)
   }
 
   # warn about any remaining unsatisfied version requirements
@@ -827,8 +837,12 @@ renv_graph_description_repository_version <- function(record,
 
     if (!inherits(full, "error")) {
       fmt <- "could not resolve dependencies for %s %s; using dependencies from the latest version (%s) instead"
-      warningf(fmt, package, version, full$Version)
       desc <- as.list(full)
+      message <- sprintf(fmt, package, version, full$Version)
+      if (is.null(the$graph_scope))
+        warning(message, call. = FALSE)
+      else
+        attr(desc, "resolution_warning") <- message
       desc$Version <- version
 
       # 'File' names the archive of the latest version, not the requested one
@@ -3728,7 +3742,8 @@ renv_graph_install <- function(descriptions) {
     attr(all[[pkg]], "download") <- NULL
     if (identical(all[[pkg]]$Path, info$destfile)) {
       path <- tempfile("renv-binary-", fileext = fileext(info$destfile))
-      all[[pkg]]$Path <- if (renv_file_rename(info$destfile, path)) path
+      moved <- catch(renv_file_move(info$destfile, path))
+      all[[pkg]]$Path <- if (isTRUE(moved)) path
     }
   }
 

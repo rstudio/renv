@@ -2324,6 +2324,7 @@ test_that("install() resolves dependencies of a package from R-Forge", {
   # resolve its dependency on bread
   both <- c("salt@1.0.0", "R-Forge::pretzel")
   check <- function(spec = NULL) {
+    original <- getOption("repos")
     renv_scope_envvars(RENV_PATHS_CACHE = renv_scope_tempfile("renv-cache-"))
     if (is.null(spec)) install() else install(spec)
     expect_equal(renv_package_version("pretzel"), "1.0.0")
@@ -2332,13 +2333,27 @@ test_that("install() resolves dependencies of a package from R-Forge", {
     expect_equal(renv_description_read(package = "pretzel")$RemoteRepos, forge)
     path <- renv_cache_find(list(Package = "pretzel", Version = "1.0.0"))
     expect_true(renv_cache_package_validate(path))
-    expect_identical(getOption("repos"), repos)
+    expect_identical(getOption("repos"), original)
     remove(c("pretzel", "salt", "bread"))
   }
 
   check("R-Forge::pretzel")
   check(both)
   check(rev(both))
+
+  # a different version in the project repository can supply provisional
+  # dependencies until the requested version is found on R-Forge
+  local({
+    renv_tests_scope_repos_custom(list(
+      "Package: salt\nVersion: 2.0.0\nImports: dill",
+      "Package: dill\nVersion: 1.0.0",
+      "Package: bread\nVersion: 1.0.0"
+    ))
+    for (spec in list(both, rev(both))) {
+      check(spec)
+      expect_false(renv_package_installed("dill"))
+    }
+  })
 
   # a local package can also specify a repository for one of its imports
   ensure_directory("snack")
