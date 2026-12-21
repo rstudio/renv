@@ -2189,6 +2189,7 @@ test_that("install() installs a package that only P3M names a version of, with i
   install("tamale")
   expect_equal(renv_package_version("tamale"), "1.0.0")
   expect_equal(renv_package_version("bread"), "1.0.0")
+  hash <- renv_hash_description(renv_package_find("tamale"))
 
   # without crandb or the cached copy, only the binary describes tamale
   renv_scope_options(renv.config.crandb.enabled = FALSE)
@@ -2223,14 +2224,16 @@ test_that("install() installs a package that only P3M names a version of, with i
         unlink(info$destfile)
       } else if (scenario == "cached") {
         # a different build of this version was cached after inspection
-        path <- renv_paths_cache("tamale", "1.0.0", "other", "tamale")
+        path <- renv_paths_cache("tamale", "1.0.0", hash, "tamale")
         ensure_directory(path)
         writeLines(c(
           "Package: tamale",
           "Version: 1.0.0",
+          "Imports: bread",
           "Repository: CRAN",
           "NeedsCompilation: yes"
         ), file.path(path, "DESCRIPTION"))
+        expect_identical(renv_hash_description(path), hash)
         expect_identical(renv_cache_find(descriptions$tamale), path)
       }
       perform(descriptions)
@@ -2240,6 +2243,7 @@ test_that("install() installs a package that only P3M names a version of, with i
   # only a missing download should need to be fetched again, even if
   # another install has replaced the shared copy in the meantime
   shared <- NULL
+  renv_scope_options(renv.config.cache.symlinks = TRUE, renv.cache.linkable = TRUE)
   for (scenario in c("normal", "replace", "missing", "cached")) {
     requests <- 0L
     remove(c("tamale", "bread"))
@@ -2256,6 +2260,8 @@ test_that("install() installs a package that only P3M names a version of, with i
     expect_equal(renv_description_read(package = "tamale")$RemoteReposName, "P3M")
     path <- renv_cache_find(list(Package = "tamale", Version = "1.0.0"))
     expect_true(renv_cache_package_validate(path))
+    if (scenario == "cached")
+      expect_identical(renv_description_read(path)$NeedsCompilation, "yes")
   }
 
   # when inspection fails but retrieval succeeds, the downloaded archive
