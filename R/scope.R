@@ -325,7 +325,10 @@ renv_scope_rforge <- function(record, scope = parent.frame()) {
   if (!"R-Forge" %in% names(repos)) {
     repos[["R-Forge"]] <- "https://R-Forge.R-project.org"
     renv_scope_options(repos = repos, scope = scope)
+    return(TRUE)
   }
+
+  FALSE
 
 }
 

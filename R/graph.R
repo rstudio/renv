@@ -13,7 +13,42 @@ renv_graph_init <- function(remotes,
   # repositories and may pin packages to a binary PPM URL even when the user
   # requested type = "source" (#2303)
   renv_graph_scope_setup(scope = scope)
-  renv_scope_binding(the, "graph_scope", scope)
+  resolution <- env(scope = scope, downloads = new.env(parent = emptyenv()))
+  renv_scope_binding(the, "graph_resolution", resolution)
+
+  # a selected remote may bring R-Forge into use after other packages
+  # were described. resolve once more with it available from the start,
+  # discarding earlier version choices and their Remotes together
+  # https://github.com/rstudio/renv/issues/2769
+  repos <- getOption("repos")
+  resolve <- function() {
+    renv_graph_init_impl(
+      remotes,
+      records,
+      project,
+      excluded,
+      reuse,
+      biocmanager,
+      scope
+    )
+  }
+
+  withRestarts(resolve(), renv_graph_rforge = function() {
+    repos[["R-Forge"]] <- getOption("repos")[["R-Forge"]]
+    renv_scope_options(repos = repos, scope = scope)
+    resolve()
+  })
+
+}
+
+renv_graph_init_impl <- function(remotes,
+                                 records,
+                                 project,
+                                 excluded,
+                                 reuse,
+                                 biocmanager,
+                                 scope)
+{
 
   # create an environment to track resolved descriptions (avoids cycles/dupes)
   project <- project %||% renv_project_resolve()
@@ -72,27 +107,20 @@ renv_graph_init <- function(remotes,
   )
   renv_scope_binding(the, "graph_bioconductor", usage)
 
-  resolve <- function(remote, fields = NULL, reuse = FALSE) {
-    renv_graph_resolve(
+  # phase 1: resolve top-level remotes with extended dependency fields;
+  # BFS ensures explicit user requests take priority over implicit lookups
+  queue <- list()
+  for (remote in remotes) {
+    deps <- renv_graph_resolve(
       remote   = remote,
       envir    = envir,
       sources  = sources,
       records  = records,
       fields   = fields,
-      reuse    = reuse,
+      reuse    = reuse && !is.null(state) && !remote %in% state$packages,
       pinned   = fixed,
       excluded = excluded
     )
-  }
-
-  # phase 1: resolve top-level remotes with extended dependency fields;
-  # BFS ensures explicit user requests take priority over implicit lookups
-  rforge <- "R-Forge" %in% names(getOption("repos"))
-  replaced <- FALSE
-  queue <- list()
-  for (remote in remotes) {
-    installed <- reuse && !is.null(state) && !remote %in% state$packages
-    deps <- resolve(remote, fields, reuse = installed)
     queue <- c(queue, as.list(deps))
   }
 
@@ -123,32 +151,16 @@ renv_graph_init <- function(remotes,
     while (idx <= length(queue)) {
       remote <- queue[[idx]]
       idx <- idx + 1L
-      deps <- resolve(remote, reuse = reuse)
+      deps <- renv_graph_resolve(
+        remote   = remote,
+        envir    = envir,
+        sources  = sources,
+        records  = records,
+        pinned   = fixed,
+        reuse    = reuse,
+        excluded = excluded
+      )
       queue <- c(queue, as.list(deps))
-    }
-
-    # a selected remote can activate R-Forge after a sibling failed to
-    # resolve or borrowed another version's dependencies. retry those
-    # lookups once with their original requests and dependency fields
-    # https://github.com/rstudio/renv/issues/2769
-    if (!rforge && "R-Forge" %in% names(getOption("repos"))) {
-      rforge <- TRUE
-      queue <- list()
-      for (name in ls(envir, all.names = TRUE)) {
-        desc <- envir[[name]]
-        failed <- isTRUE(attr(desc, "resolution_failed", exact = TRUE))
-        if (!failed && is.null(attr(desc, "resolution_warning", exact = TRUE)))
-          next
-        record <- attr(desc, "record", exact = TRUE)
-        if (!identical(renv_record_source(record, normalize = TRUE), "repository"))
-          next
-        rm(list = name, envir = envir)
-        deps <- resolve(record, attr(desc, "dependency_fields", exact = TRUE))
-        replaced <- TRUE
-        queue <- c(queue, as.list(deps))
-      }
-      if (length(queue))
-        next
     }
 
     # Bioconductor is in use, so install BiocManager and BiocVersion too, as
@@ -163,11 +175,11 @@ renv_graph_init <- function(remotes,
       next
     }
 
-    # an upgrade or corrected description can drop dependencies. only
-    # packages reachable from the original requests contribute requirements
-    # or get installed. keep the others in 'envir' for later upgrades
+    # An upgrade can drop dependencies. Only those still reachable from
+    # the original requests contribute requirements or get installed. Keep
+    # the others in 'envir' in case a later upgrade needs them again.
     descriptions <- as.list(envir)
-    if (replaced || (reuse && length(upgraded))) {
+    if (reuse && length(upgraded)) {
       direct <- lapply(descriptions[roots], renv_graph_deps, fields, excluded)
       deps <- renv_graph_deps_expand(unique(unlist(direct)), descriptions)
       descriptions <- keep(descriptions, c(roots, deps))
@@ -240,7 +252,15 @@ renv_graph_init <- function(remotes,
       # retrieval must use that record rather than the caller's
       # https://github.com/rstudio/renv/issues/2520
       rm(list = package, envir = envir)
-      deps <- resolve(latest, attr(desc, "dependency_fields", exact = TRUE))
+      deps <- renv_graph_resolve(
+        remote   = latest,
+        envir    = envir,
+        sources  = sources,
+        records  = records,
+        fields   = attr(desc, "dependency_fields", exact = TRUE),
+        pinned   = fixed,
+        excluded = excluded
+      )
 
       queue <- c(queue, as.list(deps))
       upgraded <- c(upgraded, package)
@@ -497,8 +517,14 @@ renv_graph_description_repository <- function(record, cache = FALSE) {
 
   # a package's Remotes may also request R-Forge during resolution
   # https://github.com/rstudio/renv/issues/2769
-  if (!is.null(prefer))
-    renv_scope_rforge(record, scope = the$graph_scope %||% environment())
+  if (!is.null(prefer)) {
+    scope <- the$graph_resolution$scope %||% environment()
+    if (isTRUE(renv_scope_rforge(record, scope))) {
+      restart <- findRestart("renv_graph_rforge")
+      if (!is.null(restart))
+        invokeRestart(restart)
+    }
+  }
 
   # a repository may list a package only as a binary. when binaries may be
   # installed, look for one before asking the cellar. the repository named in
@@ -839,7 +865,7 @@ renv_graph_description_repository_version <- function(record,
       fmt <- "could not resolve dependencies for %s %s; using dependencies from the latest version (%s) instead"
       desc <- as.list(full)
       message <- sprintf(fmt, package, version, full$Version)
-      if (is.null(the$graph_scope))
+      if (is.null(the$graph_resolution))
         warning(message, call. = FALSE)
       else
         attr(desc, "resolution_warning") <- message
@@ -1004,8 +1030,8 @@ renv_graph_description_cellar <- function(record) {
 
 renv_graph_description_binary <- function(record) {
 
-  scope <- the$graph_scope
-  if (is.null(scope))
+  resolution <- the$graph_resolution
+  if (is.null(resolution))
     return(NULL)
 
   info <- renv_graph_url_repository(record)
@@ -1014,9 +1040,14 @@ renv_graph_description_binary <- function(record) {
 
   # keep the build we describe until installation finishes. a concurrent
   # install may replace the shared file with another build of this version
-  ext <- fileext(info$destfile)
-  path <- renv_scope_tempfile("renv-binary-", fileext = ext, scope = scope)
-  info$destfile <- download(info$url, path, type = info$type, quiet = TRUE)
+  path <- resolution$downloads[[info$url]]
+  if (is.null(path) || !file.exists(path)) {
+    ext <- fileext(info$destfile)
+    path <- renv_scope_tempfile("renv-binary-", fileext = ext, scope = resolution$scope)
+    path <- download(info$url, path, type = info$type, quiet = TRUE)
+    resolution$downloads[[info$url]] <- path
+  }
+  info$destfile <- path
 
   # only reuse the download if the package and its version match the request
   desc <- renv_graph_description_url_archive(record, info$destfile)
