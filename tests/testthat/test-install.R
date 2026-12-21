@@ -2215,7 +2215,8 @@ test_that("install() installs a package that only P3M names a version of, with i
         writeLines("another build", shared)
       } else if (scenario == "missing") {
         unlink(info$destfile)
-      } else if (scenario == "cached") {
+      }
+      if (scenario %in% c("cached", "missing")) {
         # a different build of this version was cached after inspection
         path <- renv_paths_cache("tamale", "1.0.0", hash, "tamale")
         ensure_directory(path)
@@ -2253,7 +2254,7 @@ test_that("install() installs a package that only P3M names a version of, with i
     expect_equal(renv_description_read(package = "tamale")$RemoteReposName, "P3M")
     path <- renv_cache_find(list(Package = "tamale", Version = "1.0.0"))
     expect_true(renv_cache_package_validate(path))
-    if (scenario == "cached")
+    if (scenario %in% c("cached", "missing"))
       expect_identical(renv_description_read(path)$NeedsCompilation, "yes")
   }
 

@@ -2645,9 +2645,14 @@ renv_graph_install <- function(descriptions) {
 
     writef(header("Downloading packages"))
 
-    # a binary read for its DESCRIPTION has already been downloaded
-    ready <- lapply(descriptions[remaining], renv_graph_downloaded_binary)
+    # a binary read for its DESCRIPTION has already been downloaded.
+    # if it disappeared, fetch the same build from its original URL
+    ready <- lapply(descriptions[remaining], attr, "download", exact = TRUE)
     ready <- Filter(Negate(is.null), ready)
+    for (info in ready)
+      if (!file.exists(info$destfile))
+        download(info$url, info$destfile, type = info$type, quiet = TRUE)
+
     pending <- setdiff(remaining, names(ready))
     urlinfo <- renv_graph_urls(descriptions[pending])
 
@@ -3734,7 +3739,7 @@ renv_graph_install_cache_find <- function(record, project) {
 
   # a build cached after inspection may differ from the binary whose
   # dependencies and compilation requirements we checked
-  if (!is.null(renv_graph_downloaded_binary(record)))
+  if (!is.null(attr(record, "download", exact = TRUE)))
     return(NULL)
 
   cacheable <-
