@@ -3741,6 +3741,11 @@ renv_graph_install <- function(descriptions) {
 # cacheable, the package was requested to be rebuilt, or no valid entry exists
 renv_graph_install_cache_find <- function(record, project) {
 
+  # a build cached after inspection may differ from the binary whose
+  # dependencies and compilation requirements we checked
+  if (!is.null(renv_graph_downloaded_binary(record)))
+    return(NULL)
+
   cacheable <-
     renv_cache_config_enabled(project = project) &&
     renv_record_cacheable(record) &&

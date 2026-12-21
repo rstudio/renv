@@ -2160,10 +2160,11 @@ test_that("install() installs a package that only P3M names a version of, with i
 
   entry <- new.env(parent = emptyenv())
   entry[["tamale 1.0.0"]] <- as.integer(as.Date("2024-01-15"))
-  attr(entry, "keys") <- "tamale 1.0.0"
 
   database <- new.env(parent = emptyenv())
   database[[contrib.url("", type = "binary")]] <- entry
+  dbpath <- file.path(p3m, "packages.rds")
+  renv_p3m_database_save(database, dbpath)
 
   fmt <- if (renv_platform_windows()) "file:///%s" else "file://%s"
   url <- sprintf(fmt, renv_path_normalize(p3m))
@@ -2171,7 +2172,7 @@ test_that("install() installs a package that only P3M names a version of, with i
   # P3M names tamale 1.0.0, and crandb describes that version
   local_mocked_bindings(
     renv_p3m_database_refresh = function(...) TRUE,
-    renv_p3m_database_load = function(...) database,
+    renv_p3m_database_path = function() dbpath,
     renv_p3m_url = function(date, suffix) url,
     renv_graph_description_crandb = function(package, version) {
       if (!identical(package, "tamale"))
@@ -2220,6 +2221,17 @@ test_that("install() installs a package that only P3M names a version of, with i
         writeLines("another build", shared)
       } else if (scenario == "missing") {
         unlink(info$destfile)
+      } else if (scenario == "cached") {
+        # a different build of this version was cached after inspection
+        path <- renv_paths_cache("tamale", "1.0.0", "other", "tamale")
+        ensure_directory(path)
+        writeLines(c(
+          "Package: tamale",
+          "Version: 1.0.0",
+          "Repository: CRAN",
+          "NeedsCompilation: yes"
+        ), file.path(path, "DESCRIPTION"))
+        expect_identical(renv_cache_find(descriptions$tamale), path)
       }
       perform(descriptions)
     }
@@ -2228,7 +2240,7 @@ test_that("install() installs a package that only P3M names a version of, with i
   # only a missing download should need to be fetched again, even if
   # another install has replaced the shared copy in the meantime
   shared <- NULL
-  for (scenario in c("normal", "replace", "missing")) {
+  for (scenario in c("normal", "replace", "missing", "cached")) {
     requests <- 0L
     remove(c("tamale", "bread"))
     renv_scope_envvars(RENV_PATHS_CACHE = renv_scope_tempfile("renv-cache-"))
@@ -2261,6 +2273,23 @@ test_that("install() installs a package that only P3M names a version of, with i
   install(installed$tamale$Path)
   expect_equal(renv_package_version("tamale"), "1.0.0")
   expect_equal(renv_package_version("bread"), "1.0.0")
+
+  # the dependencies of the requested version take precedence over
+  # those of a newer version listed by the repository
+  scenario <- "older"
+  requests <- 0L
+  remove(c("tamale", "bread"))
+  renv_scope_envvars(RENV_PATHS_CACHE = renv_scope_tempfile("renv-cache-"))
+  renv_tests_scope_repos_custom(list(
+    "Package: tamale\nVersion: 2.0.0\nImports: dill",
+    "Package: dill\nVersion: 1.0.0",
+    "Package: bread\nVersion: 1.0.0"
+  ))
+  install("tamale@1.0.0")
+  expect_equal(requests, 1L)
+  expect_equal(renv_package_version("tamale"), "1.0.0")
+  expect_equal(renv_package_version("bread"), "1.0.0")
+  expect_false(renv_package_installed("dill"))
 
 })
 
