@@ -2334,6 +2334,19 @@ test_that("install() resolves dependencies of a package from R-Forge", {
   check(both)
   check(rev(both))
 
+  # a local package can also specify a repository for one of its imports
+  ensure_directory("snack")
+  for (imports in c("salt, pretzel", "pretzel, salt")) {
+    writeLines(c(
+      "Package: snack",
+      "Version: 1.0.0",
+      paste("Imports:", imports),
+      "Remotes: R-Forge::pretzel"
+    ), "snack/DESCRIPTION")
+    check("./snack")
+    remove("snack")
+  }
+
   # install() also takes requests from the project's DESCRIPTION
   imports <- c("salt (== 1.0.0)", "pretzel")
   for (deps in list(imports, rev(imports), imports[1L])) {

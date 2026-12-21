@@ -50,18 +50,6 @@ renv_graph_init <- function(remotes,
         records[[name]] <- projrecords[[name]]
   }
 
-  # any root may need a package only R-Forge has. look at the selected
-  # remotes before traversing them, leaving ordinary project records lazy:
-  # resolving those here would pin the version inferred from the library
-  # https://github.com/rstudio/renv/issues/2769
-  for (name in intersect(names(records), remotes)) {
-    record <- records[[name]]
-    if (is.function(record) && name %in% pinned)
-      record <- records[[name]] <- record()
-    if (is.list(record) && identical(record$Source, "Repository"))
-      renv_scope_rforge(record, scope = scope)
-  }
-
   # a dependency's Remotes shouldn't replace a pinned package, nor one with
   # an exact version requirement in the project
   fixed <- union(pinned, exact)
@@ -84,20 +72,26 @@ renv_graph_init <- function(remotes,
   )
   renv_scope_binding(the, "graph_bioconductor", usage)
 
-  # phase 1: resolve top-level remotes with extended dependency fields;
-  # BFS ensures explicit user requests take priority over implicit lookups
-  queue <- list()
-  for (remote in remotes) {
-    deps <- renv_graph_resolve(
+  resolve <- function(remote, fields = NULL, reuse = FALSE) {
+    renv_graph_resolve(
       remote   = remote,
       envir    = envir,
       sources  = sources,
       records  = records,
       fields   = fields,
-      reuse    = reuse && !is.null(state) && !remote %in% state$packages,
+      reuse    = reuse,
       pinned   = fixed,
       excluded = excluded
     )
+  }
+
+  # phase 1: resolve top-level remotes with extended dependency fields;
+  # BFS ensures explicit user requests take priority over implicit lookups
+  rforge <- "R-Forge" %in% names(getOption("repos"))
+  queue <- list()
+  for (remote in remotes) {
+    installed <- reuse && !is.null(state) && !remote %in% state$packages
+    deps <- resolve(remote, fields, reuse = installed)
     queue <- c(queue, as.list(deps))
   }
 
@@ -128,16 +122,30 @@ renv_graph_init <- function(remotes,
     while (idx <= length(queue)) {
       remote <- queue[[idx]]
       idx <- idx + 1L
-      deps <- renv_graph_resolve(
-        remote   = remote,
-        envir    = envir,
-        sources  = sources,
-        records  = records,
-        pinned   = fixed,
-        reuse    = reuse,
-        excluded = excluded
-      )
+      deps <- resolve(remote, reuse = reuse)
       queue <- c(queue, as.list(deps))
+    }
+
+    # a selected remote can activate R-Forge after a sibling failed to
+    # resolve. retry those lookups once, with their original requests and
+    # dependency fields, before checking version requirements
+    # https://github.com/rstudio/renv/issues/2769
+    if (!rforge && "R-Forge" %in% names(getOption("repos"))) {
+      rforge <- TRUE
+      queue <- list()
+      for (name in ls(envir, all.names = TRUE)) {
+        desc <- envir[[name]]
+        if (!isTRUE(attr(desc, "resolution_failed", exact = TRUE)))
+          next
+        record <- attr(desc, "record", exact = TRUE)
+        if (!identical(renv_record_source(record, normalize = TRUE), "repository"))
+          next
+        rm(list = name, envir = envir)
+        deps <- resolve(record, attr(desc, "dependency_fields", exact = TRUE))
+        queue <- c(queue, as.list(deps))
+      }
+      if (length(queue))
+        next
     }
 
     # Bioconductor is in use, so install BiocManager and BiocVersion too, as
@@ -229,15 +237,7 @@ renv_graph_init <- function(remotes,
       # retrieval must use that record rather than the caller's
       # https://github.com/rstudio/renv/issues/2520
       rm(list = package, envir = envir)
-      deps <- renv_graph_resolve(
-        remote   = latest,
-        envir    = envir,
-        sources  = sources,
-        records  = records,
-        fields   = attr(desc, "dependency_fields", exact = TRUE),
-        pinned   = fixed,
-        excluded = excluded
-      )
+      deps <- resolve(latest, attr(desc, "dependency_fields", exact = TRUE))
 
       queue <- c(queue, as.list(deps))
       upgraded <- c(upgraded, package)
