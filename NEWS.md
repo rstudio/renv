@@ -104,6 +104,9 @@
   repositories so that binary packages are installed on Windows, macOS and
   Linux alike. See `vignette("package-install", package = "renv")`. (#1052)
 
+* `renv::status()` now labels each out-of-sync package as an upgrade, a
+  downgrade or another change relative to the lockfile. (#2063)
+
 ## Installing and restoring packages
 
 * When `renv::install()` or `renv::update()` keeps an installed dependency,
