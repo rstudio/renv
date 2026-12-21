@@ -518,12 +518,7 @@ renv_restore_recover <- function(failed,
     records[[package]] <- if (!is.null(strict))
       list(Package = package, Source = "Repository", Repository = strict)
   }
-
-  # keep archives read during resolution until installation, beyond catch()
-  scope <- environment()
-  descriptions <- catch(
-    renv_graph_init(packages, records = records, project = project, scope = scope)
-  )
+  descriptions <- catch(renv_graph_init(packages, records = records, project = project))
   if (inherits(descriptions, "error"))
     return(NULL)
 

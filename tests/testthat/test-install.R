@@ -2138,25 +2138,25 @@ test_that("install() installs a package that only P3M names a version of, with i
     renv_system_exec(R(), args)
 
     renv_scope_wd(p3m)
-    imports <- c(tamale = "bread", tray = "tamale (>= 1.0.0)")
-    for (package in names(imports)) {
-      ensure_directory(package)
-      desc <- list(Package = package, Version = "1.0.0", Imports = imports[[package]])
-      renv_dcf_write(desc, file = file.path(package, "DESCRIPTION"))
-      args <- c("CMD", "INSTALL", "--build", "-l", renv_shell_path(library), package)
-      renv_system_exec(R(), args)
-      unlink(package, recursive = TRUE)
-    }
+    ensure_directory("tamale")
+    description <- heredoc("
+      Package: tamale
+      Version: 1.0.0
+      Imports: bread
+    ")
+    writeLines(description, con = "tamale/DESCRIPTION")
+
+    args <- c("CMD", "INSTALL", "--build", "-l", renv_shell_path(library), "tamale")
+    renv_system_exec(R(), args)
+    unlink("tamale", recursive = TRUE)
   })
 
   entry <- new.env(parent = emptyenv())
   entry[["tamale 1.0.0"]] <- as.integer(as.Date("2024-01-15"))
-  entry[["tray 1.0.0"]] <- as.integer(as.Date("2024-01-15"))
+  attr(entry, "keys") <- "tamale 1.0.0"
 
   database <- new.env(parent = emptyenv())
   database[[contrib.url("", type = "binary")]] <- entry
-  dbpath <- file.path(p3m, "packages.rds")
-  renv_p3m_database_save(database, dbpath)
 
   fmt <- if (renv_platform_windows()) "file:///%s" else "file://%s"
   url <- sprintf(fmt, renv_path_normalize(p3m))
@@ -2164,7 +2164,7 @@ test_that("install() installs a package that only P3M names a version of, with i
   # P3M names tamale 1.0.0, and crandb describes that version
   local_mocked_bindings(
     renv_p3m_database_refresh = function(...) TRUE,
-    renv_p3m_database_path = function() dbpath,
+    renv_p3m_database_load = function(...) database,
     renv_p3m_url = function(date, suffix) url,
     renv_graph_description_crandb = function(package, version) {
       if (!identical(package, "tamale"))
@@ -2178,216 +2178,16 @@ test_that("install() installs a package that only P3M names a version of, with i
   # there's no download to plan until the version is known (#2758)
   expect_null(renv_graph_url_repository(renv_remotes_resolve("CRAN::tamale")))
 
+  # naming a configured repository still lets P3M supply the version
+  install("CRAN::tamale")
+  expect_equal(renv_package_version("tamale"), "1.0.0")
+  expect_equal(renv_package_version("bread"), "1.0.0")
+
+  remove(c("tamale", "bread"))
+  renv_scope_envvars(RENV_PATHS_CACHE = renv_scope_tempfile("renv-cache-"))
   install("tamale")
   expect_equal(renv_package_version("tamale"), "1.0.0")
   expect_equal(renv_package_version("bread"), "1.0.0")
-  hash <- renv_hash_description(renv_package_find("tamale"))
-
-  # without crandb or the cached copy, only the binary describes tamale
-  renv_scope_options(renv.config.crandb.enabled = FALSE)
-
-  # both update() and an upgrade required by another inspected binary
-  # select a record whose repository is named P3M
-  renv_scope_options(renv.index.enabled = FALSE)
-  for (action in c("install", "update")) {
-    remove(c("tamale", "bread"))
-    renv_scope_envvars(RENV_PATHS_CACHE = renv_scope_tempfile("renv-cache-"))
-    local({
-      renv_tests_scope_repos_custom(list("Package: tamale\nVersion: 0.9.0"))
-      install("tamale")
-    })
-    expect_equal(renv_package_version("tamale"), "0.9.0")
-    if (action == "install") {
-      install("tray")
-      expect_true(renv_package_installed("tray"))
-      remove("tray")
-    } else {
-      update("tamale", prompt = FALSE)
-    }
-    expect_equal(renv_package_version("tamale"), "1.0.0")
-    expect_true(renv_package_installed("bread"))
-  }
-
-  # a Remotes entry replacing the binary should also drop its imports,
-  # whichever package was requested first
-  local({
-    renv_scope_envvars(RENV_PATHS_CACHE = renv_scope_tempfile("renv-cache-"))
-    ensure_directory(c("snack", "old"))
-    old <- list(Package = "tamale", Version = "0.9.0")
-    renv_dcf_write(old, file = "old/DESCRIPTION")
-    snack <- list(
-      Package = "snack",
-      Version = "1.0.0",
-      Remotes = normalizePath("old", winslash = "/")
-    )
-    renv_dcf_write(snack, file = "snack/DESCRIPTION")
-    roots <- c("tamale", normalizePath("snack", winslash = "/"))
-    for (packages in list(roots, rev(roots))) {
-      graph <- renv_graph_init(packages)
-      expect_equal(graph$tamale$Version, "0.9.0")
-      expect_setequal(names(graph), c("snack", "tamale"))
-    }
-  })
-
-  # count both individual and batched downloads of the binary
-  fetch <- download
-  perform <- renv_graph_install
-  record <- renv_remotes_resolve("tamale@1.0.0")
-  binary <- file.path(url, renv_retrieve_name(record, "binary"))
-  local_mocked_bindings(
-    renv_download_parallel_method = function() "sequential",
-    download = function(url, ...) {
-      if (url == binary) {
-        requests <<- requests + 1L
-        if (scenario == "failed" && requests == 1L)
-          stop("inspection download failed")
-        if (scenario == "unavailable" && requests == 2L)
-          stop("recovery download failed")
-      }
-      fetch(url, ...)
-    },
-    renv_graph_install = function(descriptions) {
-      info <- attr(descriptions$tamale, "download", exact = TRUE)
-      if (scenario %in% c("failed", "setup") || identical(descriptions$tamale$Version, "9.9.9")) {
-        expect_null(info)
-        return(perform(descriptions))
-      }
-      expect_true(file.exists(info$destfile))
-      if (scenario == "replace") {
-        shared <<- renv_retrieve_path(descriptions$tamale, type = "binary")
-        ensure_parent_directory(shared)
-        writeLines("another build", shared)
-      } else if (scenario %in% c("missing", "unavailable")) {
-        unlink(info$destfile)
-      }
-      if (scenario %in% c("cached", "missing")) {
-        # a different build of this version was cached after inspection
-        path <- renv_paths_cache("tamale", "1.0.0", hash, "tamale")
-        ensure_directory(path)
-        writeLines(c(
-          "Package: tamale",
-          "Version: 1.0.0",
-          "Imports: bread",
-          "Repository: CRAN",
-          "NeedsCompilation: yes"
-        ), file.path(path, "DESCRIPTION"))
-        expect_identical(renv_hash_description(path), hash)
-        expect_identical(renv_cache_find(descriptions$tamale), path)
-      }
-      perform(descriptions)
-    }
-  )
-
-  # only a missing download should need to be fetched again, even if
-  # another install has replaced the shared copy in the meantime
-  shared <- NULL
-  renv_scope_options(renv.config.cache.symlinks = TRUE, renv.cache.linkable = TRUE)
-  for (scenario in c("normal", "replace", "missing", "cached")) {
-    requests <- 0L
-    remove(c("tamale", "bread"))
-    renv_scope_envvars(RENV_PATHS_CACHE = renv_scope_tempfile("renv-cache-"))
-    spec <- if (scenario == "normal") "CRAN::tamale" else "tamale@1.0.0"
-    installed <- install(spec)
-    if (scenario == "replace")
-      expect_identical(readLines(shared, n = 1L, warn = FALSE), "another build")
-    expect_equal(requests, if (scenario == "missing") 2L else 1L)
-    expect_true(file.exists(installed$tamale$Path))
-    expect_null(attr(installed$tamale, "download", exact = TRUE))
-    expect_equal(renv_package_version("tamale"), "1.0.0")
-    expect_equal(renv_package_version("bread"), "1.0.0")
-    expect_equal(renv_description_read(package = "tamale")$RemoteReposName, "P3M")
-    path <- renv_cache_find(list(Package = "tamale", Version = "1.0.0"))
-    expect_true(renv_cache_package_validate(path))
-    if (scenario %in% c("cached", "missing"))
-      expect_identical(renv_description_read(path)$NeedsCompilation, "yes")
-  }
-
-  # restore should keep the binary inspected while retrying a failed package
-  scenario <- "retry"
-  requests <- 0L
-  remove(c("tamale", "bread"))
-  renv_scope_envvars(RENV_PATHS_CACHE = renv_scope_tempfile("renv-cache-"))
-  snapshot()
-  record("tamale@9.9.9", enrich = FALSE)
-  restore(retry = TRUE)
-  expect_equal(requests, 1L)
-  expect_equal(renv_package_version("tamale"), "1.0.0")
-  expect_equal(renv_package_version("bread"), "1.0.0")
-
-  # when inspection fails but retrieval succeeds, the downloaded archive
-  # can be installed by path to have its dependencies read
-  scenario <- "failed"
-  requests <- 0L
-  remove(c("tamale", "bread"))
-  renv_scope_envvars(RENV_PATHS_CACHE = renv_scope_tempfile("renv-cache-"))
-  installed <- install("CRAN::tamale")
-  expect_equal(requests, 2L)
-  expect_equal(renv_package_version("tamale"), "1.0.0")
-  expect_false(renv_package_installed("bread"))
-
-  remove("tamale")
-  install(installed$tamale$Path)
-  expect_equal(renv_package_version("tamale"), "1.0.0")
-  expect_equal(renv_package_version("bread"), "1.0.0")
-
-  # the dependencies of the requested version take precedence over
-  # those of a newer version listed by the repository
-  scenario <- "older"
-  requests <- 0L
-  remove(c("tamale", "bread"))
-  renv_scope_envvars(RENV_PATHS_CACHE = renv_scope_tempfile("renv-cache-"))
-  renv_tests_scope_repos_custom(list(
-    "Package: tamale\nVersion: 2.0.0\nImports: dill",
-    "Package: dill\nVersion: 1.0.0",
-    "Package: salsa\nVersion: 1.0.0\nImports: tamale",
-    "Package: taco\nVersion: 1.0.0\nImports: salsa",
-    "Package: bread\nVersion: 1.0.0"
-  ))
-  install("tamale@1.0.0")
-  expect_equal(requests, 1L)
-  expect_equal(renv_package_version("tamale"), "1.0.0")
-  expect_equal(renv_package_version("bread"), "1.0.0")
-  expect_false(renv_package_installed("dill"))
-
-  # cached taco depends on tamale through the installed copy of salsa.
-  # failure to recover tamale should block taco but leave dill installable
-  remove(c("tamale", "bread"))
-  renv_scope_envvars(RENV_PATHS_CACHE = renv_scope_tempfile("renv-cache-"))
-  scenario <- "setup"
-  install("taco")
-  remove(c("taco", "tamale", "dill"))
-  scenario <- "unavailable"
-  requests <- 0L
-  error <- expect_error(install(c("tamale@1.0.0", "taco", "dill"), transactional = FALSE))
-  expect_match(conditionMessage(error), "tamale: recovery download failed", fixed = TRUE)
-  expect_match(conditionMessage(error), "taco: dependency failed (tamale)", fixed = TRUE)
-  expect_equal(requests, 2L)
-  expect_false(renv_package_installed("taco"))
-  expect_false(renv_package_installed("tamale"))
-  expect_equal(renv_package_version("dill"), "1.0.0")
-
-})
-
-# https://github.com/rstudio/renv/issues/2769
-test_that("supplying R-Forge in repos makes its dependencies available during resolution", {
-
-  skip_on_cran()
-  renv_tests_scope(isolated = TRUE)
-  init(bare = TRUE)
-
-  repos <- getOption("repos")
-  renv_tests_scope_repos_custom(list(
-    "Package: pretzel\nVersion: 1.0.0\nImports: salt",
-    "Package: salt\nVersion: 1.0.0\nImports: bread"
-  ))
-  forge <- getOption("repos")[["CRAN"]]
-  renv_scope_options(repos = repos)
-
-  install("R-Forge::pretzel", repos = c(repos, "R-Forge" = forge))
-  expect_equal(renv_package_version("pretzel"), "1.0.0")
-  expect_equal(renv_package_version("salt"), "1.0.0")
-  expect_equal(renv_package_version("bread"), "1.0.0")
-  expect_identical(getOption("repos"), repos)
 
 })
 

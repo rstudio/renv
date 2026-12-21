@@ -291,11 +291,10 @@ renv_update_find <- function(records) {
 #'
 #' If an update needs a newer version of an installed package, and renv keeps
 #' the installed version because it has no newer one to install, `update()`
-#' stops before installing anything, even when `install.transactional` is
-#' `FALSE`.
-#' `update(check = TRUE)` still lists the update. To install the other
-#' updates, use `exclude` to leave out that update and any update that
-#' needs it.
+#' stops before installing anything.
+#' `update(check = TRUE)` still lists such an update. To install the other
+#' updates, use `exclude` to leave out that update and any update that needs
+#' it.
 #'
 #' @inherit renv-params
 #'
@@ -707,11 +706,6 @@ renv_update_binaries_candidate <- function(record) {
 # the index entry for the sources of this version of a package, which says
 # what the version requires. empty when the repositories don't have it
 renv_update_binaries_entry <- function(record) {
-
-  # the inspected binary describes the build that will be installed.
-  # another repository's sources of that version can differ
-  if (!is.null(attr(record, "download", exact = TRUE)))
-    return(record)
 
   entry <- catch(
     renv_available_packages_entry(

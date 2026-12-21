@@ -13,17 +13,6 @@ test_that("the way each record will be installed is classified", {
   bread <- list(Package = "bread", Version = "1.0.0", Source = "Repository")
   expect_equal(renv_install_preflight_binaries_type(bread), "source")
 
-  # a repository activated after resolution may now list only a source
-  # build, but installation will reuse or retrieve the inspected binary
-  path <- renv_scope_tempfile()
-  file.create(path)
-  attr(bread, "download") <- list(pkgtype = "binary", destfile = path)
-  expect_equal(renv_install_preflight_binaries_type(bread), "none")
-  unlink(path)
-  expect_equal(renv_install_preflight_binaries_type(bread), "none")
-  attr(bread, "download") <- NULL
-  expect_equal(renv_install_preflight_binaries_type(bread), "source")
-
   # packages not in the repositories at all can't be classified
   missing <- list(Package = "nosuchpackage", Version = "1.0.0", Source = "Repository")
   expect_equal(renv_install_preflight_binaries_type(missing), "unknown")

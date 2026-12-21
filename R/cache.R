@@ -201,9 +201,7 @@ renv_cache_synchronize_impl <- function(cache, record, linkable, path) {
   # note that renv_file_link() backs up the existing library copy and restores
   # it if the link cannot be created, so we don't remove it ourselves here
   if (reusable) {
-    # a build cached after binary inspection can have the same hash but
-    # different compilation requirements. keep the build we validated
-    if (linkable && is.null(attr(record, "download", exact = TRUE)))
+    if (linkable)
       renv_file_link(cache, path, overwrite = TRUE)
     return(TRUE)
   }

@@ -13,7 +13,6 @@ renv_graph_init <- function(remotes,
   # repositories and may pin packages to a binary PPM URL even when the user
   # requested type = "source" (#2303)
   renv_graph_scope_setup(scope = scope)
-  renv_scope_binding(the, "graph_scope", scope)
 
   # create an environment to track resolved descriptions (avoids cycles/dupes)
   project <- project %||% renv_project_resolve()
@@ -89,19 +88,11 @@ renv_graph_init <- function(remotes,
     queue <- c(queue, as.list(deps))
   }
 
-  resolved <- as.list(envir)
-  roots <- names(resolved)
-
-  # a later root's Remotes may have replaced an earlier root. drop the
-  # old build's dependencies from the queue, preserving resolution order
-  if (length(sources) && any(roots %in% names(sources))) {
-    direct <- lapply(resolved, renv_graph_deps, fields, excluded)
-    queue <- as.list(intersect(unlist(queue), unlist(direct)))
-  }
-
   # if any resolved description indicates Bioconductor is needed (via Source
   # or Bioconductor provenance), activate Bioconductor repos for the rest of
   # resolution -- unless Bioconductor is disabled for this project
+  resolved <- as.list(envir)
+  roots <- names(resolved)
   bioc <- renv_bioconductor_enabled(project = bioproject) && any(map_lgl(resolved, function(desc) {
     source <- renv_record_source(desc, normalize = TRUE)
     identical(source, "bioconductor") || renv_description_bioconductor(desc)
@@ -582,7 +573,6 @@ renv_graph_description_repository <- function(record, cache = FALSE) {
           latest[[field]] <- desc[[field]]
 
       attr(latest, "provenance") <- attr(desc, "provenance", exact = TRUE)
-      attr(latest, "download") <- attr(desc, "download", exact = TRUE)
       return(as.list(latest))
 
     }
@@ -792,15 +782,6 @@ renv_graph_description_repository_version <- function(record,
       return(as.list(bioc))
   }
 
-  # P3M may have a binary even when neither crandb nor a source archive
-  # describes this version. read it only when we intend to install it
-  # https://github.com/rstudio/renv/issues/2769
-  if (cache && !is.null(version) && "binary" %in% renv_graph_url_repository_types()) {
-    binary <- catch(renv_graph_description_binary(record))
-    if (!inherits(binary, "error") && !is.null(binary))
-      return(binary)
-  }
-
   # last-resort fallback when crandb is unreachable or lacks the version: use
   # the latest entry's full fields with the requested version substituted. this
   # may report stale dependency constraints if they changed between versions,
@@ -979,37 +960,6 @@ renv_graph_description_cellar <- function(record) {
       record[[field]] <- desc[[field]]
 
   record
-
-}
-
-renv_graph_description_binary <- function(record) {
-
-  scope <- the$graph_scope
-  if (is.null(scope))
-    return(NULL)
-
-  # upgrades selected from the P3M database carry its name even when
-  # P3M isn't a configured repository
-  named <- record[["Repository"]]
-  if (!is.null(named) && !named %in% c("P3M", names(getOption("repos"))))
-    return(NULL)
-
-  info <- renv_graph_url_repository(record)
-  if (!identical(info$pkgtype, "binary") || !identical(info$reponame, "P3M"))
-    return(NULL)
-
-  # keep the build we describe until installation finishes. a concurrent
-  # install may replace the shared file with another build of this version
-  ext <- fileext(info$destfile)
-  path <- renv_scope_tempfile("renv-binary-", fileext = ext, scope = scope)
-  info$destfile <- download(info$url, path, type = info$type, quiet = TRUE)
-
-  # only reuse the download if the package and its version match the request
-  desc <- renv_graph_description_url_archive(record, info$destfile)
-  if (!is.null(desc))
-    attr(desc, "download") <- info
-
-  desc
 
 }
 
@@ -2005,12 +1955,6 @@ renv_graph_url_bioconductor <- function(desc) {
 
 renv_graph_url_repository <- function(desc) {
 
-  # preflight and update.filter must see the same build as installation,
-  # even if another repository was activated after we read the binary
-  info <- attr(desc, "download", exact = TRUE)
-  if (!is.null(info))
-    return(info)
-
   package <- desc$Package
   version <- desc$Version
 
@@ -2649,28 +2593,10 @@ renv_graph_install <- function(descriptions) {
 
     writef(header("Downloading packages"))
 
-    # a binary read for its DESCRIPTION has already been downloaded.
-    # if it disappeared, retry only its original URL. report failures
-    # alongside other download errors so unrelated installs can proceed
-    downloaderrors <- list()
-    ready <- lapply(descriptions[remaining], attr, "download", exact = TRUE)
-    ready <- Filter(Negate(is.null), ready)
-    pending <- setdiff(remaining, names(ready))
-    for (pkg in names(ready)) {
-      info <- ready[[pkg]]
-      if (file.exists(info$destfile))
-        next
-      path <- catch(download(info$url, info$destfile, type = info$type, quiet = TRUE))
-      if (inherits(path, "error")) {
-        downloaderrors[[pkg]] <- conditionMessage(path)
-        ready[[pkg]] <- NULL
-      }
-    }
-
-    urlinfo <- renv_graph_urls(descriptions[pending])
+    urlinfo <- renv_graph_urls(descriptions[remaining])
 
     downloadable <- Filter(Negate(is.null), urlinfo)
-    fallbacks <- setdiff(pending, names(downloadable))
+    fallbacks <- setdiff(remaining, names(downloadable))
 
     timer$tick()
     streamed <- character()
@@ -2791,6 +2717,7 @@ renv_graph_install <- function(descriptions) {
     # sequential fallback for unsupported sources or failed parallel downloads;
     # remember why each retrieval failed, so the reason can be reported
     # https://github.com/rstudio/renv/issues/2340
+    downloaderrors <- list()
     for (pkg in fallbacks) {
 
       # sequential retrieval publishes the archive itself
@@ -2850,7 +2777,6 @@ renv_graph_install <- function(descriptions) {
     }
 
     # build downloaded records and report any packages not already streamed
-    downloadable <- c(downloadable, ready)
     for (package in sort(remaining)) {
 
       info <- downloadable[[package]]
@@ -2904,26 +2830,16 @@ renv_graph_install <- function(descriptions) {
   writef(header("Installing packages"))
   timer$tick()
 
-  # Loading a retained or cached package still needs its runtime imports.
-  # Headers are only needed when the package itself is being built.
-  retained <- packages[map_lgl(descriptions, function(desc) {
-    isTRUE(attr(desc, "installed", exact = TRUE))
-  })]
-  external <- descriptions[union(names(cachehits), retained)]
-  for (pkg in names(external))
-    external[[pkg]]$LinkingTo <- NULL
-
   # block dependents before linking from the cache or dropping failed
   # downloads from the install graph
   # https://github.com/rstudio/renv/issues/2682
   if (!failed$empty()) {
     pending <- c(remaining, names(cachehits))
-    graph <- renv_graph_adjacency(descriptions[pending], external = external[retained])
+    graph <- renv_graph_adjacency(descriptions[pending])
     waiting <- setdiff(pending, failed$data())
     blocked <- renv_graph_blocked(graph$revadj, failed$data(), waiting)
     for (pkg in blocked) failed$push(pkg)
     cachehits[blocked] <- NULL
-    external[blocked] <- NULL
   }
 
   # install packages from the cache
@@ -3042,6 +2958,13 @@ renv_graph_install <- function(descriptions) {
       failed$push(pkg)
     }
   }
+
+  # Loading a retained or cached package still needs its runtime imports.
+  # Headers are only needed when the package itself is being built.
+  retained <- map_lgl(descriptions, function(desc) isTRUE(attr(desc, "installed", exact = TRUE)))
+  external <- descriptions[union(names(cachehits), packages[retained])]
+  for (pkg in names(external))
+    external[[pkg]]$LinkingTo <- NULL
 
   if (getRversion() >= "4.0") {
 
@@ -3729,20 +3652,6 @@ renv_graph_install <- function(descriptions) {
   # report errors
   renv_graph_install_errors(errors$data(), failed$data(), descriptions, external)
 
-  # retain installed binaries for this session, without overwriting
-  # another install's build of the same version in shared storage
-  for (pkg in names(all)) {
-    info <- attr(all[[pkg]], "download", exact = TRUE)
-    if (is.null(info))
-      next
-    attr(all[[pkg]], "download") <- NULL
-    if (identical(all[[pkg]]$Path, info$destfile)) {
-      path <- tempfile("renv-binary-", fileext = fileext(info$destfile))
-      moved <- catch(renv_file_move(info$destfile, path))
-      all[[pkg]]$Path <- if (isTRUE(moved)) path
-    }
-  }
-
   invisible(all)
 
 }
@@ -3751,11 +3660,6 @@ renv_graph_install <- function(descriptions) {
 # installed from the cache -- because the cache is disabled, the record isn't
 # cacheable, the package was requested to be rebuilt, or no valid entry exists
 renv_graph_install_cache_find <- function(record, project) {
-
-  # a build cached after inspection may differ from the binary whose
-  # dependencies and compilation requirements we checked
-  if (!is.null(attr(record, "download", exact = TRUE)))
-    return(NULL)
 
   cacheable <-
     renv_cache_config_enabled(project = project) &&
