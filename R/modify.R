@@ -66,7 +66,7 @@ renv_modify_interactive <- function(project) {
 
   # check that the new lockfile can be read
   withCallingHandlers(
-    lockfile <- catch(renv_lockfile_read(file = templock)),
+    lockfile <- renv_lockfile_read(file = templock),
     error = function(cnd) {
       stop(lines(
         "renv was unable to parse the modified lockfile:",
@@ -75,6 +75,9 @@ renv_modify_interactive <- function(project) {
       ))
     }
   )
+
+  # overwrite the original lockfile
+  file.copy(templock, lockpath, overwrite = TRUE)
 
   lockfile
 
