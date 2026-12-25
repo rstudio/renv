@@ -49,6 +49,12 @@ renv_modify_interactive <- function(project) {
   if (!interactive())
     stop("can't modify lockfile in non-interactive session")
 
+  renv_modify_interactive_impl(project)
+
+}
+
+renv_modify_interactive_impl <- function(project) {
+
   # resolve path to lockfile
   lockpath <- renv_lockfile_path(project)
   if (!file.exists(lockpath))
