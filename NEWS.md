@@ -685,6 +685,11 @@ configuration option).
 
 ## Other improvements and fixes
 
+* `renv::run()` now passes each element of `args` to the script as one
+  argument when the script is not run as an RStudio job. Previously, an
+  argument with a space was split, and shell characters such as `;` were
+  interpreted by the shell.
+
 * On Unix-like systems, renv now drops broken links to removed system packages
   from the default library sandbox when loading a project. (#1800)
 
