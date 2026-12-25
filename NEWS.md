@@ -685,6 +685,10 @@ configuration option).
 
 ## Other improvements and fixes
 
+* `renv::modify()` now saves interactive edits to the lockfile; they were
+  previously discarded. An edited lockfile which cannot be parsed is now
+  reported as an error.
+
 * On Unix-like systems, renv now drops broken links to removed system packages
   from the default library sandbox when loading a project. (#1800)
 
