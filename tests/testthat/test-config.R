@@ -108,6 +108,16 @@ test_that("multiple library paths can be set in RENV_CONFIG_EXTERNAL_LIBRARIES",
 
 })
 
+test_that("whitespace around RENV_CONFIG_EXTERNAL_LIBRARIES delimiters is dropped", {
+
+  renv_scope_envvars(RENV_CONFIG_EXTERNAL_LIBRARIES = "/a, /b ; /c")
+  expect_equal(config$external.libraries(), c("/a", "/b", "/c"))
+
+  renv_scope_envvars(RENV_CONFIG_EXTERNAL_LIBRARIES = "C:/a, D:/b")
+  expect_equal(config$external.libraries(), c("C:/a", "D:/b"))
+
+})
+
 test_that("cache symlinks are disabled if the cache and project library lie in different volumes", {
 
   skip_on_cran()

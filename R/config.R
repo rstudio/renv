@@ -183,8 +183,11 @@ renv_config_decode_envvar <- function(envname, envval) {
 
 renv_config_decode_libpaths <- function(envval) {
 
+  # drop whitespace around delimiters
+  envval <- gsub("\\s*([:;,])\\s*", "\\1", envval, perl = TRUE)
+
   # get the location of potential split delimiters
-  pattern <- "\\s*[:;,]\\s*"
+  pattern <- "[:;,]"
   indices <- gregexpr(pattern, envval, perl = TRUE)[[1L]]
   if (identical(c(indices), -1L))
     return(envval)

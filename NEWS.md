@@ -818,6 +818,10 @@ configuration option).
   was rejected or read as part of the URL, and the last two were rejected or
   read as GitHub remotes. (#2741)
 
+* Spaces after the delimiters in `RENV_CONFIG_EXTERNAL_LIBRARIES` and
+  `RENV_CONFIG_HYDRATE_LIBPATHS` are no longer kept as part of the library
+  paths.
+
 # renv 1.3.1
 
 * `renv::hydrate()` no longer reports packages that are already installed in
