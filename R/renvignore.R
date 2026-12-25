@@ -211,6 +211,9 @@ renv_renvignore_parse_impl <- function(entries, prefix = "") {
   entries <- gsub("*", "\\E[^/]*\\Q", entries, fixed = TRUE)
   entries <- gsub("?", "\\E[^/]\\Q",  entries, fixed = TRUE)
 
+  # transform character classes, e.g. '[Bb]'
+  entries <- renv_renvignore_parse_classes(entries)
+
   # restore '**' entries
   entries <- gsub("\001", "\\E(?:.*/)?\\Q", entries, fixed = TRUE)
   entries <- gsub("\002", "/\\E.*\\Q",      entries, fixed = TRUE)
@@ -231,6 +234,24 @@ renv_renvignore_parse_impl <- function(entries, prefix = "") {
   entries <- gsub("\\E\\Q", "", entries, fixed = TRUE)
 
   # all done!
+  entries
+
+}
+
+renv_renvignore_parse_classes <- function(entries) {
+
+  # as in git, a class never matches '/', and either '!' or '^' negates it
+  class <- "(\\[[!^]?\\]?(\\[:[a-z]+:\\]|[^]/\\\\])*\\])"
+  parsed <- gsub(class, "\\\\E(?!/)\\1\\\\Q", entries)
+  parsed <- gsub("(?!/)[!", "(?!/)[^", parsed, fixed = TRUE)
+
+  # match entries with an invalid class, e.g. '[z-a]', literally
+  for (i in which(parsed != entries)) {
+    pattern <- paste0("\\Q", parsed[[i]])
+    if (is.logical(catchall(grepl(pattern, "", perl = TRUE))))
+      entries[[i]] <- parsed[[i]]
+  }
+
   entries
 
 }

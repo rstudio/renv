@@ -230,6 +230,51 @@ test_that(".renvignore is read when project root is filesystem root", {
 
 })
 
+test_that("character classes in ignore files are supported, as in git", {
+
+  matches <- function(rule, paths) {
+    pattern <- renv_renvignore_parse(rule, "/root")$exclude
+    grepl(pattern, file.path("/root", paths), perl = TRUE)
+  }
+
+  # expectations follow 'git check-ignore'
+  expect_equal(
+    matches("[Bb]uild/", c("Build/", "build/", "[Bb]uild/", "guild/")),
+    c(TRUE, TRUE, FALSE, FALSE)
+  )
+  expect_equal(
+    matches("*.py[cod]", c("a.pyc", "a.pyo", "a.py")),
+    c(TRUE, TRUE, FALSE)
+  )
+  expect_equal(
+    matches("[!a].R", c("b.R", "a.R")),
+    c(TRUE, FALSE)
+  )
+  expect_equal(
+    matches("x[!-a]", c("xb", "x-", "xa")),
+    c(TRUE, FALSE, FALSE)
+  )
+  expect_equal(
+    matches("x[]a]", c("x]", "xa", "xb")),
+    c(TRUE, TRUE, FALSE)
+  )
+  expect_equal(
+    matches("x[[:digit:]]", c("x1", "xa")),
+    c(TRUE, FALSE)
+  )
+  expect_equal(
+    matches("/a[+-9]b", c("a1b", "a/b")),
+    c(TRUE, FALSE)
+  )
+
+  # invalid classes are matched literally
+  expect_equal(
+    matches("x[a-Z]", c("x[a-Z]", "xa")),
+    c(TRUE, FALSE)
+  )
+
+})
+
 test_that("renv_renvignore_exists and renv_renvignore_path work as expected", {
 
   renv_tests_scope()
