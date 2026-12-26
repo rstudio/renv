@@ -432,9 +432,9 @@ renv_settings_impl <- function(name, default, scalar, validate, coerce, update) 
 #' ## `snapshot.dev`
 #'
 #' Whether to include development dependencies by default when calling
-#' `renv::snapshot()` or `renv::status()`. When `TRUE`, development
-#' dependencies (e.g., packages listed in `Suggests` or development tools
-#' like `devtools`) will be included. Defaults to `FALSE`.
+#' `renv::snapshot()`, `renv::status()`, or `renv::checkout(actions = "snapshot")`.
+#' When `TRUE`, development dependencies (e.g., packages listed in `Suggests`
+#' or development tools like `devtools`) will be included. Defaults to `FALSE`.
 #'
 #' ## `update.filter`
 #'

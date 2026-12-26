@@ -42,6 +42,14 @@
 #'   [Package Manager](https://packagemanager.rstudio.com/) instance will be
 #'   used. Ignored if `repos` is non-`NULL`.
 #'
+#' @param dev Boolean; include development dependencies? These packages are
+#'   typically required when developing the project, but not when running it
+#'   (e.g., packages listed in the `Suggests` field of a `DESCRIPTION` file).
+#'   When `NULL` (the default), restoring includes development dependencies
+#'   in the installed packages, whereas snapshotting (both alone and combined
+#'   with `"restore"`) follows the `snapshot.dev` project setting (see
+#'   [settings]).
+#'
 #' @param restart Should the \R session be restarted after the new
 #'   packages have been checked out? When `NULL` (the default), the
 #'   session is restarted if the `"restore"` action was taken.
@@ -81,6 +89,7 @@ checkout <- function(repos = NULL,
                      clean        = FALSE,
                      actions      = "restore",
                      dependencies = NULL,
+                     dev          = NULL,
                      restart      = NULL,
                      project      = NULL)
 {
@@ -99,7 +108,10 @@ checkout <- function(repos = NULL,
 
   # select packages to install
   requested <- packages
-  packages <- packages %||% renv_checkout_packages(project = project)
+  packages <- packages %||% renv_checkout_packages(
+    project = project,
+    dev     = dev %||% if ("restore" %in% actions) TRUE else settings$snapshot.dev(project = project)
+  )
 
   # expand dependency fields
   fields <- renv_dependencies_fields(dependencies, project = project)
@@ -148,7 +160,7 @@ checkout <- function(repos = NULL,
   # write the lockfile if requested
   if ("snapshot" %in% actions) {
     if ("restore" %in% actions) {
-      snapshot(project = project)
+      snapshot(project = project, dev = dev)
     } else {
       lockfile <- renv_lockfile_fini(lockfile, project)
       class(lockfile) <- "renv_lockfile"
@@ -174,11 +186,11 @@ checkout <- function(repos = NULL,
 
 }
 
-renv_checkout_packages <- function(project) {
+renv_checkout_packages <- function(project, dev = TRUE) {
   renv_dependencies_impl(
     project,
     field = "Package",
-    dev = TRUE
+    dev = dev
   )
 }
 

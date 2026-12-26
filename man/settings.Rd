@@ -119,9 +119,9 @@ details.
 \subsection{\code{snapshot.dev}}{
 
 Whether to include development dependencies by default when calling
-\code{renv::snapshot()} or \code{renv::status()}. When \code{TRUE}, development
-dependencies (e.g., packages listed in \code{Suggests} or development tools
-like \code{devtools}) will be included. Defaults to \code{FALSE}.
+\code{renv::snapshot()}, \code{renv::status()}, or \code{renv::checkout(actions = "snapshot")}.
+When \code{TRUE}, development dependencies (e.g., packages listed in \code{Suggests}
+or development tools like \code{devtools}) will be included. Defaults to \code{FALSE}.
 }
 
 \subsection{\code{update.filter}}{
