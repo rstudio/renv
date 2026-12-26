@@ -234,7 +234,7 @@ test_that("character classes in ignore files are supported, as in git", {
 
   matches <- function(rule, paths) {
     pattern <- renv_renvignore_parse(rule, "/root")$exclude
-    grepl(pattern, file.path("/root", paths), perl = TRUE)
+    grepl(pattern, paste0("/root/", paths), perl = TRUE)
   }
 
   # expectations follow 'git check-ignore'
