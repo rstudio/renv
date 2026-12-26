@@ -380,7 +380,7 @@ update <- function(packages = NULL,
     )
 
     if (lock) {
-      renv_install_lock(
+      renv_update_lock(
         packages = renv_pak_installed(result),
         libpaths = library,
         exclude  = exclude,
@@ -546,15 +546,66 @@ update <- function(packages = NULL,
 
   # the packages left out stay out of the install too, such as BiocVersion,
   # which comes with an update that Bioconductor built
-  renv_install_packages(
+  records <- renv_install_packages(
     packages = updates,
     libpaths = library,
     project  = project,
     rebuild  = rebuild,
     prompt   = FALSE,
-    lock     = lock,
+    lock     = FALSE,
     exclude  = exclude,
     validate = validate
+  )
+
+  if (lock) {
+    renv_update_lock(
+      packages = names(records),
+      libpaths = library,
+      exclude  = exclude,
+      project  = project
+    )
+  }
+
+  invisible(records)
+
+}
+
+renv_update_lock <- function(packages, libpaths, exclude, project) {
+
+  if (empty(packages))
+    return(invisible(NULL))
+
+  # avoid next automatic snapshot even if no recorded packages changed
+  renv_snapshot_auto_suppress_next()
+
+  # only lock updated packages that are project dependencies (according to the
+  # project's snapshot settings) or already recorded in the lockfile (#1876)
+  lockpath <- renv_lockfile_path(project)
+  existing <- if (file.exists(lockpath))
+    names(renv_lockfile_records(renv_lockfile_read(lockpath)))
+
+  deps <- renv_snapshot_dependencies(
+    project = project,
+    dev     = settings$snapshot.dev(project = project)
+  )
+
+  if (!"pak" %in% deps)
+    deps <- union(deps, renv_pak_dependency(libpaths, NULL, project))
+
+  deps <- names(renv_package_dependencies(
+    packages = deps,
+    libpaths = libpaths,
+    project  = project
+  ))
+
+  recorded <- union(deps, existing)
+  packages <- intersect(packages, recorded)
+
+  renv_install_lock(
+    packages = packages,
+    libpaths = libpaths,
+    exclude  = exclude,
+    project  = project
   )
 
 }
