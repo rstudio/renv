@@ -108,12 +108,14 @@
 
 * renv now sends the credentials in `GITHUB_PAT`, `GITLAB_PAT`, and
   `BITBUCKET_USER` + `BITBUCKET_PASSWORD` only to the public host for each
-  service, to the host named by the `github.host`, `gitlab.host` or
-  `bitbucket.host` configuration option, and to the hosts listed in the new
-  `auth.hosts` configuration option. Previously, they were sent to whichever
-  host a remote or a lockfile record named. If you install packages from a
-  server of your own, such as a GitHub Enterprise server, add it to
-  `auth.hosts`; renv says so when it leaves credentials out of a request.
+  service, and to the host named by the `github.host`, `gitlab.host` or
+  `bitbucket.host` configuration option. Previously, they were sent to
+  whichever host a remote or a lockfile record named. If you install packages
+  from a server of your own, such as a GitHub Enterprise server, set that
+  option to the server's address; renv says so when it leaves credentials out
+  of a request. A project using more than one such server can name the server
+  for each package with the `renv.auth` option; see
+  `vignette("package-install", package = "renv")`.
 
 * `GITLAB_PAT` is now sent as `Authorization: Bearer <token>`, rather than in
   a `Private-Token` header. This only matters if you also use the

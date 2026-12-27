@@ -749,18 +749,8 @@ test_that("credentials from the environment go only to the public and configured
   expect_equal(renv_download_auth("https://GitLab.com/api/v4/projects/u%2Fr", "gitlab"), gitlab)
   expect_equal(renv_download_auth("https://GitLab.com.example.com/api/v4/projects/u%2Fr", "gitlab"), character())
 
-  # further hosts, for projects using more than one server
-  renv_scope_options(renv.config.auth.hosts = c("one.example.com", "http://two.example.com"))
-
-  expect_equal(renv_download_auth("https://one.example.com/api/v3/repos/u/r", "github"), github)
-  expect_equal(renv_download_auth("https://one.example.com/api/v4/projects/u%2Fr", "gitlab"), gitlab)
-  expect_equal(renv_download_auth("http://two.example.com/api/v3/repos/u/r", "github"), github)
-  expect_equal(renv_download_auth("https://github.example.com/api/v3/repos/u/r", "github"), github)
-  expect_equal(renv_download_auth("http://one.example.com/api/v3/repos/u/r", "github"), character())
-  expect_equal(renv_download_auth("https://three.example.com/api/v3/repos/u/r", "github"), character())
-
   # a host given by its IPv6 address
-  renv_scope_options(renv.config.auth.hosts = "https://[fd00::1]:8443")
+  renv_scope_options(renv.config.gitlab.host = "https://[fd00::1]:8443")
 
   expect_equal(renv_download_auth("https://[fd00::1]:8443/api/v4/projects/u%2Fr", "gitlab"), gitlab)
   expect_equal(renv_download_auth("https://[fd00::1]:9443/api/v4/projects/u%2Fr", "gitlab"), character())
@@ -785,7 +775,7 @@ test_that("credentials that were not sent to a host are reported once", {
   url <- "https://github.example.com/api/v3/repos/u/r"
   output <- capture.output(invisible(renv_download_auth(url, "github")))
   expect_match(output, "https://github.example.com", fixed = TRUE, all = FALSE)
-  expect_match(output, "'auth.hosts'", fixed = TRUE, all = FALSE)
+  expect_match(output, "'github.host'", fixed = TRUE, all = FALSE)
 
   # the same host again, as when a download first asks for its size
   output <- capture.output(invisible(renv_download_auth(url, "github")))

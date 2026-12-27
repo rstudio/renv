@@ -1043,9 +1043,8 @@ renv_download_auth_trusted <- function(url, type) {
 
   # compare without the path, since the host's API and the archives it
   # serves can live under different paths
-  hosts <- c(host, config$auth.hosts())
   origin <- renv_download_auth_origin(url)
-  !is.na(origin) && origin %in% map_chr(hosts, renv_download_auth_origin)
+  !is.na(origin) && identical(origin, renv_download_auth_origin(host))
 
 }
 
@@ -1113,10 +1112,12 @@ renv_download_auth_untrusted_report <- function(url, type) {
   }
 
   fmt <- "- %s credentials were not sent to '%s', as renv is not configured to use this host."
-  writeLines(c(
-    sprintf(fmt, label, origin),
-    "- Add this host to the 'auth.hosts' option if it should receive them; see `?renv::config`."
-  ))
+  sent <- sprintf(fmt, label, origin)
+
+  fmt <- "- Set the '%s.host' option if this host should receive them; see `?renv::config`."
+  advice <- sprintf(fmt, type)
+
+  writeLines(c(sent, advice))
 
 }
 

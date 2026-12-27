@@ -342,12 +342,12 @@ In particular, environment variables are used to record and transfer the require
 
 These credentials can be stored in e.g. `.Renviron`, or can be set in your R session through other means as appropriate.
 
-renv sends the GitHub, GitLab and Bitbucket credentials only to the public host for each service (for example, `api.github.com`), to the host named by the `github.host`, `gitlab.host` or `bitbucket.host` configuration option, and to the hosts listed in the `auth.hosts` configuration option.
+renv sends the GitHub, GitLab and Bitbucket credentials only to the public host for each service (for example, `api.github.com`), and to the host named by the `github.host`, `gitlab.host` or `bitbucket.host` configuration option.
 The credentials for Git remotes are passed to `git`, and are not limited in this way.
-If your packages live on a server of your own, add it to `auth.hosts`, so that renv authenticates with it:
+If your packages live on a server of your own, set that option to the server's address, so that renv authenticates with it:
 
 ```{r}
-options(renv.config.auth.hosts = "github.example.com")
+options(renv.config.github.host = "github.example.com/api/v3")
 ```
 
 See `?renv::config` for more details.
@@ -376,6 +376,23 @@ options(renv.auth.MyPackage = function(record) {
    list(GITHUB_PAT = "<pat>")
 })
 ```
+
+Since renv sends credentials only to the public and configured hosts, a package that lives on a server other than the one named by `github.host` also needs that server named.
+The configuration options can be set with environment variables as well, so `renv.auth` can name the server for a package alongside its credentials:
+
+```{r}
+options(renv.auth = list(
+  MyPackage = list(
+    GITHUB_PAT              = "<pat>",
+    RENV_CONFIG_GITHUB_HOST = "github.example.com/api/v3"
+  )
+))
+```
+
+While renv retrieves `MyPackage`, it then treats `github.example.com` as the configured GitHub host, and sends that package's token to it.
+The variables for GitLab and Bitbucket are `RENV_CONFIG_GITLAB_HOST` and `RENV_CONFIG_BITBUCKET_HOST`.
+An R option takes precedence over its environment variable, so this has no effect while `renv.config.github.host` is set as an R option; set your usual server with the environment variable instead.
+Write the server's address out, rather than taking it from the record, so that credentials only go to servers you have named.
 
 For packages installed from Git remotes, renv will attempt to use `git` from the command line to download and restore the associated package.
 Hence, it is recommended that authentication is done through SSH keys when possible.

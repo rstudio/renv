@@ -49,15 +49,13 @@ The following renv configuration options are available:
 
 \subsection{renv.config.activate.prompt}{Automatically prompt the user to activate the current project, if it does not appear to already be activated? This is mainly useful to help ensure that calls to \code{renv::snapshot()} and \code{renv::restore()} use the project library. See \code{?renv::activate} for more details.
 Defaults to \code{TRUE}.}
-\subsection{renv.config.auth.hosts}{A character vector of hosts that renv may send your GitHub, GitLab and Bitbucket credentials to, in addition to the public host for each service and the hosts named by \code{github.host}, \code{gitlab.host} and \code{bitbucket.host}. Use this when your project installs packages from more than one server of your own. A host is given as, for example, \code{"github.example.com"}; \code{https} is assumed unless the host is written with a scheme.
-Defaults to \code{NULL}.}
 \subsection{renv.config.autoloader.enabled}{Enable the renv auto-loader? When \code{FALSE}, renv will not automatically load a project containing an renv autoloader within its \code{.Rprofile}. In addition, renv will not write out the project auto-loader in calls to \code{renv::init()}.
 Defaults to \code{TRUE}.}
 \subsection{renv.config.auto.snapshot}{Automatically snapshot changes to the project library when the project dependencies change?
 Defaults to \code{FALSE}.}
 \subsection{renv.config.bioconductor.init}{The default value to be used for the \code{bioconductor} parameter in calls to \code{renv::init()}. This can be used if you'd like to automatically enable or disable Bioconductor by default for newly-initialized \code{renv} projects. See the documentation in \code{?renv::init} for more details.
 Defaults to \code{NULL}.}
-\subsection{renv.config.bitbucket.host}{The default Bitbucket host to be used during package retrieval. The credentials in \code{BITBUCKET_USER} and \code{BITBUCKET_PASSWORD} are sent only to this host, to \code{api.bitbucket.org} and \code{bitbucket.org}, and to the hosts in \code{auth.hosts}.
+\subsection{renv.config.bitbucket.host}{The default Bitbucket host to be used during package retrieval. The credentials in \code{BITBUCKET_USER} and \code{BITBUCKET_PASSWORD} are sent only to this host, and to \code{api.bitbucket.org} and \code{bitbucket.org}.
 Defaults to \code{"api.bitbucket.org/2.0"}.}
 \subsection{renv.config.copy.method}{The method to use when attempting to copy directories. See \strong{Copy Methods} for more information.
 Defaults to \code{"auto"}.}
@@ -81,9 +79,9 @@ Defaults to \code{"*"}.}
 Defaults to \code{NULL}.}
 \subsection{renv.config.filebacked.cache}{Enable the renv file-backed cache? When enabled, renv will cache the contents of files that are read (e.g. DESCRIPTION files) in memory, thereby avoiding re-reading the file contents from the filesystem if the file has not changed. renv uses the file \code{mtime} to determine if the file has changed; consider disabling this if \code{mtime} is unreliable on your system.
 Defaults to \code{TRUE}.}
-\subsection{renv.config.github.host}{The default GitHub host to be used during package retrieval. The token in \code{GITHUB_PAT} is sent only to this host, to \code{api.github.com} and \code{raw.githubusercontent.com}, and to the hosts in \code{auth.hosts}.
+\subsection{renv.config.github.host}{The default GitHub host to be used during package retrieval. The token in \code{GITHUB_PAT} is sent only to this host, and to \code{api.github.com} and \code{raw.githubusercontent.com}.
 Defaults to \code{"api.github.com"}.}
-\subsection{renv.config.gitlab.host}{The default GitLab host to be used during package retrieval. The token in \code{GITLAB_PAT} is sent only to this host, to \code{gitlab.com}, and to the hosts in \code{auth.hosts}.
+\subsection{renv.config.gitlab.host}{The default GitLab host to be used during package retrieval. The token in \code{GITLAB_PAT} is sent only to this host, and to \code{gitlab.com}.
 Defaults to \code{"gitlab.com"}.}
 \subsection{renv.config.hydrate.libpaths}{A character vector of library paths, to be used by \code{\link[=hydrate]{hydrate()}} when attempting to hydrate projects. When empty, the default set of library paths (as documented in \code{?renv::hydrate}) are used instead. See \code{\link[=hydrate]{hydrate()}} for more details.
 Defaults to \code{NULL}.}
