@@ -635,7 +635,7 @@ renv_remotes_resolve_github_modules <- function(host, user, repo, subdir, sha) {
 
 }
 
-renv_remotes_resolve_github_description <- function(url, host, user, repo, subdir, sha) {
+renv_remotes_resolve_github_description <- function(host, user, repo, subdir, sha) {
 
   # form DESCRIPTION path
   subdir <- subdir %||% ""
@@ -650,10 +650,7 @@ renv_remotes_resolve_github_description <- function(url, host, user, repo, subdi
   renv_scope_auth(repo)
 
   # add headers
-  headers <- c(
-    Accept = "application/vnd.github.raw",
-    renv_download_auth_github(url)
-  )
+  headers <- c(Accept = "application/vnd.github.raw")
 
   # get the DESCRIPTION contents
   fmt <- "%s/repos/%s/%s/contents/%s?ref=%s"
@@ -747,7 +744,7 @@ renv_remotes_resolve_github <- function(remote) {
   url <- paste(parts, collapse = "/")
 
   # read DESCRIPTION
-  desc <- renv_remotes_resolve_github_description(url, host, user, repo, subdir, sha)
+  desc <- renv_remotes_resolve_github_description(host, user, repo, subdir, sha)
 
   list(
     Package        = desc$Package,

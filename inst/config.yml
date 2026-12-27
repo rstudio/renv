@@ -8,6 +8,17 @@
     that calls to `renv::snapshot()` and `renv::restore()` use the project
     library. See `?renv::activate` for more details.
 
+- name: "auth.hosts"
+  type: "character[*]"
+  default: ~
+  description: >
+    A character vector of hosts that renv may send your GitHub, GitLab and
+    Bitbucket credentials to, in addition to the public host for each service
+    and the hosts named by `github.host`, `gitlab.host` and `bitbucket.host`.
+    Use this when your project installs packages from more than one server
+    of your own. A host is given as, for example, `"github.example.com"`;
+    `https` is assumed unless the host is written with a scheme.
+
 - name: "autoloader.enabled"
   type: "logical[1]"
   default: true
@@ -37,7 +48,9 @@
   type: "character[1]"
   default: "api.bitbucket.org/2.0"
   description: >
-    The default Bitbucket host to be used during package retrieval.
+    The default Bitbucket host to be used during package retrieval. The
+    credentials in `BITBUCKET_USER` and `BITBUCKET_PASSWORD` are sent only to
+    this host, to bitbucket.org, and to the hosts in `auth.hosts`.
 
 - name: "copy.method"
   type: "*"
@@ -156,13 +169,17 @@
   type: "character[1]"
   default: "api.github.com"
   description: >
-    The default GitHub host to be used during package retrieval.
+    The default GitHub host to be used during package retrieval. The token in
+    `GITHUB_PAT` is sent only to this host, to github.com, and to the hosts in
+    `auth.hosts`.
 
 - name: "gitlab.host"
   type: "character[1]"
   default: "gitlab.com"
   description: >
-    The default GitLab host to be used during package retrieval.
+    The default GitLab host to be used during package retrieval. The token in
+    `GITLAB_PAT` is sent only to this host, to gitlab.com, and to the hosts in
+    `auth.hosts`.
 
 - name: "hydrate.libpaths"
   type: "character[*]"

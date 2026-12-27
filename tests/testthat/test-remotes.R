@@ -198,6 +198,38 @@ test_that("custom hosts can be supplied", {
 
 })
 
+test_that("a GitHub DESCRIPTION request leaves credentials to the download", {
+
+  renv_scope_envvars(GITHUB_PAT = "github-token")
+
+  # credentials added here would be sent to the host whatever it is; the
+  # download chooses them for the URL it is given
+  request <- NULL
+  renv_scope_binding(
+    envir = asNamespace("renv"),
+    symbol = "download",
+    replacement = function(url, destfile, type = NULL, headers = NULL, ...) {
+      request <<- list(url = url, type = type, headers = headers)
+      writeLines(c("Package: bread", "Version: 1.0.0"), con = destfile)
+      destfile
+    }
+  )
+
+  desc <- renv_remotes_resolve_github_description(
+    host   = "github.example.com/api/v3",
+    user   = "user",
+    repo   = "bread",
+    subdir = NULL,
+    sha    = "abc123"
+  )
+
+  expect_equal(desc$Package, "bread")
+  expect_equal(request$type, "github")
+  expect_equal(request$headers, c(Accept = "application/vnd.github.raw"))
+  expect_match(request$url, "^https://github[.]example[.]com/api/v3/repos/user/bread/")
+
+})
+
 test_that("paths specified with '.' are treated as local", {
 
   renv_tests_scope()

@@ -15,6 +15,15 @@ config <- list(
     )
   },
 
+  auth.hosts = function(..., default = NULL) {
+    renv_config_get(
+      name    = "auth.hosts",
+      type    = "character[*]",
+      default = default,
+      args    = list(...)
+    )
+  },
+
   autoloader.enabled = function(..., default = TRUE) {
     renv_config_get(
       name    = "autoloader.enabled",

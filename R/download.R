@@ -1011,13 +1011,103 @@ renv_download_auth_type <- function(url) {
 renv_download_auth <- function(url, type) {
 
   type <- tolower(type %||% renv_download_auth_type(url))
+  if (!type %in% c("bitbucket", "github", "gitlab"))
+    return(character())
+
+  # a remote or a lockfile record can name any host, so the credentials in
+  # the environment go only to the hosts renv was configured to use
+  if (!renv_download_auth_trusted(url, type))
+    return(renv_download_auth_untrusted(url, type))
+
   switch(
     type,
     bitbucket = renv_download_auth_bitbucket(),
-    github = renv_download_auth_github(url),
-    gitlab = renv_download_auth_gitlab(),
-    character()
+    github    = renv_download_auth_github(url),
+    gitlab    = renv_download_auth_gitlab()
   )
+
+}
+
+renv_download_auth_trusted <- function(url, type) {
+
+  # the public hosts
+  if (identical(renv_download_auth_type(url), type))
+    return(TRUE)
+
+  host <- switch(
+    type,
+    bitbucket = config$bitbucket.host(),
+    github    = config$github.host(),
+    gitlab    = config$gitlab.host()
+  )
+
+  # compare without the path, since the host's API and the archives it
+  # serves can live under different paths
+  hosts <- c(host, config$auth.hosts())
+  origin <- renv_download_auth_origin(url)
+  !is.na(origin) && origin %in% map_chr(hosts, renv_download_auth_origin)
+
+}
+
+renv_download_auth_origin <- function(url) {
+
+  # accept only a plain 'scheme://host[:port]' followed by a path, so that a
+  # URL which tools could read as naming two different hosts matches neither
+  pattern <- "^(https?://[a-z0-9._-]+(:[0-9]+)?)(/.*)?$"
+  url <- tolower(renv_retrieve_origin(url))
+  if (!grepl(pattern, url, perl = TRUE))
+    return(NA_character_)
+
+  sub(pattern, "\\1", url, perl = TRUE)
+
+}
+
+renv_download_auth_untrusted <- function(url, type) {
+
+  # git's credential store is keyed by host, so whatever it holds for this
+  # host was stored for it
+  if (type == "github") {
+    token <- renv_download_auth_github_gitcreds(url)
+    if (!is.null(token))
+      return(c("Authorization" = paste("token", token)))
+  }
+
+  withheld <- switch(
+    type,
+    bitbucket = renv_download_auth_bitbucket(),
+    github    = renv_bootstrap_github_token(),
+    gitlab    = renv_download_auth_gitlab()
+  )
+
+  if (length(withheld))
+    renv_download_auth_untrusted_report(url, type)
+
+  character()
+
+}
+
+renv_download_auth_untrusted_report <- function(url, type) {
+
+  # a single download asks for credentials several times
+  origin <- renv_download_auth_origin(url) %NA% url
+  key <- paste(type, origin)
+  if (key %in% the$download_auth_reported)
+    return(invisible())
+
+  the$download_auth_reported <- c(the$download_auth_reported, key)
+
+  label <- switch(
+    type,
+    bitbucket = "Bitbucket",
+    github    = "GitHub",
+    gitlab    = "GitLab"
+  )
+
+  fmt <- "- %s credentials were not sent to '%s', as renv is not configured to use this host."
+  writef(fmt, label, origin)
+
+  fmt <- "- Add this host to the 'auth.hosts' option if it should receive them; see `?renv::config`."
+  writef(fmt)
 
 }
 
@@ -1057,33 +1147,9 @@ renv_download_auth_github_token <- function(url) {
     return(token)
 
   # if gitcreds is available, try to use it
-  gitcreds <-
-    getOption("renv.gitcreds.enabled", default = TRUE) &&
-    requireNamespace("gitcreds", quietly = TRUE)
-
-  if (gitcreds) {
-
-    # ensure URL has protocol pre-pended
-    url <- renv_retrieve_origin(url)
-
-    # use 'github.com' for credentials instead of 'api.github.com'
-    url <- sub("https://api.github.com", "https://github.com", url, fixed = TRUE)
-
-    # request credentials for URL
-    dlog("download", "requesting git credentials for url '%s'", url)
-    creds <- tryCatch(
-      gitcreds::gitcreds_get(url),
-      error = function(cnd) {
-        warning(conditionMessage(cnd))
-        NULL
-      }
-    )
-
-    # use if available
-    if (!is.null(creds))
-      return(creds$password)
-
-  }
+  token <- renv_download_auth_github_gitcreds(url)
+  if (!is.null(token))
+    return(token)
 
   # ask the user to set a GITHUB_PAT
   if (once()) {
@@ -1096,13 +1162,44 @@ renv_download_auth_github_token <- function(url) {
 
 }
 
+renv_download_auth_github_gitcreds <- function(url) {
+
+  enabled <-
+    getOption("renv.gitcreds.enabled", default = TRUE) &&
+    requireNamespace("gitcreds", quietly = TRUE)
+
+  if (!enabled)
+    return(NULL)
+
+  # ensure URL has protocol pre-pended
+  url <- renv_retrieve_origin(url)
+
+  # use 'github.com' for credentials instead of 'api.github.com'
+  url <- sub("https://api.github.com", "https://github.com", url, fixed = TRUE)
+
+  # request credentials for URL
+  dlog("download", "requesting git credentials for url '%s'", url)
+  creds <- tryCatch(
+    gitcreds::gitcreds_get(url),
+    error = function(cnd) {
+      warning(conditionMessage(cnd))
+      NULL
+    }
+  )
+
+  creds$password
+
+}
+
 renv_download_auth_gitlab <- function() {
 
   pat <- Sys.getenv("GITLAB_PAT", unset = NA)
   if (is.na(pat))
     return(character())
 
-  c("Private-Token" = pat)
+  # sent as 'Authorization' rather than 'Private-Token', since curl drops
+  # only the former when a redirect leads to another host
+  c("Authorization" = paste("Bearer", pat))
 
 }
 

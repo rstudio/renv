@@ -1180,7 +1180,7 @@ renv_graph_description_remote <- function(record) {
     user <- sub(pattern, "\\1", url, perl = TRUE)
     repo <- sub(pattern, "\\2", url, perl = TRUE)
     host <- "api.github.com"
-    catch(renv_remotes_resolve_github_description(url, host, user, repo, subdir, sha))
+    catch(renv_remotes_resolve_github_description(host, user, repo, subdir, sha))
   }
 
   if (is.null(desc) || inherits(desc, "error"))
@@ -1272,10 +1272,7 @@ renv_graph_description_github <- function(record) {
   subdir <- record$RemoteSubdir
   sha    <- record$RemoteSha
 
-  origin <- fsub("api.github.com", "github.com", renv_retrieve_origin(host))
-  url <- paste(c(origin, user, repo), collapse = "/")
-
-  desc <- renv_remotes_resolve_github_description(url, host, user, repo, subdir, sha)
+  desc <- renv_remotes_resolve_github_description(host, user, repo, subdir, sha)
   as.list(desc)
 
 }
