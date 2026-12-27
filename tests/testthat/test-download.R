@@ -647,34 +647,6 @@ test_that("parallel downloads fail for a transfer that was cut short", {
 
 })
 
-test_that("a parallel transfer that fails before data arrives leaves an earlier download", {
-  skip_on_cran()
-  skip_if_not_installed("webfakes")
-
-  skip_if(is.null(renv_download_parallel_supported_curl()), "curl can't download in parallel")
-
-  renv_scope_tempdir()
-  dir.create("pkg")
-  writeLines(c("Package: pkg", "Version: 1.0.0"), con = "pkg/DESCRIPTION")
-  tar("pkg_1.0.0.tar.gz", files = "pkg", compression = "gzip", tar = "internal")
-
-  # nothing answers at this address once the server has stopped
-  server <- webfakes::new_app_process(webfakes::new_app())
-  url <- server$url("/pkg_1.0.0.tar.gz")
-  server$stop()
-
-  destfile <- file.path(renv_scope_tempfile("renv-parallel-earlier-"), "pkg_1.0.0.tar.gz")
-  ensure_parent_directory(destfile)
-  file.copy("pkg_1.0.0.tar.gz", destfile)
-
-  # curl creates its file only once data arrives, so the earlier download is
-  # still whole, and is judged as before
-  ok <- renv_download_parallel_curl(c(pkg = url), destfile, "repository")
-  expect_equal(ok, c(pkg = TRUE))
-  expect_equal(file.size(destfile), file.size("pkg_1.0.0.tar.gz"))
-
-})
-
 test_that("credentials from the environment go only to the public and configured hosts", {
 
   renv_scope_envvars(
@@ -828,7 +800,7 @@ test_that("a download sends credentials to a host only once it is configured", {
     res$send(paste(tolower(names(req$headers)), collapse = "\n"))
   })
 
-  server <- webfakes::local_app_process(app)
+  server <- renv_tests_scope_server(app)
   url <- server$url("/api/v4/headers")
 
   renv_scope_envvars(GITLAB_PAT = "gitlab-token")
@@ -861,11 +833,11 @@ test_that("a batch of downloads sends credentials only to its configured hosts",
 
   app <- webfakes::new_app()
   app$get("/api/v4/headers", headers)
-  configured <- webfakes::local_app_process(app)
+  configured <- renv_tests_scope_server(app)
 
   app <- webfakes::new_app()
   app$get("/api/v4/headers", headers)
-  other <- webfakes::local_app_process(app)
+  other <- renv_tests_scope_server(app)
 
   renv_scope_envvars(GITLAB_PAT = "gitlab-token")
   renv_scope_options(renv.config.gitlab.host = configured$url("/"))
@@ -943,7 +915,7 @@ test_that("credentials are not forwarded when a host redirects to another", {
 
   app <- webfakes::new_app()
   app$get("/landed", headers)
-  elsewhere <- webfakes::local_app_process(app)
+  elsewhere <- renv_tests_scope_server(app)
 
   # another host, as far as the downloader can tell
   location <- sub("127.0.0.1", "localhost", elsewhere$url("/landed"), fixed = TRUE)
@@ -955,7 +927,7 @@ test_that("credentials are not forwarded when a host redirects to another", {
     res$redirect(req$app$locals$location)
   })
 
-  server <- webfakes::local_app_process(app)
+  server <- renv_tests_scope_server(app)
 
   renv_scope_envvars(GITLAB_PAT = "gitlab-token")
   renv_scope_options(renv.config.gitlab.host = server$url("/"))
@@ -1053,5 +1025,33 @@ test_that("git credentials are looked up for the host that will receive them", {
   log <- readLines(logfile, warn = FALSE)
   expect_match(log, "requesting git credentials", fixed = TRUE, all = FALSE)
   expect_false(any(grepl("secret", c(log, output, the$download_auth_reported), fixed = TRUE)))
+
+})
+
+test_that("a parallel transfer that fails before data arrives leaves an earlier download", {
+  skip_on_cran()
+  skip_if_not_installed("webfakes")
+
+  skip_if(is.null(renv_download_parallel_supported_curl()), "curl can't download in parallel")
+
+  renv_scope_tempdir()
+  dir.create("pkg")
+  writeLines(c("Package: pkg", "Version: 1.0.0"), con = "pkg/DESCRIPTION")
+  tar("pkg_1.0.0.tar.gz", files = "pkg", compression = "gzip", tar = "internal")
+
+  # nothing answers at this address once the server has stopped
+  server <- webfakes::new_app_process(webfakes::new_app())
+  url <- server$url("/pkg_1.0.0.tar.gz")
+  server$stop()
+
+  destfile <- file.path(renv_scope_tempfile("renv-parallel-earlier-"), "pkg_1.0.0.tar.gz")
+  ensure_parent_directory(destfile)
+  file.copy("pkg_1.0.0.tar.gz", destfile)
+
+  # curl creates its file only once data arrives, so the earlier download is
+  # still whole, and is judged as before
+  ok <- renv_download_parallel_curl(c(pkg = url), destfile, "repository")
+  expect_equal(ok, c(pkg = TRUE))
+  expect_equal(file.size(destfile), file.size("pkg_1.0.0.tar.gz"))
 
 })
