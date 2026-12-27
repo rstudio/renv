@@ -103,8 +103,8 @@
       The following package(s) are out of sync [lockfile != library]:
       
       # CRAN ---
-      - egg       [2.0.0 != 1.0.0]
-      - oatmeal   [0.9.0 != 1.0.0]
+      - egg       downgrade [2.0.0 != 1.0.0]
+      - oatmeal   upgrade   [0.9.0 != 1.0.0]
       
       See `?renv::status` for advice on resolving these issues.
 
@@ -130,7 +130,7 @@
       The following package(s) are out of sync [lockfile != library]:
       
       # CRAN ---
-      - bread   [1.0.0 != 0.1.0]
+      - bread   downgrade [1.0.0 != 0.1.0]
       
       See `?renv::status` for advice on resolving these issues.
 

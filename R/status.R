@@ -394,8 +394,22 @@ renv_status_check_synchronized <- function(lockfile, library) {
     return(TRUE)
 
   pkgs <- names(actions[actions %in% rest])
-  formatter <- function(lhs, rhs)
-    renv_record_format_pair(lhs, rhs, separator = "!=")
+  formatter <- function(lhs, rhs) {
+    before <- lhs$Version
+    after <- rhs$Version
+    change <- if (renv_version_valid(before) && renv_version_valid(after))
+      renv_version_compare(before, after)
+    else
+      0L
+
+    label <- case(
+      change < 0L ~ "upgrade",
+      change > 0L ~ "downgrade",
+      "other"
+    )
+    detail <- renv_record_format_pair(lhs, rhs, separator = "!=")
+    sprintf("%-9s %s", label, detail)
+  }
 
   renv_pretty_print_records_pair(
     preamble = "The following package(s) are out of sync [lockfile != library]:",
