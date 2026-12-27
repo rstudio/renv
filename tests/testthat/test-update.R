@@ -1386,3 +1386,94 @@ test_that("update() stops when an update needs a version that no repository has"
   expect_equal(renv_package_version("pita"), "2.0.0")
 
 })
+
+# https://github.com/rstudio/renv/issues/1876
+test_that("update(lock = TRUE) does not add non-dependency packages to the lockfile", {
+
+  skip_on_cran()
+
+  descriptions <- list(
+    "Package: bread\nVersion: 1.0.0",
+    "Package: bread\nVersion: 2.0.0",
+    "Package: jam\nVersion: 1.0.0",
+    "Package: toast\nVersion: 1.0.0\nImports: bread",
+    "Package: toast\nVersion: 2.0.0\nImports: bread, jam",
+    "Package: spatial\nVersion: 1.0.0",
+    "Package: spatial\nVersion: 2.0.0"
+  )
+
+  # explicit snapshot mode: unused installed packages stay out of renv.lock,
+  # while updated project dependencies and their new dependencies are locked
+  local({
+    project <- renv_tests_scope(isolated = TRUE)
+    renv_scope_options(renv.index.enabled = FALSE)
+    renv_tests_scope_repos_custom(descriptions)
+
+    writeLines(c("Type: Project", "Imports: toast"), "DESCRIPTION")
+    init(bare = TRUE, settings = list(snapshot.type = "explicit"))
+    install(c("toast@1.0.0", "spatial@1.0.0"), prompt = FALSE)
+    snapshot(prompt = FALSE)
+
+    update(prompt = FALSE, lock = TRUE)
+    expect_equal(renv_package_version("toast"), "2.0.0")
+    expect_equal(renv_package_version("bread"), "2.0.0")
+    expect_equal(renv_package_version("jam"), "1.0.0")
+    expect_equal(renv_package_version("spatial"), "2.0.0")
+
+    records <- renv_lockfile_records(renv_lockfile_load(project = project))
+    expect_setequal(names(records), c("bread", "jam", "toast"))
+    expect_equal(records$toast$Version, "2.0.0")
+    expect_equal(records$bread$Version, "2.0.0")
+    expect_equal(records$jam$Version, "1.0.0")
+    expect_true(quietly(status(project = project))$synchronized)
+  })
+
+  # excluding a direct dependency from updating still allows its updated
+  # transitive dependency to be recorded when no renv.lock entry exists yet
+  local({
+    project <- renv_tests_scope(isolated = TRUE)
+    renv_scope_options(renv.index.enabled = FALSE)
+    renv_tests_scope_repos_custom(descriptions)
+
+    writeLines(c("Type: Project", "Imports: toast"), "DESCRIPTION")
+    init(bare = TRUE, settings = list(snapshot.type = "explicit"))
+    unlink(renv_lockfile_path(project))
+    install(c("toast@1.0.0", "bread@1.0.0"), prompt = FALSE)
+    expect_equal(renv_package_version("bread"), "1.0.0")
+
+    update(exclude = "toast", prompt = FALSE, lock = TRUE)
+    expect_equal(renv_package_version("toast"), "1.0.0")
+    expect_equal(renv_package_version("bread"), "2.0.0")
+
+    expect_true(file.exists(renv_lockfile_path(project)))
+    records <- renv_lockfile_records(renv_lockfile_load(project = project))
+    expect_setequal(names(records), "bread")
+    expect_equal(records$bread$Version, "2.0.0")
+  })
+
+  # implicit snapshot mode: selectively updating a non-dependency package
+  # leaves the lockfile unchanged, whereas a package already recorded in
+  # the lockfile is updated
+  local({
+    project <- renv_tests_scope("toast", isolated = TRUE)
+    renv_scope_options(renv.index.enabled = FALSE)
+    renv_tests_scope_repos_custom(descriptions)
+
+    init(bare = TRUE, settings = list(snapshot.type = "implicit"))
+    install(c("toast@1.0.0", "spatial@1.0.0"), prompt = FALSE)
+    snapshot(prompt = FALSE)
+
+    update("spatial", prompt = FALSE, lock = TRUE)
+    expect_equal(renv_package_version("spatial"), "2.0.0")
+    records <- renv_lockfile_records(renv_lockfile_load(project = project))
+    expect_setequal(names(records), c("bread", "toast"))
+
+    # a package explicitly recorded in the lockfile via install(lock = TRUE)
+    # is updated when update(lock = TRUE) runs
+    install("spatial@1.0.0", prompt = FALSE, lock = TRUE)
+    update("spatial", prompt = FALSE, lock = TRUE)
+    records <- renv_lockfile_records(renv_lockfile_load(project = project))
+    expect_equal(records$spatial$Version, "2.0.0")
+  })
+
+})
