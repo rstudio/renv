@@ -377,7 +377,7 @@ options(renv.auth.MyPackage = function(record) {
 })
 ```
 
-`renv.auth` changes the credentials used for a package, not the hosts that may receive them.
+Giving a package a token of its own with `renv.auth` does not make another server one that may receive it.
 If your project installs packages from more than one server of your own, supply the credentials for the other servers with the `renv.download.headers` option, described under "Custom headers" below.
 
 For packages installed from Git remotes, renv will attempt to use `git` from the command line to download and restore the associated package.

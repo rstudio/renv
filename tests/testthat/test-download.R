@@ -912,6 +912,9 @@ test_that("a batch of downloads sends credentials only to its configured hosts",
           c(Authorization = "Bearer custom-token")
       })
 
+      # so that a notice for this host would be printed again
+      the$download_auth_reported <- NULL
+
       output <- capture.output(
         switch(
           method,
