@@ -342,7 +342,8 @@ In particular, environment variables are used to record and transfer the require
 
 These credentials can be stored in e.g. `.Renviron`, or can be set in your R session through other means as appropriate.
 
-renv sends these credentials only to the public host for each service (for example, `api.github.com`), to the host named by the `github.host`, `gitlab.host` or `bitbucket.host` configuration option, and to the hosts listed in the `auth.hosts` configuration option.
+renv sends the GitHub, GitLab and Bitbucket credentials only to the public host for each service (for example, `api.github.com`), to the host named by the `github.host`, `gitlab.host` or `bitbucket.host` configuration option, and to the hosts listed in the `auth.hosts` configuration option.
+The credentials for Git remotes are passed to `git`, and are not limited in this way.
 If your packages live on a server of your own, add it to `auth.hosts`, so that renv authenticates with it:
 
 ```{r}

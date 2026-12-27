@@ -1103,11 +1103,13 @@ renv_download_auth_untrusted_report <- function(url, type) {
     gitlab    = "GitLab"
   )
 
+  # written directly, since the requests made while resolving a remote are
+  # quiet, and one that fails for want of credentials should say why
   fmt <- "- %s credentials were not sent to '%s', as renv is not configured to use this host."
-  writef(fmt, label, origin)
-
-  fmt <- "- Add this host to the 'auth.hosts' option if it should receive them; see `?renv::config`."
-  writef(fmt)
+  writeLines(c(
+    sprintf(fmt, label, origin),
+    "- Add this host to the 'auth.hosts' option if it should receive them; see `?renv::config`."
+  ))
 
 }
 
@@ -1174,8 +1176,9 @@ renv_download_auth_github_gitcreds <- function(url) {
   # ensure URL has protocol pre-pended
   url <- renv_retrieve_origin(url)
 
-  # use 'github.com' for credentials instead of 'api.github.com'
-  url <- sub("https://api.github.com", "https://github.com", url, fixed = TRUE)
+  # use 'github.com' for credentials instead of 'api.github.com'; match the
+  # whole host, so that a host which only begins this way keeps its own name
+  url <- sub("^https://api[.]github[.]com(/|$)", "https://github.com\\1", url)
 
   # request credentials for URL
   dlog("download", "requesting git credentials for url '%s'", url)

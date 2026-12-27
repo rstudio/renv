@@ -198,12 +198,19 @@ test_that("custom hosts can be supplied", {
 
 })
 
-test_that("a GitHub DESCRIPTION request leaves credentials to the download", {
+test_that("a GitHub DESCRIPTION request carries credentials only for a configured host", {
 
-  renv_scope_envvars(GITHUB_PAT = "github-token")
+  renv_scope_envvars(
+    GITHUB_PAT   = "github-token",
+    GITHUB_TOKEN = NULL,
+    GH_TOKEN     = NULL
+  )
 
-  # credentials added here would be sent to the host whatever it is; the
-  # download chooses them for the URL it is given
+  renv_scope_options(renv.gitcreds.enabled = FALSE)
+  defer(the$download_auth_reported <- NULL)
+
+  # the request's own headers are all that a download made through
+  # 'renv.download.override' receives
   request <- NULL
   renv_scope_binding(
     envir = asNamespace("renv"),
@@ -216,7 +223,7 @@ test_that("a GitHub DESCRIPTION request leaves credentials to the download", {
   )
 
   desc <- renv_remotes_resolve_github_description(
-    host   = "github.example.com/api/v3",
+    host   = "api.github.com",
     user   = "user",
     repo   = "bread",
     subdir = NULL,
@@ -225,8 +232,23 @@ test_that("a GitHub DESCRIPTION request leaves credentials to the download", {
 
   expect_equal(desc$Package, "bread")
   expect_equal(request$type, "github")
-  expect_equal(request$headers, c(Accept = "application/vnd.github.raw"))
+  expect_match(request$url, "^https://api[.]github[.]com/repos/user/bread/")
+  expect_equal(request$headers[["Authorization"]], "token github-token")
+
+  # a host named only by the remote
+  output <- capture.output(
+    renv_remotes_resolve_github_description(
+      host   = "github.example.com/api/v3",
+      user   = "user",
+      repo   = "bread",
+      subdir = NULL,
+      sha    = "abc123"
+    )
+  )
+
+  expect_match(output, "https://github.example.com", fixed = TRUE, all = FALSE)
   expect_match(request$url, "^https://github[.]example[.]com/api/v3/repos/user/bread/")
+  expect_equal(request$headers, c(Accept = "application/vnd.github.raw"))
 
 })
 
