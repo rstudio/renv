@@ -87,7 +87,9 @@ for more details. Defaults to `NULL`.
 
 ### renv.config.bitbucket.host
 
-The default Bitbucket host to be used during package retrieval. Defaults
+The default Bitbucket host to be used during package retrieval. The
+credentials in `BITBUCKET_USER` and `BITBUCKET_PASSWORD` are sent only
+to this host, and to `api.bitbucket.org` and `bitbucket.org`. Defaults
 to `"api.bitbucket.org/2.0"`.
 
 ### renv.config.copy.method
@@ -197,13 +199,15 @@ your system. Defaults to `TRUE`.
 
 ### renv.config.github.host
 
-The default GitHub host to be used during package retrieval. Defaults to
-`"api.github.com"`.
+The default GitHub host to be used during package retrieval. The token
+in `GITHUB_PAT` is sent only to this host, and to `api.github.com` and
+`raw.githubusercontent.com`. Defaults to `"api.github.com"`.
 
 ### renv.config.gitlab.host
 
-The default GitLab host to be used during package retrieval. Defaults to
-`"gitlab.com"`.
+The default GitLab host to be used during package retrieval. The token
+in `GITLAB_PAT` is sent only to this host, and to `gitlab.com`. Defaults
+to `"gitlab.com"`.
 
 ### renv.config.hydrate.libpaths
 
