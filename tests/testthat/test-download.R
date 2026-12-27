@@ -940,4 +940,22 @@ test_that("git credentials are looked up for the host that will receive them", {
   expect_equal(auth, character())
   expect_match(output, "GitHub credentials were not sent", fixed = TRUE, all = FALSE)
 
+  # a login held in the URL is kept out of the debug log as well
+  saved <- list(level = the$log_level, file = the$log_file, scopes = the$log_scopes)
+  defer({
+    the$log_level  <- saved$level
+    the$log_file   <- saved$file
+    the$log_scopes <- saved$scopes
+  })
+
+  logfile <- renv_scope_tempfile("renv-log-")
+  renv_log_init(level = "debug", file = logfile, scopes = "download")
+
+  url <- "https://user:secret@github.example.com/api/v3/repos/u/r"
+  output <- capture.output(auth <- renv_download_auth(url, "github"))
+
+  log <- readLines(logfile, warn = FALSE)
+  expect_match(log, "requesting git credentials", fixed = TRUE, all = FALSE)
+  expect_false(any(grepl("secret", c(log, output, the$download_auth_reported), fixed = TRUE)))
+
 })

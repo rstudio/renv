@@ -1187,8 +1187,10 @@ renv_download_auth_github_gitcreds <- function(url) {
   # whole host, so that a host which only begins this way keeps its own name
   url <- sub("^https://api[.]github[.]com(/|$)", "https://github.com\\1", url)
 
-  # request credentials for URL
-  dlog("download", "requesting git credentials for url '%s'", url)
+  # request credentials for URL; only its host is logged, as a URL can
+  # hold a login
+  host <- renv_download_auth_origin(url) %NA% "<unrecognized host>"
+  dlog("download", "requesting git credentials for '%s'", host)
   creds <- tryCatch(
     gitcreds::gitcreds_get(url),
     error = function(cnd) {
