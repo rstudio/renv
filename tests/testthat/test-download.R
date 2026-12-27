@@ -745,6 +745,10 @@ test_that("credentials from the environment go only to the public and configured
   expect_equal(renv_download_auth("http://gitlab.example.com/api/v4/projects/u%2Fr", "gitlab"), character())
   expect_equal(renv_download_auth("https://github.example.com/api/v4/projects/u%2Fr", "gitlab"), character())
 
+  # a public host written in another case
+  expect_equal(renv_download_auth("https://GitLab.com/api/v4/projects/u%2Fr", "gitlab"), gitlab)
+  expect_equal(renv_download_auth("https://GitLab.com.example.com/api/v4/projects/u%2Fr", "gitlab"), character())
+
   # further hosts, for projects using more than one server
   renv_scope_options(renv.config.auth.hosts = c("one.example.com", "http://two.example.com"))
 
@@ -754,6 +758,14 @@ test_that("credentials from the environment go only to the public and configured
   expect_equal(renv_download_auth("https://github.example.com/api/v3/repos/u/r", "github"), github)
   expect_equal(renv_download_auth("http://one.example.com/api/v3/repos/u/r", "github"), character())
   expect_equal(renv_download_auth("https://three.example.com/api/v3/repos/u/r", "github"), character())
+
+  # a host given by its IPv6 address
+  renv_scope_options(renv.config.auth.hosts = "https://[fd00::1]:8443")
+
+  expect_equal(renv_download_auth("https://[fd00::1]:8443/api/v4/projects/u%2Fr", "gitlab"), gitlab)
+  expect_equal(renv_download_auth("https://[fd00::1]:9443/api/v4/projects/u%2Fr", "gitlab"), character())
+  expect_equal(renv_download_auth("https://[fd00::1]/api/v4/projects/u%2Fr", "gitlab"), character())
+  expect_equal(renv_download_auth("https://[fd00::2]:8443/api/v4/projects/u%2Fr", "gitlab"), character())
 
 })
 
@@ -783,6 +795,13 @@ test_that("credentials that were not sent to a host are reported once", {
   url <- "https://gitlab.example.com/api/v4/projects/u%2Fr"
   output <- capture.output(invisible(renv_download_auth(url, "gitlab")))
   expect_equal(output, character())
+
+  # a URL holding a login is not shown, nor kept
+  url <- "https://user:secret@github.example.com/api/v3/repos/u/r"
+  output <- capture.output(invisible(renv_download_auth(url, "github")))
+  expect_match(output, "GitHub credentials were not sent", fixed = TRUE, all = FALSE)
+  expect_false(any(grepl("secret", output, fixed = TRUE)))
+  expect_false(any(grepl("secret", the$download_auth_reported, fixed = TRUE)))
 
 })
 
@@ -904,5 +923,21 @@ test_that("git credentials are looked up for the host that will receive them", {
   url <- "https://api.github.com.example.com/repos/u/r"
   expect_equal(renv_download_auth(url, "github"), c(Authorization = "token stored-token"))
   expect_equal(urls, url)
+
+  # nothing being stored for such a host is the usual case, and leaves the
+  # request to go ahead without credentials
+  renv_scope_binding(
+    envir = asNamespace("gitcreds"),
+    symbol = "gitcreds_get",
+    replacement = function(url, ...) stop("no credentials found")
+  )
+
+  defer(the$download_auth_reported <- NULL)
+  expect_no_warning(
+    output <- capture.output(auth <- renv_download_auth(url, "github"))
+  )
+
+  expect_equal(auth, character())
+  expect_match(output, "GitHub credentials were not sent", fixed = TRUE, all = FALSE)
 
 })

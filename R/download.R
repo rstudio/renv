@@ -1030,8 +1030,8 @@ renv_download_auth <- function(url, type) {
 
 renv_download_auth_trusted <- function(url, type) {
 
-  # the public hosts
-  if (identical(renv_download_auth_type(url), type))
+  # the public hosts; lowercased, as the configured hosts are below
+  if (identical(renv_download_auth_type(tolower(url)), type))
     return(TRUE)
 
   host <- switch(
@@ -1053,7 +1053,7 @@ renv_download_auth_origin <- function(url) {
 
   # accept only a plain 'scheme://host[:port]' followed by a path, so that a
   # URL which tools could read as naming two different hosts matches neither
-  pattern <- "^(https?://[a-z0-9._-]+(:[0-9]+)?)(/.*)?$"
+  pattern <- "^(https?://(?:[a-z0-9._-]+|\\[[0-9a-f:.]+\\])(:[0-9]+)?)(/.*)?$"
   url <- tolower(renv_retrieve_origin(url))
   if (!grepl(pattern, url, perl = TRUE))
     return(NA_character_)
@@ -1065,9 +1065,10 @@ renv_download_auth_origin <- function(url) {
 renv_download_auth_untrusted <- function(url, type) {
 
   # git's credential store is keyed by host, so whatever it holds for this
-  # host was stored for it
+  # host was stored for it. most such hosts have nothing stored, so a lookup
+  # that fails is not worth a warning
   if (type == "github") {
-    token <- renv_download_auth_github_gitcreds(url)
+    token <- suppressWarnings(renv_download_auth_github_gitcreds(url))
     if (!is.null(token))
       return(c("Authorization" = paste("token", token)))
   }
@@ -1089,7 +1090,7 @@ renv_download_auth_untrusted <- function(url, type) {
 renv_download_auth_untrusted_report <- function(url, type) {
 
   # a single download asks for credentials several times
-  origin <- renv_download_auth_origin(url) %NA% url
+  origin <- renv_download_auth_origin(url)
   key <- paste(type, origin)
   if (key %in% the$download_auth_reported)
     return(invisible())
@@ -1104,7 +1105,13 @@ renv_download_auth_untrusted_report <- function(url, type) {
   )
 
   # written directly, since the requests made while resolving a remote are
-  # quiet, and one that fails for want of credentials should say why
+  # quiet, and one that fails for want of credentials should say why.
+  # a URL whose host cannot be read is not shown, as it may hold a login
+  if (is.na(origin)) {
+    fmt <- "- %s credentials were not sent with a request, as its URL does not name a host renv can check."
+    return(writeLines(sprintf(fmt, label)))
+  }
+
   fmt <- "- %s credentials were not sent to '%s', as renv is not configured to use this host."
   writeLines(c(
     sprintf(fmt, label, origin),
