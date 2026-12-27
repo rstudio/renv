@@ -12,6 +12,7 @@ checkout(
   clean = FALSE,
   actions = "restore",
   dependencies = NULL,
+  dev = NULL,
   restart = NULL,
   project = NULL
 )
@@ -52,6 +53,14 @@ for package dependency resolution. When \code{NULL} (the default), the value
 of \code{renv::settings$package.dependency.fields} is used. The aliases
 "strong", "most", and "all" are also supported.
 See \code{\link[tools:package_dependencies]{tools::package_dependencies()}} for more details.}
+
+\item{dev}{Boolean; include development dependencies? These packages are
+typically required when developing the project, but not when running it
+(e.g., packages listed in the \code{Suggests} field of a \code{DESCRIPTION} file).
+When \code{NULL} (the default), restoring includes development dependencies
+in the installed packages, whereas snapshotting (both alone and combined
+with \code{"restore"}) follows the \code{snapshot.dev} project setting (see
+\link{settings}).}
 
 \item{restart}{Should the \R session be restarted after the new
 packages have been checked out? When \code{NULL} (the default), the

@@ -83,3 +83,98 @@ test_that("we can check out packages from the package manager instance", {
   . <- checkout(date = "2023-01-02", packages = "renv")
 
 })
+
+test_that("checkout() respects dev argument and snapshot.dev setting", {
+
+  project <- renv_tests_scope()
+  # checkout(actions = "restore") runs renv::activate() in a --vanilla
+  # subprocess that does not inherit the renv.userdir.override option
+  renv_scope_envvars(
+    RENV_PATHS_LIBRARY_ROOT = file.path(renv_bootstrap_user_dir(), "library")
+  )
+  init()
+
+  writeLines(c(
+    "Package: example",
+    "Version: 1.0.0",
+    "Imports: bread",
+    "Suggests: toast"
+  ), con = "DESCRIPTION")
+
+  lockpath <- paths$lockfile(project = project)
+
+  # with actions = "snapshot", dev defaults to settings$snapshot.dev() (FALSE)
+  checkout(actions = "snapshot")
+  records <- renv_lockfile_records(renv_lockfile_read(lockpath))
+  expect_true("bread" %in% names(records))
+  expect_false("toast" %in% names(records))
+
+  # explicit dev = TRUE includes dev dependencies
+  checkout(actions = "snapshot", dev = TRUE)
+  records <- renv_lockfile_records(renv_lockfile_read(lockpath))
+  expect_true(all(c("bread", "toast") %in% names(records)))
+
+  # settings$snapshot.dev(TRUE) is respected when dev is NULL, and overridden by dev = FALSE
+  settings$snapshot.dev(TRUE)
+  checkout(actions = "snapshot")
+  records <- renv_lockfile_records(renv_lockfile_read(lockpath))
+  expect_true(all(c("bread", "toast") %in% names(records)))
+
+  checkout(actions = "snapshot", dev = FALSE)
+  records <- renv_lockfile_records(renv_lockfile_read(lockpath))
+  expect_true("bread" %in% names(records))
+  expect_false("toast" %in% names(records))
+
+  # restore respects dev = FALSE and defaults to dev = TRUE
+  settings$snapshot.dev(FALSE)
+  checkout(actions = "restore", dev = FALSE)
+  expect_true(renv_package_installed("bread"))
+  expect_false(renv_package_installed("toast"))
+
+  checkout(actions = "restore")
+  expect_true(renv_package_installed("bread"))
+  expect_true(renv_package_installed("toast"))
+
+})
+
+test_that("checkout() passes dev to snapshot() when actions includes both restore and snapshot", {
+
+  project <- renv_tests_scope()
+  # checkout(actions = "restore") runs renv::activate() in a --vanilla
+  # subprocess that does not inherit the renv.userdir.override option
+  renv_scope_envvars(
+    RENV_PATHS_LIBRARY_ROOT = file.path(renv_bootstrap_user_dir(), "library")
+  )
+  init()
+
+  writeLines(c(
+    "Package: example",
+    "Version: 1.0.0",
+    "Imports: bread",
+    "Suggests: toast"
+  ), con = "DESCRIPTION")
+
+  lockpath <- paths$lockfile(project = project)
+
+  checkout(actions = c("snapshot", "restore"), dev = FALSE)
+  records <- renv_lockfile_records(renv_lockfile_read(lockpath))
+  expect_true(renv_package_installed("bread"))
+  expect_false(renv_package_installed("toast"))
+  expect_true("bread" %in% names(records))
+  expect_false("toast" %in% names(records))
+
+  # with dev = NULL, restore installs dev dependencies while snapshot follows snapshot.dev (FALSE)
+  expect_false(settings$snapshot.dev())
+  checkout(actions = c("snapshot", "restore"))
+  records <- renv_lockfile_records(renv_lockfile_read(lockpath))
+  expect_true(renv_package_installed("bread"))
+  expect_true(renv_package_installed("toast"))
+  expect_true("bread" %in% names(records))
+  expect_false("toast" %in% names(records))
+
+  checkout(actions = c("snapshot", "restore"), dev = TRUE)
+  records <- renv_lockfile_records(renv_lockfile_read(lockpath))
+  expect_true(renv_package_installed("toast"))
+  expect_true(all(c("bread", "toast") %in% names(records)))
+
+})
