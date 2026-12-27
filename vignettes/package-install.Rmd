@@ -390,6 +390,7 @@ options(renv.auth = list(
 ```
 
 While renv retrieves `MyPackage`, it then treats `github.example.com` as the configured GitHub host, and sends that package's token to it.
+This decides only which server may receive the credentials: the package's remote or lockfile record still says which server it comes from.
 The variables for GitLab and Bitbucket are `RENV_CONFIG_GITLAB_HOST` and `RENV_CONFIG_BITBUCKET_HOST`.
 An R option takes precedence over its environment variable, so this has no effect while `renv.config.github.host` is set as an R option; set your usual server with the environment variable instead.
 Write the server's address out, rather than taking it from the record, so that credentials only go to servers you have named.

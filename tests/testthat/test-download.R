@@ -749,6 +749,10 @@ test_that("credentials from the environment go only to the public and configured
   expect_equal(renv_download_auth("https://GitLab.com/api/v4/projects/u%2Fr", "gitlab"), gitlab)
   expect_equal(renv_download_auth("https://GitLab.com.example.com/api/v4/projects/u%2Fr", "gitlab"), character())
 
+  # a host given as a named value
+  renv_scope_options(renv.config.github.host = c(work = "github.example.com/api/v3"))
+  expect_equal(renv_download_auth("https://github.example.com/api/v3/repos/u/r", "github"), github)
+
   # a host given by its IPv6 address
   renv_scope_options(renv.config.gitlab.host = "https://[fd00::1]:8443")
 

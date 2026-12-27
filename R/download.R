@@ -1044,7 +1044,7 @@ renv_download_auth_trusted <- function(url, type) {
   # compare without the path, since the host's API and the archives it
   # serves can live under different paths
   origin <- renv_download_auth_origin(url)
-  !is.na(origin) && identical(origin, renv_download_auth_origin(host))
+  !is.na(origin) && origin %in% renv_download_auth_origin(host)
 
 }
 
