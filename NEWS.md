@@ -106,6 +106,26 @@
 
 ## Installing and restoring packages
 
+* renv now sends the credentials in `GITHUB_PAT`, `GITLAB_PAT`, and
+  `BITBUCKET_USER` + `BITBUCKET_PASSWORD` only to the public host for each
+  service, and to the host named by the `github.host`, `gitlab.host` or
+  `bitbucket.host` configuration option. Previously, they were sent to
+  whichever host a remote or a lockfile record named. If you install packages
+  from a server of your own, such as a GitHub Enterprise server, set that
+  option to the server's address; renv says so when it leaves credentials out
+  of a request. A project using more than one such server can supply the
+  credentials for the others with the `renv.download.headers` option; see
+  `vignette("package-install", package = "renv")`.
+
+* `GITLAB_PAT` is now sent as `Authorization: Bearer <token>`, rather than in
+  a `Private-Token` header. This only matters if you also use the
+  `renv.download.headers` option to add an `Authorization` header of your own
+  to GitLab requests, since a request can carry only one. In that case, unset
+  `GITLAB_PAT`; if GitLab still needs the token, return it from
+  `renv.download.headers` as a `Private-Token` header. Unlike an
+  `Authorization` header, a `Private-Token` header is also sent to another
+  host when a request is redirected there.
+
 * When `renv::install()` or `renv::update()` keeps an installed dependency,
   it now follows the requirements of that version. This avoids installing
   or updating packages needed only by a newer version. Both functions now

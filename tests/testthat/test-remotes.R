@@ -198,6 +198,60 @@ test_that("custom hosts can be supplied", {
 
 })
 
+test_that("a GitHub DESCRIPTION request carries credentials only for a configured host", {
+
+  renv_scope_envvars(
+    GITHUB_PAT   = "github-token",
+    GITHUB_TOKEN = NULL,
+    GH_TOKEN     = NULL
+  )
+
+  renv_scope_options(renv.gitcreds.enabled = FALSE)
+  defer(the$download_auth_reported <- NULL)
+
+  # the request's own headers are all that a download made through
+  # 'renv.download.override' receives
+  request <- NULL
+  renv_scope_binding(
+    envir = asNamespace("renv"),
+    symbol = "download",
+    replacement = function(url, destfile, type = NULL, headers = NULL, ...) {
+      request <<- list(url = url, type = type, headers = headers)
+      writeLines(c("Package: bread", "Version: 1.0.0"), con = destfile)
+      destfile
+    }
+  )
+
+  desc <- renv_remotes_resolve_github_description(
+    host   = "api.github.com",
+    user   = "user",
+    repo   = "bread",
+    subdir = NULL,
+    sha    = "abc123"
+  )
+
+  expect_equal(desc$Package, "bread")
+  expect_equal(request$type, "github")
+  expect_match(request$url, "^https://api[.]github[.]com/repos/user/bread/")
+  expect_equal(request$headers[["Authorization"]], "token github-token")
+
+  # a host named only by the remote
+  output <- capture.output(
+    renv_remotes_resolve_github_description(
+      host   = "github.example.com/api/v3",
+      user   = "user",
+      repo   = "bread",
+      subdir = NULL,
+      sha    = "abc123"
+    )
+  )
+
+  expect_match(output, "https://github.example.com", fixed = TRUE, all = FALSE)
+  expect_match(request$url, "^https://github[.]example[.]com/api/v3/repos/user/bread/")
+  expect_equal(request$headers, c(Accept = "application/vnd.github.raw"))
+
+})
+
 test_that("paths specified with '.' are treated as local", {
 
   renv_tests_scope()

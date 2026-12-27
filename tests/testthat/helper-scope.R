@@ -135,6 +135,24 @@ renv_tests_scope_system_cache <- function(scope = parent.frame()) {
   renv_scope_envvars(RENV_PATHS_CACHE = cache, scope = scope)
 }
 
+# start a local web server for 'app', stopped when the calling test ends
+renv_tests_scope_server <- function(app, scope = parent.frame()) {
+
+  server <- webfakes::new_app_process(app)
+  defer(server$stop(), scope = scope)
+
+  # the server's R session is given three seconds to start, which a busy
+  # Windows machine can exceed; a start that failed can be tried again
+  for (attempt in 1:3) {
+    started <- tryCatch(server$start(), error = identity)
+    if (!inherits(started, "error"))
+      return(server)
+  }
+
+  stop(started)
+
+}
+
 renv_scope_local <- function() {
   path <- renv_tests_path("local")
   renv_scope_envvars(RENV_PATHS_LOCAL = path, scope = parent.frame())

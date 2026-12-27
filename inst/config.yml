@@ -37,7 +37,9 @@
   type: "character[1]"
   default: "api.bitbucket.org/2.0"
   description: >
-    The default Bitbucket host to be used during package retrieval.
+    The default Bitbucket host to be used during package retrieval. The
+    credentials in `BITBUCKET_USER` and `BITBUCKET_PASSWORD` are sent only to
+    this host, and to `api.bitbucket.org` and `bitbucket.org`.
 
 - name: "copy.method"
   type: "*"
@@ -156,13 +158,16 @@
   type: "character[1]"
   default: "api.github.com"
   description: >
-    The default GitHub host to be used during package retrieval.
+    The default GitHub host to be used during package retrieval. The token in
+    `GITHUB_PAT` is sent only to this host, and to `api.github.com` and
+    `raw.githubusercontent.com`.
 
 - name: "gitlab.host"
   type: "character[1]"
   default: "gitlab.com"
   description: >
-    The default GitLab host to be used during package retrieval.
+    The default GitLab host to be used during package retrieval. The token in
+    `GITLAB_PAT` is sent only to this host, and to `gitlab.com`.
 
 - name: "hydrate.libpaths"
   type: "character[*]"

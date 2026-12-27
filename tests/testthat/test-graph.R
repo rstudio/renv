@@ -3271,7 +3271,7 @@ test_that("repository graph reads DESCRIPTION from GitHub for r-universe records
   renv_scope_binding(
     envir = asNamespace("renv"),
     symbol = "renv_remotes_resolve_github_description",
-    replacement = function(url, host, user, repo, subdir, sha) {
+    replacement = function(host, user, repo, subdir, sha) {
       args <<- list(host = host, user = user, repo = repo, subdir = subdir, sha = sha)
       list(Package = "bread", Version = "0.5.0", Depends = "github-marker")
     }
@@ -3314,7 +3314,7 @@ test_that("repository graph falls back to git when the GitHub lookup fails", {
   renv_scope_binding(
     envir = asNamespace("renv"),
     symbol = "renv_remotes_resolve_github_description",
-    replacement = function(url, host, user, repo, subdir, sha) {
+    replacement = function(host, user, repo, subdir, sha) {
       stop("GitHub unreachable")
     }
   )

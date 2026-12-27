@@ -647,6 +647,387 @@ test_that("parallel downloads fail for a transfer that was cut short", {
 
 })
 
+test_that("credentials from the environment go only to the public and configured hosts", {
+
+  renv_scope_envvars(
+    GITHUB_PAT     = "github-token",
+    GITHUB_TOKEN   = NULL,
+    GH_TOKEN       = NULL,
+    GITLAB_PAT     = "gitlab-token",
+    BITBUCKET_USER = "user",
+    BITBUCKET_PASS = "pass"
+  )
+
+  renv_scope_options(renv.gitcreds.enabled = FALSE)
+  defer(the$download_auth_reported <- NULL)
+
+  # the notices for hosts that receive nothing are tested below
+  sink(nullfile())
+  defer(sink(NULL))
+
+  github <- c(Authorization = "token github-token")
+  gitlab <- c(Authorization = "Bearer gitlab-token")
+  bitbucket <- c(Authorization = paste("Basic", renv_base64_encode("user:pass")))
+
+  # the public hosts
+  expect_equal(renv_download_auth("https://api.github.com/repos/u/r", "github"), github)
+  expect_equal(renv_download_auth("https://gitlab.com/api/v4/projects/u%2Fr", "gitlab"), gitlab)
+  expect_equal(renv_download_auth("https://api.bitbucket.org/2.0/repositories/u/r", "bitbucket"), bitbucket)
+  expect_equal(renv_download_auth("https://bitbucket.org/u/r/get/main.tar.gz", "bitbucket"), bitbucket)
+
+  # a host named only by a remote or a record
+  expect_equal(renv_download_auth("https://github.example.com/api/v3/repos/u/r", "github"), character())
+  expect_equal(renv_download_auth("https://gitlab.example.com/api/v4/projects/u%2Fr", "gitlab"), character())
+  expect_equal(renv_download_auth("https://bitbucket.example.com/repositories/u/r", "bitbucket"), character())
+
+  # a public host, but for another service or without TLS
+  expect_equal(renv_download_auth("https://gitlab.com/api/v4/projects/u%2Fr", "github"), character())
+  expect_equal(renv_download_auth("http://api.github.com/repos/u/r", "github"), character())
+  expect_equal(renv_download_auth("http://gitlab.com/api/v4/projects/u%2Fr", "gitlab"), character())
+
+  # URLs written to look like a public host
+  urls <- c(
+    "https://api.github.com@example.com/repos/u/r",
+    "https://api.github.com.example.com/repos/u/r",
+    "https://api.github.com:8443/repos/u/r",
+    "https://api.github.com?@example.com/repos/u/r",
+    "https://api.github.com#@example.com/repos/u/r",
+    "https://api.github.com\\@example.com/repos/u/r",
+    "https://example.com/https://api.github.com/repos/u/r"
+  )
+
+  for (url in urls)
+    expect_equal(renv_download_auth(url, "github"), character(), info = url)
+
+  # the configured host, alongside the public one
+  renv_scope_options(
+    renv.config.github.host    = "github.example.com/api/v3",
+    renv.config.gitlab.host    = "http://gitlab.example.com:8080",
+    renv.config.bitbucket.host = "https://Bitbucket.Example.com/rest"
+  )
+
+  expect_equal(renv_download_auth("https://github.example.com/api/v3/repos/u/r", "github"), github)
+  expect_equal(renv_download_auth("https://api.github.com/repos/u/r", "github"), github)
+  expect_equal(renv_download_auth("http://gitlab.example.com:8080/api/v4/projects/u%2Fr", "gitlab"), gitlab)
+  expect_equal(renv_download_auth("https://bitbucket.example.com/u/r/get/main.tar.gz", "bitbucket"), bitbucket)
+
+  # the configured host with another scheme or port, or for another service
+  expect_equal(renv_download_auth("http://github.example.com/api/v3/repos/u/r", "github"), character())
+  expect_equal(renv_download_auth("https://gitlab.example.com:8080/api/v4/projects/u%2Fr", "gitlab"), character())
+  expect_equal(renv_download_auth("http://gitlab.example.com/api/v4/projects/u%2Fr", "gitlab"), character())
+  expect_equal(renv_download_auth("https://github.example.com/api/v4/projects/u%2Fr", "gitlab"), character())
+
+  # a public host written in another case
+  expect_equal(renv_download_auth("https://GitLab.com/api/v4/projects/u%2Fr", "gitlab"), gitlab)
+  expect_equal(renv_download_auth("https://GitLab.com.example.com/api/v4/projects/u%2Fr", "gitlab"), character())
+
+  # a host given as a named value
+  renv_scope_options(renv.config.github.host = c(work = "https://github.example.com/api/v3"))
+  expect_equal(renv_download_auth("https://github.example.com/api/v3/repos/u/r", "github"), github)
+
+  # a host given by its IPv6 address
+  renv_scope_options(renv.config.gitlab.host = "https://[fd00::1]:8443")
+
+  expect_equal(renv_download_auth("https://[fd00::1]:8443/api/v4/projects/u%2Fr", "gitlab"), gitlab)
+  expect_equal(renv_download_auth("https://[fd00::1]:9443/api/v4/projects/u%2Fr", "gitlab"), character())
+  expect_equal(renv_download_auth("https://[fd00::1]/api/v4/projects/u%2Fr", "gitlab"), character())
+  expect_equal(renv_download_auth("https://[fd00::2]:8443/api/v4/projects/u%2Fr", "gitlab"), character())
+
+})
+
+test_that("credentials that were not sent to a host are reported once", {
+
+  renv_scope_envvars(
+    GITHUB_PAT   = "github-token",
+    GITHUB_TOKEN = NULL,
+    GH_TOKEN     = NULL,
+    GITLAB_PAT   = NULL
+  )
+
+  # the requests made while resolving a remote are quiet
+  renv_scope_options(renv.gitcreds.enabled = FALSE, renv.verbose = FALSE)
+  defer(the$download_auth_reported <- NULL)
+
+  url <- "https://github.example.com/api/v3/repos/u/r"
+  output <- capture.output(invisible(renv_download_auth(url, "github")))
+  expect_match(output, "https://github.example.com", fixed = TRUE, all = FALSE)
+  expect_match(output, "'github.host'", fixed = TRUE, all = FALSE)
+
+  # the same host again, as when a download first asks for its size
+  output <- capture.output(invisible(renv_download_auth(url, "github")))
+  expect_equal(output, character())
+
+  # nothing to report when there were no credentials to send
+  url <- "https://gitlab.example.com/api/v4/projects/u%2Fr"
+  output <- capture.output(invisible(renv_download_auth(url, "gitlab")))
+  expect_equal(output, character())
+
+  # nor when the request carries a header of the user's own
+  local({
+
+    renv_scope_options(renv.download.headers = function(url) {
+      if (startsWith(url, "https://github.other.example.com/"))
+        c(Authorization = "token custom-token")
+    })
+
+    url <- "https://github.other.example.com/api/v3/repos/u/r"
+    output <- capture.output(auth <- renv_download_auth(url, "github"))
+    expect_equal(auth, character())
+    expect_equal(output, character())
+
+    # a host that only begins the same way is still reported
+    url <- "https://github.other.example.com.example.org/api/v3/repos/u/r"
+    output <- capture.output(invisible(renv_download_auth(url, "github")))
+    expect_match(output, "GitHub credentials were not sent", fixed = TRUE, all = FALSE)
+
+  })
+
+  # a URL holding a login is not shown, nor kept
+  url <- "https://user:secret@github.example.com/api/v3/repos/u/r"
+  output <- capture.output(invisible(renv_download_auth(url, "github")))
+  expect_match(output, "GitHub credentials were not sent", fixed = TRUE, all = FALSE)
+  expect_false(any(grepl("secret", output, fixed = TRUE)))
+  expect_false(any(grepl("secret", the$download_auth_reported, fixed = TRUE)))
+
+})
+
+test_that("a download sends credentials to a host only once it is configured", {
+  skip_on_cran()
+  skip_if_not_installed("webfakes")
+
+  app <- webfakes::new_app()
+  app$get("/api/v4/headers", function(req, res) {
+    res$send(paste(tolower(names(req$headers)), collapse = "\n"))
+  })
+
+  server <- renv_tests_scope_server(app)
+  url <- server$url("/api/v4/headers")
+
+  renv_scope_envvars(GITLAB_PAT = "gitlab-token")
+  defer(the$download_auth_reported <- NULL)
+
+  before <- renv_scope_tempfile("renv-headers-")
+  output <- capture.output(
+    download(url, destfile = before, type = "gitlab", quiet = TRUE)
+  )
+
+  expect_match(output, "GitLab credentials were not sent", fixed = TRUE, all = FALSE)
+  expect_true("host" %in% readLines(before, warn = FALSE))
+  expect_false("authorization" %in% readLines(before, warn = FALSE))
+
+  renv_scope_options(renv.config.gitlab.host = server$url("/"))
+
+  after <- renv_scope_tempfile("renv-headers-")
+  download(url, destfile = after, type = "gitlab", quiet = TRUE)
+  expect_true("authorization" %in% readLines(after, warn = FALSE))
+
+})
+
+test_that("a batch of downloads sends credentials only to its configured hosts", {
+  skip_on_cran()
+  skip_if_not_installed("webfakes")
+
+  headers <- function(req, res) {
+    res$send(paste(tolower(names(req$headers)), collapse = "\n"))
+  }
+
+  app <- webfakes::new_app()
+  app$get("/api/v4/headers", headers)
+  configured <- renv_tests_scope_server(app)
+
+  app <- webfakes::new_app()
+  app$get("/api/v4/headers", headers)
+  other <- renv_tests_scope_server(app)
+
+  renv_scope_envvars(GITLAB_PAT = "gitlab-token")
+  renv_scope_options(renv.config.gitlab.host = configured$url("/"))
+  defer(the$download_auth_reported <- NULL)
+
+  urls <- c(
+    configured = configured$url("/api/v4/headers"),
+    other      = other$url("/api/v4/headers")
+  )
+
+  methods <- c(
+    if (!is.null(renv_download_parallel_supported_curl())) "curl",
+    if (!is.null(renv_download_parallel_supported_libcurl())) "libcurl"
+  )
+
+  for (method in methods) {
+
+    destfiles <- c(
+      renv_scope_tempfile("renv-headers-configured-"),
+      renv_scope_tempfile("renv-headers-other-")
+    )
+
+    # each request in the batch carries its own headers
+    output <- capture.output(
+      switch(
+        method,
+        curl    = renv_download_parallel_curl(urls, destfiles, c("gitlab", "gitlab")),
+        libcurl = renv_download_parallel_libcurl(urls, destfiles, c("gitlab", "gitlab"))
+      )
+    )
+
+    seen <- readLines(destfiles[[1L]], warn = FALSE)
+    expect_true("authorization" %in% seen, info = method)
+
+    seen <- readLines(destfiles[[2L]], warn = FALSE)
+    expect_true("host" %in% seen, info = method)
+    expect_false("authorization" %in% seen, info = method)
+
+    # a header from 'renv.download.headers' reaches the other host
+    local({
+
+      renv_scope_options(renv.download.headers = function(url) {
+        if (startsWith(url, other$url("/")))
+          c(Authorization = "Bearer custom-token")
+      })
+
+      # so that a notice for this host would be printed again
+      the$download_auth_reported <- NULL
+
+      output <- capture.output(
+        switch(
+          method,
+          curl    = renv_download_parallel_curl(urls, destfiles, c("gitlab", "gitlab")),
+          libcurl = renv_download_parallel_libcurl(urls, destfiles, c("gitlab", "gitlab"))
+        )
+      )
+
+      seen <- readLines(destfiles[[2L]], warn = FALSE)
+      expect_true("authorization" %in% seen, info = method)
+      expect_false(any(grepl("credentials were not sent", output)), info = method)
+
+    })
+
+  }
+
+})
+
+test_that("credentials are not forwarded when a host redirects to another", {
+  skip_on_cran()
+  skip_if_not_installed("webfakes")
+
+  headers <- function(req, res) {
+    res$send(paste(tolower(names(req$headers)), collapse = "\n"))
+  }
+
+  app <- webfakes::new_app()
+  app$get("/landed", headers)
+  elsewhere <- renv_tests_scope_server(app)
+
+  # another host, as far as the downloader can tell
+  location <- sub("127.0.0.1", "localhost", elsewhere$url("/landed"), fixed = TRUE)
+
+  app <- webfakes::new_app()
+  app$locals$location <- location
+  app$get("/api/v4/headers", headers)
+  app$get("/api/v4/redirect", function(req, res) {
+    res$redirect(req$app$locals$location)
+  })
+
+  server <- renv_tests_scope_server(app)
+
+  renv_scope_envvars(GITLAB_PAT = "gitlab-token")
+  renv_scope_options(renv.config.gitlab.host = server$url("/"))
+
+  # curl and libcurl leave 'Authorization' out of a request to another host
+  # as of 7.58.0; other headers are sent wherever a redirect leads
+  methods <- c(
+    if (renv_curl_version() >= "7.58.0") "curl",
+    if (isTRUE(capabilities("libcurl")) && libcurlVersion() >= "7.58.0") "libcurl"
+  )
+
+  for (method in methods) {
+
+    renv_scope_envvars(RENV_DOWNLOAD_METHOD = method)
+
+    direct <- renv_scope_tempfile("renv-headers-")
+    download(server$url("/api/v4/headers"), destfile = direct, type = "gitlab", quiet = TRUE)
+    expect_true("authorization" %in% readLines(direct, warn = FALSE), info = method)
+
+    redirected <- renv_scope_tempfile("renv-headers-")
+    download(server$url("/api/v4/redirect"), destfile = redirected, type = "gitlab", quiet = TRUE)
+
+    seen <- readLines(redirected, warn = FALSE)
+    expect_true("host" %in% seen, info = method)
+    expect_false("authorization" %in% seen, info = method)
+    expect_false("private-token" %in% seen, info = method)
+
+  }
+
+})
+
+test_that("git credentials are looked up for the host that will receive them", {
+  skip_if_not_installed("gitcreds")
+
+  renv_scope_envvars(
+    GITHUB_PAT   = "github-token",
+    GITHUB_TOKEN = NULL,
+    GH_TOKEN     = NULL
+  )
+
+  renv_scope_options(renv.gitcreds.enabled = TRUE)
+
+  urls <- character()
+  renv_scope_binding(
+    envir = asNamespace("gitcreds"),
+    symbol = "gitcreds_get",
+    replacement = function(url, ...) {
+      urls <<- c(urls, url)
+      list(password = "stored-token")
+    }
+  )
+
+  # the public API shares the credentials of github.com
+  token <- renv_download_auth_github_gitcreds("https://api.github.com/repos/u/r")
+  expect_equal(token, "stored-token")
+  expect_equal(urls, "https://github.com/repos/u/r")
+
+  # a host that only begins like the public API keeps its own name, and the
+  # token in the environment is not used for it
+  urls <- character()
+  url <- "https://api.github.com.example.com/repos/u/r"
+  expect_equal(renv_download_auth(url, "github"), c(Authorization = "token stored-token"))
+  expect_equal(urls, url)
+
+  # nothing being stored for such a host is the usual case, and leaves the
+  # request to go ahead without credentials
+  renv_scope_binding(
+    envir = asNamespace("gitcreds"),
+    symbol = "gitcreds_get",
+    replacement = function(url, ...) stop("no credentials found")
+  )
+
+  defer(the$download_auth_reported <- NULL)
+  expect_no_warning(
+    output <- capture.output(auth <- renv_download_auth(url, "github"))
+  )
+
+  expect_equal(auth, character())
+  expect_match(output, "GitHub credentials were not sent", fixed = TRUE, all = FALSE)
+
+  # a login held in the URL is kept out of the debug log as well
+  saved <- list(level = the$log_level, file = the$log_file, scopes = the$log_scopes)
+  defer({
+    the$log_level  <- saved$level
+    the$log_file   <- saved$file
+    the$log_scopes <- saved$scopes
+  })
+
+  logfile <- renv_scope_tempfile("renv-log-")
+  renv_log_init(level = "debug", file = logfile, scopes = "download")
+
+  url <- "https://user:secret@github.example.com/api/v3/repos/u/r"
+  output <- capture.output(auth <- renv_download_auth(url, "github"))
+
+  log <- readLines(logfile, warn = FALSE)
+  expect_match(log, "requesting git credentials", fixed = TRUE, all = FALSE)
+  expect_false(any(grepl("secret", c(log, output, the$download_auth_reported), fixed = TRUE)))
+
+})
+
 test_that("a parallel transfer that fails before data arrives leaves an earlier download", {
   skip_on_cran()
   skip_if_not_installed("webfakes")
