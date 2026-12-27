@@ -114,10 +114,13 @@
   host a remote or a lockfile record named. If you install packages from a
   server of your own, such as a GitHub Enterprise server, add it to
   `auth.hosts`; renv says so when it leaves credentials out of a request.
-  `GITLAB_PAT` is also now sent in an `Authorization` header, rather than a
-  `Private-Token` header. If you supply an `Authorization` header of your own
-  for GitLab requests through the `renv.download.headers` option, unset
-  `GITLAB_PAT`, as the two now use the same header.
+
+* `GITLAB_PAT` is now sent as `Authorization: Bearer <token>`, rather than in
+  a `Private-Token` header. This only matters if you also use the
+  `renv.download.headers` option to add an `Authorization` header of your own
+  to GitLab requests, since a request can carry only one. In that case, unset
+  `GITLAB_PAT`; if GitLab still needs the token, return it from
+  `renv.download.headers` as a `Private-Token` header.
 
 * When `renv::install()` or `renv::update()` keeps an installed dependency,
   it now follows the requirements of that version. This avoids installing
