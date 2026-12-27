@@ -12,7 +12,7 @@ test_that("run() can be called with arguments", {
     file.rename(tmpfile, output)
   }, list(output = output))
 
-  args <- c("--apple", "--banana", "--cherry")
+  args <- c("--apple", "two words", "a;b", "$HOME")
 
   run(
     script  = script,

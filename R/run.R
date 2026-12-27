@@ -122,7 +122,7 @@ renv_run_impl <- function(script, name, args, project) {
 
   args <- c(
     "-s", "-f", renv_shell_path(script),
-    if (length(args)) c("--args", args)
+    if (length(args)) c("--args", renv_shell_quote(args))
   )
 
   system2(
