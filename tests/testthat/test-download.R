@@ -837,6 +837,63 @@ test_that("a download sends credentials to a host only once it is configured", {
 
 })
 
+test_that("a batch of downloads sends credentials only to its configured hosts", {
+  skip_on_cran()
+  skip_if_not_installed("webfakes")
+
+  headers <- function(req, res) {
+    res$send(paste(tolower(names(req$headers)), collapse = "\n"))
+  }
+
+  app <- webfakes::new_app()
+  app$get("/api/v4/headers", headers)
+  configured <- webfakes::local_app_process(app)
+
+  app <- webfakes::new_app()
+  app$get("/api/v4/headers", headers)
+  other <- webfakes::local_app_process(app)
+
+  renv_scope_envvars(GITLAB_PAT = "gitlab-token")
+  renv_scope_options(renv.config.gitlab.host = configured$url("/"))
+  defer(the$download_auth_reported <- NULL)
+
+  urls <- c(
+    configured = configured$url("/api/v4/headers"),
+    other      = other$url("/api/v4/headers")
+  )
+
+  methods <- c(
+    if (!is.null(renv_download_parallel_supported_curl())) "curl",
+    if (!is.null(renv_download_parallel_supported_libcurl())) "libcurl"
+  )
+
+  for (method in methods) {
+
+    destfiles <- c(
+      renv_scope_tempfile("renv-headers-configured-"),
+      renv_scope_tempfile("renv-headers-other-")
+    )
+
+    # each request in the batch carries its own headers
+    output <- capture.output(
+      switch(
+        method,
+        curl    = renv_download_parallel_curl(urls, destfiles, c("gitlab", "gitlab")),
+        libcurl = renv_download_parallel_libcurl(urls, destfiles, c("gitlab", "gitlab"))
+      )
+    )
+
+    seen <- readLines(destfiles[[1L]], warn = FALSE)
+    expect_true("authorization" %in% seen, info = method)
+
+    seen <- readLines(destfiles[[2L]], warn = FALSE)
+    expect_true("host" %in% seen, info = method)
+    expect_false("authorization" %in% seen, info = method)
+
+  }
+
+})
+
 test_that("credentials are not forwarded when a host redirects to another", {
   skip_on_cran()
   skip_if_not_installed("webfakes")

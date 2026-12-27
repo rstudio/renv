@@ -120,7 +120,9 @@
   `renv.download.headers` option to add an `Authorization` header of your own
   to GitLab requests, since a request can carry only one. In that case, unset
   `GITLAB_PAT`; if GitLab still needs the token, return it from
-  `renv.download.headers` as a `Private-Token` header.
+  `renv.download.headers` as a `Private-Token` header. renv sends the headers
+  this option returns as they are, including to another host when a request
+  is redirected there.
 
 * When `renv::install()` or `renv::update()` keeps an installed dependency,
   it now follows the requirements of that version. This avoids installing
