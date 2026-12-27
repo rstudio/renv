@@ -115,7 +115,9 @@
   server of your own, such as a GitHub Enterprise server, add it to
   `auth.hosts`; renv says so when it leaves credentials out of a request.
   `GITLAB_PAT` is also now sent in an `Authorization` header, rather than a
-  `Private-Token` header.
+  `Private-Token` header. If you supply an `Authorization` header of your own
+  for GitLab requests through the `renv.download.headers` option, unset
+  `GITLAB_PAT`, as the two now use the same header.
 
 * When `renv::install()` or `renv::update()` keeps an installed dependency,
   it now follows the requirements of that version. This avoids installing
