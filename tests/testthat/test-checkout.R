@@ -87,6 +87,11 @@ test_that("we can check out packages from the package manager instance", {
 test_that("checkout() respects dev argument and snapshot.dev setting", {
 
   project <- renv_tests_scope()
+  # checkout(actions = "restore") runs renv::activate() in a --vanilla
+  # subprocess that does not inherit the renv.userdir.override option
+  renv_scope_envvars(
+    RENV_PATHS_LIBRARY_ROOT = file.path(renv_bootstrap_user_dir(), "library")
+  )
   init()
 
   writeLines(c(
@@ -135,6 +140,11 @@ test_that("checkout() respects dev argument and snapshot.dev setting", {
 test_that("checkout() passes dev to snapshot() when actions includes both restore and snapshot", {
 
   project <- renv_tests_scope()
+  # checkout(actions = "restore") runs renv::activate() in a --vanilla
+  # subprocess that does not inherit the renv.userdir.override option
+  renv_scope_envvars(
+    RENV_PATHS_LIBRARY_ROOT = file.path(renv_bootstrap_user_dir(), "library")
+  )
   init()
 
   writeLines(c(
