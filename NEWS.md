@@ -577,6 +577,9 @@ configuration option).
 
 ## Dependency discovery
 
+* Character classes such as `[Bb]uild/` or `*.py[cod]` in `.gitignore` and
+  `.renvignore` files are now honored; they were matched literally before.
+
 * `renv::dependencies()` now infers dbplyr from a call to dplyr's `tbl()` or
   `copy_to()`, or to a function that calls `tbl()` for you
   (`duckdb::tbl_file()`, `duckdb::tbl_function()`, `duckdb::tbl_query()` and
