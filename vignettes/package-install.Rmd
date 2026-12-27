@@ -352,7 +352,7 @@ options(renv.config.github.host = "github.example.com/api/v3")
 
 See `?renv::config` for more details.
 
-If you require custom authentication for different packages (for example, your project makes use of packages available on different GitHub enterprise servers), you can use the `renv.auth` R option to provide package-specific authentication settings.
+If you require custom authentication for different packages (for example, your project makes use of private packages that need different tokens), you can use the `renv.auth` R option to provide package-specific authentication settings.
 `renv.auth` can either be a a named list associating package names with environment variables, or a function accepting a package name + record, and returning a list of environment variables.
 For example:
 
@@ -377,23 +377,8 @@ options(renv.auth.MyPackage = function(record) {
 })
 ```
 
-Since renv sends credentials only to the public and configured hosts, a package that lives on a server other than the one named by `github.host` also needs that server named.
-The configuration options can be set with environment variables as well, so `renv.auth` can name the server for a package alongside its credentials:
-
-```{r}
-options(renv.auth = list(
-  MyPackage = list(
-    GITHUB_PAT              = "<pat>",
-    RENV_CONFIG_GITHUB_HOST = "github.example.com/api/v3"
-  )
-))
-```
-
-While renv retrieves `MyPackage`, it then treats `github.example.com` as the configured GitHub host, and sends that package's token to it.
-This decides only which server may receive the credentials: the package's remote or lockfile record still says which server it comes from.
-The variables for GitLab and Bitbucket are `RENV_CONFIG_GITLAB_HOST` and `RENV_CONFIG_BITBUCKET_HOST`.
-An R option takes precedence over its environment variable, so this has no effect while `renv.config.github.host` is set as an R option; set your usual server with the environment variable instead.
-Write the server's address out, rather than taking it from the record, so that credentials only go to servers you have named.
+`renv.auth` changes the credentials used for a package, not the hosts that may receive them.
+If your project installs packages from more than one server of your own, supply the credentials for the other servers with the `renv.download.headers` option, described under "Custom headers" below.
 
 For packages installed from Git remotes, renv will attempt to use `git` from the command line to download and restore the associated package.
 Hence, it is recommended that authentication is done through SSH keys when possible.
@@ -452,6 +437,19 @@ options(renv.download.headers = function(url) {
 ```
 
 With the above, renv will set the `Authorization` header whenever it attempts to download files from the repository at URL `https://my/repository`.
+
+The same option can authenticate with a server that renv does not send the credentials in your environment to.
+For example, suppose the `github.host` configuration option names one GitHub Enterprise server, while some of your packages live on a second one, `github.example.com`, whose token is stored in the `GITHUB_EXAMPLE_PAT` environment variable.
+You could then use:
+
+```{r}
+options(renv.download.headers = function(url) {
+  if (startsWith(url, "https://github.example.com/"))
+    return(c(Authorization = paste("token", Sys.getenv("GITHUB_EXAMPLE_PAT"))))
+})
+```
+
+Match the server's whole address, up to and including the `/` after its name, so that the header is not sent to a host whose name only begins the same way.
 
 ### Debugging
 

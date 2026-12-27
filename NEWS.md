@@ -113,8 +113,8 @@
   whichever host a remote or a lockfile record named. If you install packages
   from a server of your own, such as a GitHub Enterprise server, set that
   option to the server's address; renv says so when it leaves credentials out
-  of a request. A project using more than one such server can name the server
-  for each package with the `renv.auth` option; see
+  of a request. A project using more than one such server can supply the
+  credentials for the others with the `renv.download.headers` option; see
   `vignette("package-install", package = "renv")`.
 
 * `GITLAB_PAT` is now sent as `Authorization: Bearer <token>`, rather than in

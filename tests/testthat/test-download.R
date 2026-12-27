@@ -790,6 +790,26 @@ test_that("credentials that were not sent to a host are reported once", {
   output <- capture.output(invisible(renv_download_auth(url, "gitlab")))
   expect_equal(output, character())
 
+  # nor when the request carries a header of the user's own
+  local({
+
+    renv_scope_options(renv.download.headers = function(url) {
+      if (startsWith(url, "https://github.other.example.com/"))
+        c(Authorization = "token custom-token")
+    })
+
+    url <- "https://github.other.example.com/api/v3/repos/u/r"
+    output <- capture.output(auth <- renv_download_auth(url, "github"))
+    expect_equal(auth, character())
+    expect_equal(output, character())
+
+    # a host that only begins the same way is still reported
+    url <- "https://github.other.example.com.example.org/api/v3/repos/u/r"
+    output <- capture.output(invisible(renv_download_auth(url, "github")))
+    expect_match(output, "GitHub credentials were not sent", fixed = TRUE, all = FALSE)
+
+  })
+
   # a URL holding a login is not shown, nor kept
   url <- "https://user:secret@github.example.com/api/v3/repos/u/r"
   output <- capture.output(invisible(renv_download_auth(url, "github")))
@@ -883,6 +903,28 @@ test_that("a batch of downloads sends credentials only to its configured hosts",
     seen <- readLines(destfiles[[2L]], warn = FALSE)
     expect_true("host" %in% seen, info = method)
     expect_false("authorization" %in% seen, info = method)
+
+    # a header from 'renv.download.headers' reaches the other host
+    local({
+
+      renv_scope_options(renv.download.headers = function(url) {
+        if (startsWith(url, other$url("/")))
+          c(Authorization = "Bearer custom-token")
+      })
+
+      output <- capture.output(
+        switch(
+          method,
+          curl    = renv_download_parallel_curl(urls, destfiles, c("gitlab", "gitlab")),
+          libcurl = renv_download_parallel_libcurl(urls, destfiles, c("gitlab", "gitlab"))
+        )
+      )
+
+      seen <- readLines(destfiles[[2L]], warn = FALSE)
+      expect_true("authorization" %in% seen, info = method)
+      expect_false(any(grepl("credentials were not sent", output)), info = method)
+
+    })
 
   }
 

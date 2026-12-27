@@ -1063,6 +1063,12 @@ renv_download_auth_origin <- function(url) {
 
 renv_download_auth_untrusted <- function(url, type) {
 
+  # the request is authenticated by a header from 'renv.download.headers',
+  # so the environment's credentials are not what this host is missing
+  custom <- renv_download_custom_headers(url)
+  if (any(tolower(names(custom)) %in% c("authorization", "private-token")))
+    return(character())
+
   # git's credential store is keyed by host, so whatever it holds for this
   # host was stored for it. most such hosts have nothing stored, so a lookup
   # that fails is not worth a warning
